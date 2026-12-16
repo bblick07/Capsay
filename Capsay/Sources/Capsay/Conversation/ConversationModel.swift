@@ -637,9 +637,16 @@ final class ConversationModel: ObservableObject {
                     return try await runTask(asked)
                 }
                 // A stray word ("actually", "fourth time") must not make the model redo the last thing.
-                if let asked = history.last(where: { $0.role == .user })?.text, let last = lastSteps, last.steps == steps,
-                   Date().timeIntervalSince(last.at) < 120, !Self.asksAgain(asked, for: steps) {
-                    return report("That's already done. Say \"again\" if you want it once more.")
+                if let asked = history.last(where: { $0.role == .user })?.text {
+                    // "What clothes should I wear?" answered with "dark mode on": a question gets an answer,
+                    // unless the action is about what was asked.
+                    if Self.isQuestion(asked), !CommandRouter.isCommand(asked), !Self.asksAgain(asked, for: steps) {
+                        return try await answer(.ask)
+                    }
+                    if let last = lastSteps, last.steps == steps, Date().timeIntervalSince(last.at) < 120, !Self.asksAgain(asked, for: steps) {
+                        if !CommandRouter.isCommand(asked) { return try await answer(.ask) }
+                        return report("That's already done. Say \"again\" if you want it once more.")
+                    }
                 }
                 try await perform(steps)
             }
@@ -789,6 +796,11 @@ final class ConversationModel: ObservableObject {
     private var lastSteps: (steps: [MacAction], at: Date)?
 
     /// Whether the words ask for these steps themselves, rather than being taken as a repeat.
+    nonisolated static func isQuestion(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasSuffix("?") || t.range(of: #"(?i)^(?:(?:ok(?:ay)?|so|and|but|um|well)[,]?\s+)*(?:what|how|why|who|when|where|which|should|would|is|are|do|does|did|can i|could i|will it|am i)\b"#, options: .regularExpression) != nil
+    }
+
     nonisolated static func asksAgain(_ text: String, for steps: [MacAction]) -> Bool {
         let lower = text.lowercased()
         if lower.range(of: #"\b(?:again|another|once more|one more|repeat|redo)\b"#, options: .regularExpression) != nil { return true }

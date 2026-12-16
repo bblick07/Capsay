@@ -117,3 +117,13 @@ final class TabSwitcherTests: XCTestCase {
         XCTAssertNil(TabSwitcher.wanted("go to my fourth tab"))
     }
 }
+
+final class QuestionNotCommandTests: XCTestCase {
+    @MainActor func testQuestionsAreNotActedOn() {
+        XCTAssertTrue(ConversationModel.isQuestion("okay, so what clothes should I wear if I'm going outside?"))
+        XCTAssertFalse(CommandRouter.isCommand("okay, so what clothes should I wear if I'm going outside?"))
+        XCTAssertFalse(ConversationModel.asksAgain("what clothes should I wear?", for: [.system(.darkMode(true))]))
+        XCTAssertTrue(ConversationModel.asksAgain("can you turn on dark mode?", for: [.system(.darkMode(true))]))
+        XCTAssertFalse(ConversationModel.isQuestion("open Spotify"))
+    }
+}
