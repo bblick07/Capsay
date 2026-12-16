@@ -19,8 +19,9 @@
   <a href="#features">Features</a> ·
   <a href="#install-on-mac">Mac</a> ·
   <a href="#install-on-windows">Windows</a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="#credits">Credits</a>
+  <a href="#project-layout">Code</a> ·
+  <a href="#credits">Credits</a> ·
+  <a href="#license-and-disclaimer">License</a>
 </p>
 
 ---
@@ -100,27 +101,9 @@ Measured on an M4 MacBook Air with 16 GB, using the Speed model:
 | One-step command | 0.5–1 s |
 | Screen task, per action | about 0.7–2.5 s |
 
-## Build from source
+## Project layout
 
-**Mac** (Apple Silicon, macOS 15+, Xcode 26+):
-
-```bash
-cd Capsay
-scripts/setup.sh
-```
-
-This builds the app, downloads the default models, installs it to `/Applications` and opens it. `scripts/make-dmg.sh` makes the shareable `build/Capsay.dmg`. See [Capsay/README.md](Capsay/README.md).
-
-**Windows** (cross-compiled on a Mac or Linux with the .NET 9 SDK):
-
-```bash
-cd Capsay/Windows
-./build-windows.sh
-```
-
-This makes `Capsay/build/Capsay-Windows.zip`. See [Capsay/Windows/README.md](Capsay/Windows/README.md) for how each Mac piece maps to Windows.
-
-### Project layout
+The source is here to read. See [License and disclaimer](#license-and-disclaimer) for what you can and can't do with it.
 
 | Path | What's there |
 |---|---|
@@ -146,3 +129,11 @@ Built with [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://
 ## Reporting problems
 
 The Windows version is new and hasn't been widely tested yet. If something goes wrong, [open an issue](https://github.com/bblick07/Capsay/issues) with what you were doing. On Windows, attach the log at `%LOCALAPPDATA%\Capsay\capsay.log`.
+
+## License and disclaimer
+
+**All rights reserved.** The code is public so you can read it, but no license is granted: you may not copy, change, redistribute or reuse it without permission. You may download the released apps and use them on your own computers.
+
+**Use at your own risk.** Capsay can control your computer: it types, clicks, opens apps, changes settings and acts on websites for you, and AI can mishear, misunderstand or take the wrong action. Check what it does and read every confirmation. Capsay is provided "as is", without warranty of any kind, and the author is not liable for any damage, loss or other problem that comes from using it.
+
+Full terms: [LICENSE.md](LICENSE.md).
