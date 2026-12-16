@@ -94,6 +94,20 @@ if arguments.first == "--sim-task", arguments.count >= 3 {
     Task { @MainActor in await StressHarness.simTask(model: arguments[1], goal: arguments[2]) }
     dispatchMain()
 }
+// Capsay --try-ask <model> "user" "assistant" ... "user": the question model's reply to the last turn.
+if arguments.first == "--try-ask", arguments.count >= 3 {
+    Task { @MainActor in
+        let installed = (try? await OllamaClient.installedModels()) ?? []
+        guard let model = installed.first(where: { $0.name == arguments[1] }) else { print("no model"); exit(1) }
+        let turns = Array(arguments.dropFirst(2))
+        let history = turns.enumerated().map { ChatMessage(role: $0.offset % 2 == 0 ? .user : .assistant, text: $0.element) }
+        var reply = ""
+        try? await ConversationEngine.reply(to: history, model: model) { reply += $0 }
+        print(reply)
+        exit(0)
+    }
+    dispatchMain()
+}
 if arguments.first == "--try-chat", arguments.count >= 2 {
     Task { @MainActor in await StressHarness.chat(model: arguments[1]) }
     dispatchMain()

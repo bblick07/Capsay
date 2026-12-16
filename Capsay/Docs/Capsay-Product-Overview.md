@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 2.3.2** (build 31), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 2.3.3** (build 32), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -233,7 +233,8 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 2.2.2 | "Go to my first tab" switches tabs (also when heard as "step"); "go to YouTube on Opera GX" opens the site; a stray word can no longer make it redo the last action; a lone "actually" waits for the rest |
 | 2.3.0 | "Go to my Gemini tab": picks the tab from the browser's real open tabs by title, address or sound; asks when two fit |
 | 2.3.1 | "Close the Canvas logout tab" and "switch to the syllabus" use the real open tabs; "go back to Messages" opens it instead of quitting it |
-| **2.3.2** | A question is answered, not acted on: "what clothes should I wear?" no longer turns on Dark mode |
+| 2.3.2 | A question is answered, not acted on: "what clothes should I wear?" no longer turns on Dark mode |
+| **2.3.3** | Plain questions go to the answering model, which sees what was just looked up: "what should I wear?" after the weather uses that weather |
 | Windows 2.1.0 | Side-column chat bubbles, own task cursor, softer glow, no self-clicks, Check for updates |
 
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.

@@ -387,6 +387,9 @@ final class ConversationModel: ObservableObject {
         let lookup = text.range(of: #"(?i)\b(?:check|look up|find out|see)\b"#, options: .regularExpression) != nil
         if kind == .live, !command || lookup { return try await lookUp(text) }
         if command { return try await answer(.act) }
+        // A plain question goes to the model that answers: it sees what was looked up (the weather
+        // just read out), which the acting model never does, and it cannot act by mistake.
+        if Self.isQuestion(text) { return try await answer(.ask) }
         // Already in memory, and the better of the two: no reason to swap it out for a question.
         // Gemma E4B answers questions with the action model anyway; going through it keeps its checkpoint.
         let act = ModelTier.current.oneModel ? true : await warmActionModel() != nil
