@@ -340,6 +340,7 @@ final class ConversationModel: ObservableObject {
             guard let last = messages.last(where: { $0.role == .action }) else { return say("I haven't done anything on your Mac in this conversation.") }
             return say(last.isError ? "No. \(last.text)" : "Yes: \(last.text)")
         }
+        if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
         if let assistant, !assistant.isSiri, try await handle(assistant) { return }
         // macOS itself first; Siri only for what is left.
@@ -827,7 +828,10 @@ final class ConversationModel: ObservableObject {
         for (i, step) in steps.enumerated() {
             try Task.checkCancellation()
             status = .acting
-            if i > 0 { try await Task.sleep(for: .milliseconds(300)) } // let the previous step take effect
+            // A click right after opening a page must not land on the page that was there before.
+            var pause = 300
+            if i > 0, case .browse = steps[i - 1], case .click = step { pause = 2500 }
+            if i > 0 { try await Task.sleep(for: .milliseconds(pause)) } // let the previous step take effect
             do {
                 let done = try await executor.run(step)
                 try Task.checkCancellation()

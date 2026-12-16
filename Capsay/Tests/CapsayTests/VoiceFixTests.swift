@@ -149,3 +149,26 @@ final class ClickElsewhereTests: XCTestCase {
         XCTAssertEqual(QuickCommand.parse("click Sign in on Opera GX", appExists: { _ in false }), .click("Sign in on Opera GX"))
     }
 }
+
+final class SearchThenClickTests: XCTestCase {
+    func testBothStepsAreKept() {
+        for said in ["search Captain Sparkle's Hunger Games on YouTube and click the first video",
+                     "search YouTube for Captain Sparkle's Hunger Games and play the first one"] {
+            let steps = QuickCommand.searchThenClick(said)
+            XCTAssertEqual(steps?.count, 2, said)
+            XCTAssertEqual(steps?.last, .click("first video"), said)
+        }
+        XCTAssertNil(QuickCommand.searchThenClick("search Minecraft videos on YouTube"))
+    }
+}
+
+final class PlayVideoTests: XCTestCase {
+    func testPlayAVideo() {
+        for said in ["play a Minecraft video", "play an xQc video on YouTube", "can you put on a video about black holes"] {
+            XCTAssertEqual(QuickCommand.playVideo(said)?.last, .click("first video"), said)
+        }
+        XCTAssertNil(QuickCommand.playVideo("play the video"))
+        XCTAssertNil(QuickCommand.playVideo("play a video"))
+        XCTAssertNil(QuickCommand.playVideo("play Stick Season"))
+    }
+}

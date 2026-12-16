@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 2.4.2** (build 37), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 2.5.0** (build 39), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -80,6 +80,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 - **Calendar, reminders, timers and alarms:** timers fire even if Capsay quits. Reminders and events take dates. "What is on Thursday?" and "what's happening December 17?" read your calendars; an empty day says which calendars were checked. Flights and bookings that Calendar found in Mail (Siri Suggestions) are included.
 - **Misheard app names** are matched by sound to installed or open apps ("close bodify" quits Spotify). "Close this down" closes the window. "Go to my first tab" (… last tab) switches tabs, and "go to my Gemini tab" finds a tab by its title or web address (Opera GX, Chrome, Edge, Brave, Arc, Vivaldi, Safari).
 - **Shortcuts, file search (Spotlight), unread Mail, calls, directions.**
+- **Videos:** "play a Minecraft video" or "put on a video about black holes" searches YouTube and plays the first result.
 - **Spotify:** "play Stick Season", "shuffle my Classics playlist". Saved playlists: copy a playlist link, then say "save this playlist as gym".
 - **Video:** "pause the video" checks the page's own button first.
 - **Siri hand-off** for smart home, Focus, Bluetooth, brightness and Find My. Unlocking, doors and deleting ask you first.
@@ -239,7 +240,8 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | Windows 2.1.0 | Side-column chat bubbles, own task cursor, softer glow, no self-clicks, Check for updates |
 | 2.4.0 | **Check for Updates** in the menu: downloads the new version from GitHub and restarts, only when asked |
 | 2.4.1 | No pile of new tabs: "go to YouTube" switches to the YouTube tab you have, and searching a site you're on uses the same tab |
-| **2.4.2** | A click that names a place goes there first: "click a Minecraft video on YouTube" works from any app, and picks a video about that |
+| 2.4.2 | A click that names a place goes there first: "click a Minecraft video on YouTube" works from any app, and picks a video about that |
 | Windows 2.1.1 | Reuses the tab already on a site; clicks that name a site or browser go there first |
+| **2.5.0** | "Play a ___ video" searches YouTube and plays the first result; "search ... and click the first video" does both steps |
 
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.

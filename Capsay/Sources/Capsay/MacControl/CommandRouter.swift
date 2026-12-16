@@ -128,6 +128,28 @@ enum QuickCommand {
         return nil
     }
 
+    /// "Search X on YouTube and click the first video": both steps, so the second is never dropped.
+    static func searchThenClick(_ utterance: String) -> [MacAction]? {
+        let pattern = #"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*(?:search(?: up)?|look up)\s+(?:(youtube)\s+for\s+(.{2,120}?)|(?:for\s+)?(.{2,120}?)\s+on\s+(youtube))[,]?\s+(?:and\s+(?:then\s+)?|then\s+)(?:click|play|open|watch|select|tap)(?:\s+on)?\s+(?:the\s+)?((?:first|second|third|fourth|fifth|top|last)\s+(?:video|one|result)|(?:a|any)\s+video)[.!?]?$"#
+        guard let r = try? NSRegularExpression(pattern: pattern),
+              let m = r.firstMatch(in: utterance, range: NSRange(utterance.startIndex..., in: utterance)) else { return nil }
+        func group(_ i: Int) -> String? { Range(m.range(at: i), in: utterance).map { String(utterance[$0]) } }
+        guard let query = group(2) ?? group(3), var item = group(5)?.lowercased(),
+              let search = try? MacAction.browse(url: nil, query: query, site: "youtube") else { return nil }
+        item = item.replacingOccurrences(of: #"\s(?:one|result)$"#, with: " video", options: .regularExpression)
+        return [search, .click(item)]
+    }
+
+    /// "Play a Minecraft video": search YouTube for it and click the first one.
+    static func playVideo(_ utterance: String) -> [MacAction]? {
+        let pattern = #"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*(?:play|watch|put on|show)(?:\s+me)?\s+(?:a|an|some|any)\s+(?:(.{2,80}?)\s+videos?|videos?\s+(?:about|of|on)\s+(.{2,80}?))(?:\s+on\s+youtube)?(?:\s+please)?[.!?]?$"#
+        guard let r = try? NSRegularExpression(pattern: pattern),
+              let m = r.firstMatch(in: utterance, range: NSRange(utterance.startIndex..., in: utterance)),
+              let range = Range(m.range(at: 1), in: utterance) ?? Range(m.range(at: 2), in: utterance),
+              let search = try? MacAction.browse(url: nil, query: String(utterance[range]), site: "youtube") else { return nil }
+        return [search, .click("first video")]
+    }
+
     private static func hasSecondStep(_ text: String) -> Bool {
         text.range(of: #"(?i)(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b"#, options: .regularExpression) != nil
     }
