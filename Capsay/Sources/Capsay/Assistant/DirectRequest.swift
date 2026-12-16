@@ -1,0 +1,141 @@
+import Foundation
+
+/// Requests answered by macOS itself: no model and no Siri, so they are quick and nothing is invented.
+enum DirectRequest: Equatable {
+    enum Span: Equatable { case day(Date), week, next }
+
+    case startTimer(seconds: Int, label: String), alarm(When), cancelTimers, timerStatus
+    case reminder(String, When?), reminders
+    case agenda(Span), addEvent(String, When, minutes: Int)
+    case runShortcut(String), listShortcuts
+    case findFile(String), openFound(Int)
+    case mail(from: String?)
+    case call(String, video: Bool), directions(String)
+    case battery, storage, wifi(Bool)
+    case playMusic(String, shuffle: Bool, smart: Bool = false, mine: Bool = false), shuffle(Bool), savePlaylist(String), nowPlaying
+
+    static func parse(_ utterance: String, shortcuts: [String] = [], now: Date = Date(), calendar: Calendar = .current) -> DirectRequest? {
+        var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "’", with: "'")
+        text = text.replacingOccurrences(of: #"[.!?]+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^(?i)(?:(?:ok|okay|hey|so|now|please|alright|and)[,.]?\s+)+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^(?i)(?:can|could|would|will) you (?:please )?"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i),?\s+please$"#, with: "", options: .regularExpression)
+        let lower = text.lowercased()
+        func match(_ pattern: String) -> [String]? {
+            guard let regex = try? NSRegularExpression(pattern: "^(?i)(?:" + pattern + ")$"),
+                  let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+            return (0..<m.numberOfRanges).map { i in Range(m.range(at: i), in: text).map { String(text[$0]) } ?? "" }
+        }
+        func has(_ pattern: String) -> Bool { match(pattern) != nil }
+        func mentions(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
+        func capital(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
+        // Shortcuts
+        let bare = lower.replacingOccurrences(of: #"^(?:run|start|begin|activate|do|launch|use)\s+(?:the |my )?(?:shortcut (?:called |named )?)?"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+shortcut$"#, with: "", options: .regularExpression)
+        if mentions(#"^(?:run|start|activate|do|use|launch)\b"#), let name = shortcuts.first(where: { AssistantRequest.key($0) == AssistantRequest.key(bare) }) { return .runShortcut(name) }
+        if let g = match(#"(?:run|start|use) (?:the |my )?(?:shortcut (?:called |named )?(.+)|(.+) shortcut)"#) { return .runShortcut(g[1].isEmpty ? g[2] : g[1]) }
+        if has(#"(?:what|which|list|show)(?: are| me)? ?(?:my |the )?shortcuts(?: do i have| are there)?"#) { return .listShortcuts }
+
+        // Timers and alarms
+        if has(#"(?:cancel|stop|clear|end|delete|turn off) (?:the |my |all |all my )*(?:\w+ )?(?:timers?|alarms?)"#) { return .cancelTimers }
+        if has(#"how (?:much time|long)(?: is)? (?:left|remaining)(?: on (?:the |my )?(?:timer|alarm))?|(?:check|what's on) (?:the |my )?(?:timer|alarm)s?|(?:do i have |are there )?any (?:timers|alarms)(?: set| on)?|(?:what|when) (?:timers|alarms) (?:do i have|are set)"#) { return .timerStatus }
+        if lower.contains("timer"), mentions(#"^(?:set|start|make|create|give|put|begin|an? |\#(When.numberPattern)\b|timer|new)"#), let d = When.duration(text) {
+            var label = text
+            label.removeSubrange(d.range)
+            label = label.replacingOccurrences(of: #"(?i)\b(?:set|start|make|create|give me|put on|begin|an?|the|new|timer|for|of|called|named|on|to|me)\b"#, with: " ", options: .regularExpression)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.-"))
+            return .startTimer(seconds: d.seconds, label: label)
+        }
+        var alarmText = text
+        // Waking up means the morning unless something else is said.
+        if mentions(#"^wake me"#), !mentions(#"\b(?:[ap]\.?m\b|noon|night|tonight|evening|afternoon|morning)"#) {
+            alarmText = text.replacingOccurrences(of: #"(?i)\b(at|by) (\d{1,2}(?:[:.]\d{2})?)\b"#, with: "$1 $2 am", options: .regularExpression)
+        }
+        if mentions(#"^(?:set|create|make|put) (?:an |my |the )?alarm\b|^wake me(?: up)?\b|^alarm (?:for|at)\b"#), let w = When.find(in: alarmText.replacingOccurrences(of: #"(?i)\bfor (?=(?:six|seven|eight|nine|ten|five|four|eleven|twelve)\b)"#, with: "at ", options: .regularExpression), now: now, calendar: calendar), w.hasTime { return .alarm(w) }
+
+        // Reminders
+        if has(#"(?:what are|what's|list|show|read)(?: me)? (?:on )?(?:my |the )(?:reminders|to-?do(?:s| list)?|tasks)(?: today| for today| due today)?|(?:do i have )?any reminders(?: today)?"#) { return .reminders }
+        if let g = match(#"(?:set |make |create |add )?(?:a )?remind(?:er)?(?: me)?(?: to| that| about| for)?[,:]? (.+)"#) {
+            let when = When.find(in: g[1], now: now, calendar: calendar)
+            let body = (when?.rest ?? g[1]).replacingOccurrences(of: #"^(?i)(?:to|that|about)\s+"#, with: "", options: .regularExpression)
+            if !body.isEmpty { return .reminder(capital(body), when) }
+        }
+
+        // Calendar
+        if has(#"(?:what(?:'s| is)|when(?:'s| is)) (?:my )?next (?:meeting|event|class|appointment|thing)(?: on my calendar)?"#) { return .agenda(.next) }
+        if has(#"(?:what(?:'s| is| does) |how(?:'s| is| does) |show (?:me )?|read (?:me )?|check |do i have |what do i have |am i (?:free|busy)|any (?:meetings|events|classes|plans)).*"#),
+           mentions(#"\b(?:my calendar|the calendar|my schedule|my agenda|my day|my week|my today|meetings|(?:any|my) (?:events|classes|plans)|am i (?:free|busy)|do i have (?:anything|a class|class|today|tomorrow|this|on|planned)|what do i have (?:today|tomorrow|this|on|next|planned))\b"#) {
+            if lower.contains("week"), !lower.contains("next week") { return .agenda(.week) }
+            return .agenda(.day(calendar.startOfDay(for: When.find(in: text, now: now, calendar: calendar)?.date ?? now)))
+        }
+        // "What is on Thursday?", "anything happening December 17?": a day with nothing else is a calendar question.
+        if let g = match(#"(?:what(?:'s| is)|is there anything|anything|what do i have) (?:on|happening|going on|planned|scheduled|in my calendar|on my calendar)(?: for| on)? (.+)"#),
+           let w = When.find(in: g[1], now: now, calendar: calendar), !w.hasTime,
+           w.rest.range(of: #"(?i)^(?:(?:the|this|next|for|on)\s*)*$"#, options: .regularExpression) != nil {
+            return .agenda(.day(calendar.startOfDay(for: w.date)))
+        }
+        if let g = match(#"(?:add|create|schedule|put|make|set up|book)(?: an?| the)? ?(?:new )?(?:calendar )?(?:event|meeting|appointment)?(?: called| named| for|:)? ?(.+?)(?: (?:to|on|in) (?:my )?calendar)?"#),
+           mentions(#"\b(?:event|meeting|appointment|calendar|schedule|book)\b"#), let when = When.find(in: g[1], now: now, calendar: calendar), when.hasTime {
+            var body = when.rest, minutes = 60
+            if let d = When.duration(body), let r = body.range(of: #"(?i)\bfor (?=\#(When.numberPattern)\b|half)"#, options: .regularExpression), r.upperBound <= d.range.lowerBound {
+                minutes = max(5, d.seconds / 60)
+                body.removeSubrange(r.lowerBound..<d.range.upperBound)
+            }
+            body = body.replacingOccurrences(of: #"(?i)^(?:called|named|for|an?|the)\s+|\s+(?:to|on|in)(?: my)?(?: calendar)?$"#, with: "", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " ,."))
+            if body.count >= 2 { return .addEvent(capital(body), when, minutes: minutes) }
+        }
+
+        // Mail, calls, places
+        if let g = match(#"(?:do i have |have i got |are there |any |check |check for |read |show (?:me )?)(?:any |my |the )?(?:new |unread |recent )?(?:e-?mails?|mail|inbox)(?: from (.+?))?(?: today)?"#) { return .mail(from: g[1].isEmpty ? nil : g[1]) }
+        if let g = match(#"did (.+?) (?:e-?mail) me(?: back| today)?"#) { return .mail(from: g[1]) }
+        if let g = match(#"(call|dial|phone|ring|facetime) (?:up )?(.{2,40}?)(?: on facetime)?"#), !["it", "it a day", "this", "that", "me", "the function"].contains(g[2].lowercased()), !g[2].lowercased().hasPrefix("it ") {
+            return .call(g[2], video: g[1].lowercased() == "facetime" || lower.hasSuffix("on facetime"))
+        }
+        if let g = match(#"(?:get |give me |show me )?directions to (.{2,80})|(?:navigate|drive|take me) to (.{2,80})"#) { return .directions(g[1].isEmpty ? g[2] : g[1]) }
+
+        // "Open Spotify and play ..." is one request. Spotify lets other apps turn on ordinary shuffle only.
+        if let r = text.range(of: #"(?i)^(?:open|launch|go to|start) (?:up )?spotify,? (?:and|then|and then) (?=(?:smart )?(?:shuffle|play|put on)\b)"#, options: .regularExpression) {
+            return parse(String(text[r.upperBound...]), shortcuts: shortcuts, now: now, calendar: calendar)
+        }
+        if let r = text.range(of: #"(?i)^smart[ -]shuffle\b"#, options: .regularExpression), case .playMusic(let name, _, _, let mine)? = parse("shuffle" + text[r.upperBound...], shortcuts: shortcuts, now: now, calendar: calendar) {
+            return .playMusic(name, shuffle: true, smart: true, mine: mine)
+        }
+        // Music by name. Bare "play" and "pause", and videos, are handled as commands.
+        if let g = match(#"(?:turn |switch )?shuffle (on|off)|(?:turn|switch) (on|off) shuffle"#) { return .shuffle((g[1] + g[2]).lowercased() == "on") }
+        if lower == "shuffle" || lower == "shuffle it" || lower == "shuffle my music" { return .shuffle(true) }
+        if has(#"what(?:'s| is) (?:this song|playing|this track|the song)(?: called| right now| on spotify)?|what song is (?:this|playing)|who(?:'s| is) (?:this by|singing)"#) { return .nowPlaying }
+        if let g = match(#"save (?:this|that|the) (?:playlist|album|song|artist|link|spotify link) as (?:my )?(.{2,40})|this is my (.{2,40}) playlist"#) { return .savePlaylist(g[1].isEmpty ? g[2] : g[1]) }
+        if let g = match(#"(play|shuffle|put on|start playing)(?: me)?(?: my| the| some)? (.{2,70}?)(?: on spotify| in spotify)?"#),
+           !mentions(#"\b(?:videos?|youtube|clip|shorts?|netflix|twitch|movie|game|result|link|article|next|previous|first|second|third|again|last (?:one|song))\b"#) {
+            var name = g[2].replacingOccurrences(of: #"(?i)\s+(?:playlist|album|mix|song|radio|station)$"#, with: "", options: .regularExpression)
+            name = name.replacingOccurrences(of: #"(?i)^(?:song|playlist|album)s? (?:called |named |by )?"#, with: "", options: .regularExpression)
+            let generic: Set<String> = ["music", "song", "songs", "it", "that", "this", "something", "spotify", "again", "some music", "my music", "pause", "along", "dead", "with", "chess", "audio", "sound", "dumb", "playlist"]
+            if name.count >= 2, !generic.contains(name.lowercased()) { return .playMusic(name, shuffle: g[1].lowercased() == "shuffle", mine: mentions(#"^(?:play|shuffle|put on|start playing)(?: me)? my\b|\bplaylist\b"#)) }
+        }
+
+        // This Mac
+        if has(#"(?:how much|what's(?: my| the)?|what is(?: my| the)?|check(?: my| the)?|how's(?: my| the)?) ?(?:battery)(?: level| percentage| life)?(?: do i have)?(?: left| remaining)?|battery(?: level)?"#) { return .battery }
+        if has(#"how much (?:storage|disk space|space)(?: do i have)?(?: left| free)?(?: on my mac)?|(?:check|what's) my storage"#) { return .storage }
+        if let g = match(#"(?:turn|switch) (on|off) (?:the |my )?wi-?fi|(?:turn|switch) (?:the |my )?wi-?fi (on|off)"#) { return .wifi((g[1] + g[2]).lowercased() == "on") }
+        if has(#"(?:enable|connect) (?:the |my )?wi-?fi"#) { return .wifi(true) }
+        if has(#"(?:disable|disconnect) (?:the |my )?wi-?fi"#) { return .wifi(false) }
+
+        // Files
+        if let n = openIndex(lower) { return .openFound(n) }
+        if let g = match(#"(?:find|search for|locate|look for|where(?:'s| is)|pull up) (?:me )?(?:my |the |a )?(.{2,60}?) (file|document|doc|pdf|spreadsheet|presentation|slides|folder|image|photo|screenshot)s?(?: (?:on|in) my (?:mac|computer|documents|desktop|downloads))?"#) {
+            return .findFile(["word", "pdf", "excel", "new", "latest", "last"].contains(g[1].lowercased()) ? g[1] + " " + g[2] : g[1])
+        }
+        if let g = match(#"(?:find|locate|where(?:'s| is)) my (.{2,60}?)(?: (?:on|in) my (?:mac|computer|documents|desktop|downloads))?"#),
+           g[1].range(of: #"(?i)^(?:phone|iphone|ipad|keys|wallet|airpods|car|location|friends?|watch|mac|dog|cat|mom|dad)\b|calendar|schedule"#, options: .regularExpression) == nil { return .findFile(g[1]) }
+        return nil
+    }
+
+    /// "open the first file" after a file search; "open the first one" is decided by what was listed last.
+    private static func openIndex(_ s: String) -> Int? {
+        let words = ["first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "1": 0, "2": 1, "3": 2, "one": 0, "two": 1, "three": 2]
+        if ["open it", "open that", "open that one", "open the file", "open that file", "show me that file"].contains(s) { return 0 }
+        guard s.range(of: #"^(?:open|show me) (?:the )?(?:first|second|third|fourth|fifth) (?:one|file|document)$|^(?:open|show me) (?:number|file) (?:\d|one|two|three)$"#, options: .regularExpression) != nil else { return nil }
+        return s.split(separator: " ").reversed().compactMap { words[String($0)] }.last
+    }
+}

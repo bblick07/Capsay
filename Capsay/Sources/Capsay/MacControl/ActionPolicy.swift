@@ -1,0 +1,157 @@
+import Foundation
+
+/// What is on screen at the moment a step is about to run.
+struct ActionContext: Equatable, Sendable {
+    var bundleID = ""
+    var appName = ""
+    var isBrowser = false          // Chromium, Electron or Safari content
+    var focusedRole: String?       // AX role of the focused element, if known
+    var focusedIsSecure = false    // password field or secure keyboard entry
+    var elementText = ""           // every label of the element about to be clicked
+    var taskGoal: String?          // set while a task runs: the job the person asked for
+}
+
+/// Decides which steps run at once. Plain code on purpose: the language model has
+/// no say in it, and it is checked against the app that is really in front when
+/// the step runs, not the one the request mentioned.
+enum ActionPolicy {
+    enum Verdict: Equatable { case run, confirm(String), refuse(String) }
+
+    static let terminals: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
+        "org.alacritty", "co.zeit.hyper", "com.github.wez.wezterm", "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts"]
+    /// Editors with a built-in terminal, where Return or a paste may run something.
+    static let editors: [String] = ["com.microsoft.VSCode", "com.todesktop.", "com.jetbrains.", "com.apple.dt.Xcode", "dev.zed.", "com.sublimetext.", "org.eclipse."]
+    static let messaging: [String] = [
+        "com.apple.MobileSMS", "com.apple.mail", "com.microsoft.Outlook", "com.tinyspeck.slackmacgap", "com.hnc.Discord", "net.whatsapp.",
+        "ru.keepcoder.Telegram", "org.telegram.", "org.whispersystems.", "com.microsoft.teams", "com.facebook.", "us.zoom.", "com.readdle.",
+        "com.anthropic.", "com.openai.", "com.google.Gemini", "com.apple.FaceTime"]
+    /// System prompts and Capsay itself are never operated.
+    static let offLimits: Set<String> = [
+        "com.apple.SecurityAgent", "com.apple.UserNotificationCenter", "com.apple.loginwindow", "com.apple.coreservices.uiagent",
+        "com.apple.LocalAuthentication.UIAgent", "local.capsay.app"]
+    static let sensitive: [String] = ["com.apple.systempreferences", "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.", "com.bitwarden.", "com.apple.DiskUtility", "com.apple.ActivityMonitor"]
+
+    private static let riskyWords = [
+        "send", "delete", "remove", "discard", "trash", "erase", "clear", "reset", "uninstall", "quit", "kill", "buy", "purchase", "pay",
+        "payment", "order", "checkout", "check out", "bid", "donate", "transfer", "withdraw", "deposit", "confirm", "approve", "authorize",
+        "allow", "grant", "accept", "agree", "post", "publish", "tweet", "reply", "forward", "share", "invite", "sign out", "log out",
+        "logout", "shut down", "restart", "empty", "unsubscribe", "deactivate", "revoke", "merge", "deploy", "run", "execute", "install",
+        "call", "place order", "don't save", "overwrite", "replace"]
+
+    /// Everyday shortcuts. Anything not listed asks first.
+    private static let safeShortcuts: Set<String> = {
+        var s: Set<String> = [
+            "escape", "tab", "shift+tab", "space", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
+            "cmd+tab", "cmd+`", "ctrl+tab", "ctrl+shift+tab", "cmd+shift+t", "cmd+shift+n", "cmd+shift+z", "cmd+shift+[", "cmd+shift+]",
+            "cmd+=", "cmd+-", "cmd+[", "cmd+]", "cmd+,", "cmd+up", "cmd+down", "cmd+left", "cmd+right"]
+        for key in "twlrnfgcaxzsmhodkp0123456789" { s.insert("cmd+\(key)") }
+        // Not harmless everywhere: Cmd-D bookmarks or chooses Don't Save, Cmd-K clears, Cmd-O opens, Cmd-X cuts, Cmd-P prints.
+        for key in "dkoxp" { s.remove("cmd+\(key)") }
+        return s
+    }()
+
+    static func verdict(_ action: MacAction, _ c: ActionContext) -> Verdict {
+        switch action {
+        case .openApp, .browse:
+            return .run
+
+        case .message(let to, let text):
+            return text.isEmpty ? .run : .confirm("Text \(to): \"\(brief(text))\"")
+
+        case .system(.quit(let app)):
+            return .confirm("Quit \(app)?")
+        case .system:
+            return .run
+
+        case .click(let label):
+            if offLimits.contains(c.bundleID) { return .refuse("I don't operate system prompts.") }
+            let shown = c.elementText.isEmpty ? label : c.elementText
+            if sensitive.contains(where: c.bundleID.hasPrefix) { return .confirm("Click \"\(brief(shown))\" in \(c.appName)?") }
+            // During a task, only clicks that spend money, delete, send or sign out ask, judged by the
+            // button's own name. Hidden descriptions ("Order groceries" on a search box) don't count.
+            if let goal = c.taskGoal {
+                return needsAskingInTask(label, goal: goal) ? .confirm("Click \"\(brief(label))\" in \(c.appName)?") : .run
+            }
+            if isRisky(label) || isRisky(c.elementText) { return .confirm("Click \"\(brief(shown))\" in \(c.appName)?") }
+            return .run
+
+        case .type(let text):
+            if offLimits.contains(c.bundleID) { return .refuse("I don't type into system prompts.") }
+            if c.focusedIsSecure { return .refuse("I don't type into password fields.") }
+            if terminals.contains(c.bundleID) || sensitive.contains(where: c.bundleID.hasPrefix) {
+                return .confirm("Type \"\(brief(text))\" in \(c.appName)?")
+            }
+            if text.contains("\n") {
+                let maySend = c.isBrowser || messaging.contains(where: c.bundleID.hasPrefix)
+                return .confirm(maySend ? "Type several lines in \(c.appName)? Each new line presses Return, which may send it."
+                                        : "Type several lines in \(c.appName)?")
+            }
+            // With no text field focused, letters are shortcuts on many pages (# deletes mail in Gmail).
+            if c.isBrowser, !isTextRole(c.focusedRole) { return .confirm("No text field is selected. Type \"\(brief(text))\" anyway?") }
+            return .run
+
+        case .shortcut(let shortcut):
+            if offLimits.contains(c.bundleID) { return .refuse("I don't operate system prompts.") }
+            let ask = Verdict.confirm("Press \(shortcut.label) in \(c.appName)?")
+            let name = canonical(shortcut)
+            if name == "escape" { return .run }
+            if terminals.contains(c.bundleID) { return ["cmd+t", "cmd+n", "cmd+tab", "cmd+c"].contains(name) ? .run : ask }
+            if sensitive.contains(where: c.bundleID.hasPrefix) { return name == "cmd+tab" ? .run : ask }
+            if name == "enter" {
+                if c.focusedIsSecure || isEditor(c) || messaging.contains(where: c.bundleID.hasPrefix) { return ask }
+                // In web text areas Return usually sends (chat, mail, comments); in single-line fields it searches.
+                if c.isBrowser { return ["AXTextField", "AXComboBox", "AXSearchField"].contains(c.focusedRole ?? "") ? .run : ask }
+                return isTextRole(c.focusedRole) ? .run : ask // otherwise it may press a dialog's default button
+            }
+            // Space presses a focused button or link; on a page it otherwise just scrolls.
+            if name == "space" {
+                let pressable = ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXPopUpButton"]
+                return isTextRole(c.focusedRole) || (c.isBrowser && !pressable.contains(c.focusedRole ?? "")) ? .run : ask
+            }
+            if name == "cmd+v" { return isEditor(c) || c.focusedIsSecure ? ask : .run }
+            return safeShortcuts.contains(name) ? .run : ask
+        }
+    }
+
+    static func isTextRole(_ role: String?) -> Bool {
+        ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role ?? "")
+    }
+
+    /// Always asked during a task: spending money, deleting, signing out. Asked unless the person's
+    /// request already said to: sending, posting, replying, sharing.
+    static func needsAskingInTask(_ label: String, goal: String) -> Bool {
+        func has(_ text: String, _ words: [String]) -> Bool {
+            let padded = " " + text.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined()
+                .split(separator: " ").joined(separator: " ") + " "
+            return words.contains { padded.contains(" \($0) ") }
+        }
+        let money = ["buy", "buy now", "purchase", "pay", "pay now", "payment", "checkout", "check out", "proceed to checkout", "place order",
+                     "place your order", "complete order", "submit order", "donate", "transfer", "withdraw", "deposit", "bid", "subscribe and pay"]
+        let lasting = ["delete", "erase", "trash", "uninstall", "discard", "empty trash", "sign out", "log out", "logout", "deactivate", "revoke"]
+        let sending = ["send", "post", "publish", "tweet", "reply", "forward", "share", "invite"]
+        if has(label, money) || has(label, lasting) { return true }
+        if has(label, sending) { return !has(goal, sending + ["text", "message", "email", "tell"]) }
+        if label.contains("$") && has(label, ["order", "pay", "buy"]) { return true }
+        return false
+    }
+
+    static func isRisky(_ text: String) -> Bool {
+        let lower = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        if lower.contains(where: { "$€£¥".contains($0) }) { return true }
+        let padded = " " + lower.map { $0.isLetter || $0.isNumber || $0 == "'" ? String($0) : " " }.joined()
+            .split(separator: " ").joined(separator: " ") + " "
+        return riskyWords.contains { padded.contains(" \($0) ") }
+    }
+
+    private static func isEditor(_ c: ActionContext) -> Bool { editors.contains(where: c.bundleID.hasPrefix) }
+
+    private static func canonical(_ s: Shortcut) -> String {
+        (["cmd", "ctrl", "option", "shift"].filter(s.modifiers.contains) + [s.key]).joined(separator: "+")
+    }
+
+    static func brief(_ text: String) -> String {
+        let one = text.replacingOccurrences(of: "\n", with: " ")
+        return one.count > 60 ? one.prefix(59) + "…" : one
+    }
+}

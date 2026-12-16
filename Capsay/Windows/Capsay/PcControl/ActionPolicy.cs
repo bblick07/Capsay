@@ -1,0 +1,154 @@
+namespace Capsay;
+
+/// What is on screen at the moment a step is about to run.
+sealed record ActionContext
+{
+    public string Process { get; init; } = "";       // executable name, lowercase, without .exe
+    public string AppName { get; init; } = "";
+    public bool IsBrowser { get; init; }               // Chromium, Firefox or Electron content
+    public string? FocusedRole { get; init; }          // UI Automation control type of the focused element, if known
+    public bool FocusedIsSecure { get; init; }         // password field
+    public string ElementText { get; init; } = "";     // every label of the element about to be clicked
+    public string? TaskGoal { get; init; }             // set while a task runs: the job the person asked for
+}
+
+/// Decides which steps run at once. Plain code on purpose: the language model has
+/// no say in it, and it is checked against the app that is really in front when
+/// the step runs, not the one the request mentioned.
+static class ActionPolicy
+{
+    public abstract record Verdict
+    {
+        public sealed record Run : Verdict;
+        public sealed record Confirm(string Question) : Verdict;
+        public sealed record Refuse(string Why) : Verdict;
+    }
+
+    public static readonly HashSet<string> Terminals =
+        ["windowsterminal", "wt", "cmd", "powershell", "pwsh", "conhost", "openconsole", "wezterm-gui", "alacritty", "mintty", "putty", "kitty", "hyper", "tabby", "warp", "wsl", "bash"];
+    /// Editors with a built-in terminal, where Enter or a paste may run something.
+    public static readonly HashSet<string> Editors = ["code", "code - insiders", "cursor", "windsurf", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "clion64", "goland64", "zed", "sublime_text", "eclipse", "notepad++"];
+    public static readonly HashSet<string> Messaging =
+        ["outlook", "olk", "hxoutlook", "thunderbird", "slack", "discord", "whatsapp", "telegram", "signal", "teams", "ms-teams", "messenger", "zoom", "skype", "claude", "chatgpt", "phoneexperiencehost", "mail"];
+    /// System prompts and Capsay itself are never operated.
+    public static readonly HashSet<string> OffLimits = ["consent", "credentialuibroker", "logonui", "lockapp", "securityhealthsystray", "useraccountcontrolsettings", "capsay"];
+    public static readonly HashSet<string> Sensitive =
+        ["systemsettings", "control", "mmc", "regedit", "taskmgr", "1password", "bitwarden", "keepass", "keepassxc", "dashlane", "lastpass", "diskmgmt", "secpol", "gpedit", "windowssecurity", "securityhealthhost"];
+
+    static readonly string[] RiskyWords =
+    [
+        "send", "delete", "remove", "discard", "trash", "erase", "clear", "reset", "uninstall", "quit", "kill", "buy", "purchase", "pay",
+        "payment", "order", "checkout", "check out", "bid", "donate", "transfer", "withdraw", "deposit", "confirm", "approve", "authorize",
+        "allow", "grant", "accept", "agree", "post", "publish", "tweet", "reply", "forward", "share", "invite", "sign out", "log out",
+        "logout", "shut down", "restart", "empty", "unsubscribe", "deactivate", "revoke", "merge", "deploy", "run", "execute", "install",
+        "call", "place order", "don't save", "overwrite", "replace", "yes", "format",
+    ];
+
+    /// Everyday shortcuts. Anything not listed asks first.
+    static readonly HashSet<string> SafeShortcuts = Build();
+
+    static HashSet<string> Build()
+    {
+        var s = new HashSet<string>
+        {
+            "escape", "tab", "shift+tab", "space", "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "f5",
+            "alt+tab", "alt+shift+tab", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+shift+n", "ctrl+shift+z", "ctrl+y",
+            "ctrl+=", "ctrl+-", "ctrl+0", "alt+left", "alt+right", "ctrl+home", "ctrl+end", "ctrl+pageup", "ctrl+pagedown",
+            "ctrl+shift+=", "win+left", "win+right", "win+up", "win+down", "win+d",
+        };
+        foreach (var key in "twlrnfgcazsmhb123456789") s.Add($"ctrl+{key}");
+        // Not harmless everywhere: Ctrl-D bookmarks or deletes, Ctrl-K clears, Ctrl-O opens, Ctrl-X cuts, Ctrl-P prints.
+        foreach (var key in "dkoxp") s.Remove($"ctrl+{key}");
+        return s;
+    }
+
+    static bool IsSensitive(string process) => Sensitive.Contains(process);
+
+    public static Verdict Decide(PcAction action, ActionContext c)
+    {
+        switch (action)
+        {
+            case PcAction.OpenApp or PcAction.Browse:
+                return new Verdict.Run();
+            case PcAction.Message m:
+                return m.Text.Length == 0 ? new Verdict.Run() : new Verdict.Confirm($"Text {m.To}: \"{Text.Brief(m.Text)}\"");
+            case PcAction.System { Command: SystemCommand.Quit q }:
+                return new Verdict.Confirm($"Quit {q.App}?");
+            case PcAction.System:
+                return new Verdict.Run();
+
+            case PcAction.Click click:
+            {
+                if (OffLimits.Contains(c.Process)) return new Verdict.Refuse("I don't operate system prompts.");
+                var shown = c.ElementText.Length == 0 ? click.Label : c.ElementText;
+                if (IsSensitive(c.Process)) return new Verdict.Confirm($"Click \"{Text.Brief(shown)}\" in {c.AppName}?");
+                // During a task, only clicks that spend money, delete, send or sign out ask, judged by the
+                // button's own name. Hidden descriptions ("Order groceries" on a search box) don't count.
+                if (c.TaskGoal is { } goal)
+                    return NeedsAskingInTask(click.Label, goal) ? new Verdict.Confirm($"Click \"{Text.Brief(click.Label)}\" in {c.AppName}?") : new Verdict.Run();
+                if (IsRisky(click.Label) || IsRisky(c.ElementText)) return new Verdict.Confirm($"Click \"{Text.Brief(shown)}\" in {c.AppName}?");
+                return new Verdict.Run();
+            }
+
+            case PcAction.TypeText t:
+                if (OffLimits.Contains(c.Process)) return new Verdict.Refuse("I don't type into system prompts.");
+                if (c.FocusedIsSecure) return new Verdict.Refuse("I don't type into password fields.");
+                if (Terminals.Contains(c.Process) || IsSensitive(c.Process)) return new Verdict.Confirm($"Type \"{Text.Brief(t.Text)}\" in {c.AppName}?");
+                if (t.Text.Contains('\n')) return new Verdict.Confirm($"Type several lines in {c.AppName}?");
+                // With no text field focused, letters are shortcuts on many pages (# deletes mail in Gmail).
+                if (c.IsBrowser && !IsTextRole(c.FocusedRole)) return new Verdict.Confirm($"No text field is selected. Type \"{Text.Brief(t.Text)}\" anyway?");
+                return new Verdict.Run();
+
+            case PcAction.Press p:
+            {
+                if (OffLimits.Contains(c.Process)) return new Verdict.Refuse("I don't operate system prompts.");
+                var ask = new Verdict.Confirm($"Press {p.Shortcut.Label} in {c.AppName}?");
+                var name = p.Shortcut.Canonical;
+                if (name == "escape") return new Verdict.Run();
+                if (Terminals.Contains(c.Process)) return name is "ctrl+shift+t" or "ctrl+shift+n" or "alt+tab" or "ctrl+shift+c" ? new Verdict.Run() : ask;
+                if (IsSensitive(c.Process)) return name == "alt+tab" ? new Verdict.Run() : ask;
+                if (name == "enter")
+                {
+                    if (c.FocusedIsSecure || Editors.Contains(c.Process) || Messaging.Contains(c.Process)) return ask;
+                    // In web text areas Enter usually sends (chat, mail, comments); in single-line fields it searches.
+                    if (c.IsBrowser) return c.FocusedRole is "edit" or "combo box" ? new Verdict.Run() : ask;
+                    return IsTextRole(c.FocusedRole) ? new Verdict.Run() : ask; // otherwise it may press a dialog's default button
+                }
+                if (name == "space") return IsTextRole(c.FocusedRole) || c.IsBrowser ? new Verdict.Run() : ask; // presses a focused button
+                if (name == "ctrl+v") return Editors.Contains(c.Process) || c.FocusedIsSecure ? ask : new Verdict.Run();
+                if (name == "alt+f4") return new Verdict.Confirm($"Close {c.AppName}?");
+                return SafeShortcuts.Contains(name) ? new Verdict.Run() : ask;
+            }
+        }
+        return new Verdict.Refuse("I can't do that.");
+    }
+
+    public static bool NeedsAskingInTask(string label, string goal)
+    {
+        static bool Has(string text, IEnumerable<string> words)
+        {
+            var cleaned = new string(text.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray());
+            var padded = " " + string.Join(' ', cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries)) + " ";
+            return words.Any(w => padded.Contains($" {w} "));
+        }
+        string[] money = ["buy", "buy now", "purchase", "pay", "pay now", "payment", "checkout", "check out", "proceed to checkout", "place order",
+            "place your order", "complete order", "submit order", "donate", "transfer", "withdraw", "deposit", "bid", "subscribe and pay"];
+        string[] lasting = ["delete", "erase", "trash", "uninstall", "discard", "empty trash", "empty recycle bin", "sign out", "log out", "logout", "deactivate", "revoke"];
+        string[] sending = ["send", "post", "publish", "tweet", "reply", "forward", "share", "invite"];
+        if (Has(label, money) || Has(label, lasting)) return true;
+        if (Has(label, sending)) return !Has(goal, [.. sending, "text", "message", "email", "tell"]);
+        if (label.Contains('$') && Has(label, ["order", "pay", "buy"])) return true;
+        return false;
+    }
+
+    public static bool IsTextRole(string? role) => role is "edit" or "document" or "combo box";
+
+    public static bool IsRisky(string text)
+    {
+        var lower = text.ToLowerInvariant().Replace("’", "'");
+        if (lower.Any(ch => "$€£¥".Contains(ch))) return true;
+        var cleaned = new string(lower.Select(ch => char.IsLetterOrDigit(ch) || ch == '\'' ? ch : ' ').ToArray());
+        var padded = " " + string.Join(' ', cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries)) + " ";
+        return RiskyWords.Any(w => padded.Contains($" {w} "));
+    }
+}

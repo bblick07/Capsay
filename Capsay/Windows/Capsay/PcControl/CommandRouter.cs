@@ -1,0 +1,268 @@
+using System.Text.RegularExpressions;
+
+namespace Capsay;
+
+/// Decides, from the words alone, whether something is a request to do something on the PC.
+///
+/// It leans towards yes. Calling a question a command only means the larger model answers it;
+/// calling a command a question would send it to a model that cannot act but says it did.
+static class CommandRouter
+{
+    const string Lead = @"^(?:(?:ok|okay|hey|now|so|and|then|please|alright|just|also|um|uh|actually|capsay)[,.]?\s+)*";
+    const string Filler = @"(?:(?:please|maybe|just|possibly|kindly|quickly|also|now|perhaps|then)\s+)*";
+    const string Ask = @"(?:(?:can|could|would|will)\s+you\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+|i(?:'d|\s+would)\s+like\s+(?:you\s+)?to\s+|go\s+ahead\s+and\s+|let's\s+|try\s+to\s+)?";
+    static readonly string[] Verbs =
+    [
+        "open", "launch", "start", "run", "fire up", "bring up", "pull up", "load", "switch", "go", "take me", "navigate", "visit", "quit", "close", "exit", "kill",
+        "click", "tap", "press", "hit", "select", "choose", "check", "uncheck", "tick", "type", "write", "enter", "fill", "insert", "paste", "copy", "cut", "undo", "redo", "save",
+        "search", "google", "look up", "find", "play", "pause", "unpause", "resume", "stop", "shuffle", "skip", "next", "previous", "mute", "unmute", "silence",
+        "volume", "turn", "set", "make", "raise", "lower", "increase", "decrease", "quieter", "louder", "dim", "dark mode", "light mode", "toggle", "enable", "disable",
+        "put", "move", "snap", "tile", "resize", "minimize", "maximize", "hide", "scroll", "refresh", "reload", "reopen", "new tab", "new window", "back", "forward",
+        "text", "message", "send", "reply", "call", "email", "tell", "ask", "let", "remind", "reminder", "note", "take", "add", "create", "schedule",
+        "delete", "remove", "empty", "clear", "trash", "download", "upload", "share", "submit", "log", "sign", "focus", "screenshot", "use", "do it", "do that", "try again", "again",
+    ];
+    /// Starts like a command but is talk: "tell me a joke", "write a poem", "find the area of a circle".
+    static readonly string[] Talk =
+    [
+        @"^(?:tell|give|teach|show|ask)\s+me\b", @"^(?:let\s+me|let's\s+(?:talk|discuss|say|chat))\b",
+        @"^(?:write|make|create|give)\s+(?:me\s+)?(?:up\s+)?(?:a|an|some|the|another|two|three)\s+(?:\w+\s+){0,3}(?:poem|joke|story|haiku|song|limerick|essay|list|summary|sentence|paragraph|function|script|code|program|email|letter|riddle|rhyme|recipe|plan)\b",
+        @"^(?:find|set)\s+(?:the\s+)?(?:area|sum|value|derivative|square root|average|difference)\b",
+    ];
+    const string Speaking = @"^(?:explain|describe|summari[sz]e|translate|help|define|list|name|compare|recommend|suggest|give|tell|teach|answer|repeat|say|spell|clarify|elaborate|think|believe|imagine|guess|know|understand|hear|see|remember|talk|speak|recite|count|calculate|convert|solve|compute|be|explain|rephrase|paraphrase|simplify|proofread|brainstorm|come up with|walk me)\b";
+    /// About something Capsay did, which only the action model's history knows.
+    const string About = @"^(?:did|have|were|are)\s+(?:you|it|that)\s+(?:do|done|doing|send|sent|open|opened|finish|finished|work|type|typed|click|clicked|quit|able)\b|^(?:did|has)\s+(?:it|that)\s+(?:work|go|send)";
+    static readonly string VerbPattern = "^(?:" + string.Join("|", Verbs.Select(Regex.Escape)) + @")\b";
+
+    static string Clean(string utterance) => utterance.ToLowerInvariant().Replace("’", "'").Trim();
+
+    /// "Did you do it?" - answered from the record, never by a model.
+    public static bool AsksWhatHappened(string utterance) => Regex.IsMatch(Clean(utterance), About);
+
+    public static bool IsCommand(string utterance)
+    {
+        var text = Clean(utterance);
+        if (text.Length == 0) return false;
+        if (Regex.IsMatch(text, About)) return true;
+        var body = Regex.Replace(text, Lead + Ask + Filler, "");
+        if (Talk.Any(p => Regex.IsMatch(body, p))) return false;
+        // "Could you ..." is a request to act unless what follows is plainly talking.
+        if (Regex.IsMatch(text, Lead + @"(?:can|could|would|will)\s+you\b") && !Regex.IsMatch(body, Speaking)) return true;
+        return Regex.IsMatch(body, VerbPattern);
+    }
+
+    /// Asks to send something other than words, which has no tool.
+    public static bool SendsFile(string utterance)
+    {
+        var lower = utterance.ToLowerInvariant();
+        return Regex.IsMatch(lower, @"\b(?:send|text|message|share|email|forward)\b.*\b(?:screenshots?|photos?|pictures?|pics?|images?|files?|videos?|documents?|pdfs?|attachments?)\b")
+            && !Regex.IsMatch(lower, @"^\W*(?:what|how|why|when|who|where|is|are|do|does)\b|\b(?:saying|says|that says)\b");
+    }
+}
+
+/// Everyday one-step commands that need no model: instant, and exactly what was said.
+static class QuickCommand
+{
+    static readonly Dictionary<string, SystemCommand> Phrases = new()
+    {
+        ["mute"] = new SystemCommand.Mute(true), ["mute my pc"] = new SystemCommand.Mute(true), ["mute my computer"] = new SystemCommand.Mute(true),
+        ["mute the sound"] = new SystemCommand.Mute(true), ["unmute"] = new SystemCommand.Mute(false), ["unmute my pc"] = new SystemCommand.Mute(false),
+        ["unmute my computer"] = new SystemCommand.Mute(false),
+        ["volume up"] = new SystemCommand.VolumeStep(12), ["turn it up"] = new SystemCommand.VolumeStep(12), ["volume down"] = new SystemCommand.VolumeStep(-12),
+        ["turn it down"] = new SystemCommand.VolumeStep(-12), ["turn the volume up"] = new SystemCommand.VolumeStep(12), ["turn the volume down"] = new SystemCommand.VolumeStep(-12),
+        ["pause"] = new SystemCommand.Pause(), ["unpause"] = new SystemCommand.Play(), ["unpause the music"] = new SystemCommand.Play(), ["unpause it"] = new SystemCommand.Play(),
+        ["resume"] = new SystemCommand.Play(), ["pause it"] = new SystemCommand.Pause(),
+        ["pause the video"] = new SystemCommand.PauseVideo(), ["pause video"] = new SystemCommand.PauseVideo(), ["stop the video"] = new SystemCommand.PauseVideo(),
+        ["unpause the video"] = new SystemCommand.PlayVideo(), ["unpause video"] = new SystemCommand.PlayVideo(), ["resume the video"] = new SystemCommand.PlayVideo(),
+        ["resume video"] = new SystemCommand.PlayVideo(), ["play the video"] = new SystemCommand.PlayVideo(), ["play video"] = new SystemCommand.PlayVideo(),
+        ["continue the video"] = new SystemCommand.PlayVideo(),
+        ["pause the music"] = new SystemCommand.Pause(), ["pause music"] = new SystemCommand.Pause(), ["play music"] = new SystemCommand.Play(), ["resume the music"] = new SystemCommand.Play(),
+        ["skip"] = new SystemCommand.Next(), ["skip this song"] = new SystemCommand.Next(), ["skip the song"] = new SystemCommand.Next(), ["next song"] = new SystemCommand.Next(),
+        ["next track"] = new SystemCommand.Next(), ["previous song"] = new SystemCommand.Previous(), ["previous track"] = new SystemCommand.Previous(),
+        ["dark mode"] = new SystemCommand.DarkMode(true), ["turn on dark mode"] = new SystemCommand.DarkMode(true), ["dark mode on"] = new SystemCommand.DarkMode(true),
+        ["turn off dark mode"] = new SystemCommand.DarkMode(false), ["light mode"] = new SystemCommand.DarkMode(false), ["switch to light mode"] = new SystemCommand.DarkMode(false),
+        ["switch to dark mode"] = new SystemCommand.DarkMode(true), ["tile left"] = new SystemCommand.TileLeft(), ["tile right"] = new SystemCommand.TileRight(),
+        ["put this on the left"] = new SystemCommand.TileLeft(), ["put this on the right"] = new SystemCommand.TileRight(),
+        ["put this window on the left"] = new SystemCommand.TileLeft(), ["put this window on the right"] = new SystemCommand.TileRight(),
+        ["snap left"] = new SystemCommand.TileLeft(), ["snap right"] = new SystemCommand.TileRight(),
+    };
+
+    static readonly Dictionary<string, string[]> Keys = new()
+    {
+        ["new tab"] = ["ctrl", "t"], ["open a new tab"] = ["ctrl", "t"], ["open new tab"] = ["ctrl", "t"], ["close this tab"] = ["ctrl", "w"], ["close this down"] = ["ctrl", "w"], ["close it down"] = ["ctrl", "w"], ["close down"] = ["ctrl", "w"],
+        ["close the tab"] = ["ctrl", "w"], ["close tab"] = ["ctrl", "w"], ["reopen the last tab"] = ["ctrl", "shift", "t"], ["reopen that tab"] = ["ctrl", "shift", "t"],
+        ["new window"] = ["ctrl", "n"], ["open a new window"] = ["ctrl", "n"], ["press escape"] = ["escape"], ["press enter"] = ["enter"], ["hit enter"] = ["enter"],
+        ["press return"] = ["enter"], ["refresh"] = ["f5"], ["refresh the page"] = ["f5"], ["reload the page"] = ["f5"], ["undo"] = ["ctrl", "z"],
+        ["undo that"] = ["ctrl", "z"], ["copy this"] = ["ctrl", "c"], ["copy that"] = ["ctrl", "c"], ["paste"] = ["ctrl", "v"], ["paste it"] = ["ctrl", "v"],
+        ["save"] = ["ctrl", "s"], ["save this"] = ["ctrl", "s"], ["scroll down"] = ["pagedown"], ["scroll up"] = ["pageup"], ["next tab"] = ["ctrl", "tab"],
+        ["go back"] = ["alt", "left"], ["show the desktop"] = ["win", "d"], ["show desktop"] = ["win", "d"],
+    };
+
+    public static PcAction? Parse(string utterance, Func<string, bool> appExists)
+    {
+        if (PcAction.Direct(utterance) is { } direct) return direct;
+        var text = Regex.Replace(utterance.Trim(), @"[.!]+$", "");
+        text = Regex.Replace(text, @"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+", "");
+        text = Regex.Replace(text, @"(?i),?\s+please$", "");
+        var asked = Regex.Match(text, @"^(?i)(?:can|could|would|will) you (?:please )?");
+        if (asked.Success)
+        {
+            text = text[asked.Length..];
+            if (text.EndsWith('?')) text = text[..^1];
+        }
+        var lower = text.ToLowerInvariant();
+        if (Text.Capture(text, @"^(?:(?:set|turn|put)\s+)?(?:the\s+|my\s+)?volume\s+(?:up\s+|down\s+)?(?:to\s+|at\s+)?(\d{1,3})\s*(?:%|percent)?$") is string n
+            && int.TryParse(n, out var value) && value <= 100) return new PcAction.System(new SystemCommand.Volume(value));
+        if (Phrases.TryGetValue(lower, out var command)) return new PcAction.System(command);
+        if (Keys.TryGetValue(lower, out var k) && Shortcut.Parse(k) is { } shortcut) return new PcAction.Press(shortcut);
+        if (Text.Capture(text, @"^(?:go to|open|visit|pull up)\s+((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$") is string host)
+            try { return PcAction.Browsing(host.ToLowerInvariant(), null, null); } catch { return null; }
+        if (Text.Capture(text, @"^search youtube for\s+(.{2,120})$") is string yt && !HasSecondStep(yt))
+            try { return PcAction.Browsing(null, PcAction.Unquote(yt), "youtube"); } catch { return null; }
+        if (Text.Capture(text, @"^(?:google|search google for|search for)\s+(.{2,120})$") is string q && !HasSecondStep(q))
+            try { return PcAction.Browsing(null, PcAction.Unquote(q), "google"); } catch { return null; }
+        if (Text.Capture(text, @"^(?:open|launch|start|switch to|go to|bring up)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?$") is string app && !HasSecondStep(app) && appExists(app))
+            return new PcAction.OpenApp(app);
+        if (Text.Capture(text, @"^(?:quit|exit|close)\s+(?:out of\s+)?(.{2,40}?)(?:\s+app)?$") is string quit && !HasSecondStep(quit) && appExists(quit)
+            && !Regex.IsMatch(quit, @"(?i)^(?:this|the|that)\s+(?:tab|window)$|^(?:tab|window)$"))
+            return new PcAction.System(new SystemCommand.Quit(quit));
+        return null;
+    }
+
+    static bool HasSecondStep(string text) =>
+        Regex.IsMatch(text, @"(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b", RegexOptions.IgnoreCase);
+}
+
+/// Questions the offline model must not answer from memory.
+abstract record QuestionKind
+{
+    public sealed record Live : QuestionKind;      // weather, scores, prices, news: look it up
+    public sealed record Page : QuestionKind;      // "what does it say?": read what is in front
+    public sealed record Clock(string Answer) : QuestionKind;
+    public sealed record Ordinary : QuestionKind;
+
+    public static QuestionKind Of(string utterance, DateTime? when = null)
+    {
+        var now = when ?? DateTime.Now;
+        var text = utterance.ToLowerInvariant().Replace("’", "'").Trim(' ', '.', '?', '!', '\n');
+        text = Regex.Replace(text, @"^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please)[,.]?\s+)+", "");
+        text = Regex.Replace(text, @"^(?:can|could|would) you (?:please )?(?:tell me |look up |find out )?", "");
+        text = Regex.Replace(text, @"^(?:tell me|do you know|i want to know) ", "");
+        bool Has(string pattern) => Regex.IsMatch(text, pattern);
+
+        // A place needs a time zone lookup; the PC only knows its own clock.
+        if (Has(@"^what(?:'s| is)? (?:the )?time(?: is it)?(?: right now| now)?$|^what time is it(?: right now| now)?$"))
+            return new Clock($"It's {Format.Time(now)}.");
+        if (Has(@"^what(?:'s| is)? (?:the )?(?:date|day)(?: is it)?(?: today)?$|^what(?:'s| is) today(?:'s date)?$|^what (?:day|date) is it(?: today)?$|^what(?:'s| is) today's date$"))
+            return new Clock($"It's {Format.LongDate(now)}.");
+        if (Has(@"^(?:so )?what does (?:it|this|that|the (?:page|screen|site|website|article|result|answer|first result|top result)|this (?:page|article|site)|my screen|google) say\b")
+            || Has(@"^read (?:me )?(?:it|this|that|the (?:page|screen|article|answer|result)|this (?:page|article)|my screen)(?: to me| out loud| aloud)?$")
+            || Has(@"^what(?:'s| is) (?:on|this on) (?:my|the|this) (?:screen|page)|^what am i looking at|^what(?:'s| is) (?:this|the) (?:page|article|site|website) about")
+            || Has(@"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$")
+            || Has(@"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b")
+            || Has(@"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b")
+            || Has(@"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b")
+            // Messages and email on screen: "what did my dad send me?", "read my last text".
+            || Has(@"^what (?:did|does|has) (?!(?:you|i|we|u|they|it)\b)(?:my |the )?[a-z]+(?: (?:and |& )?[a-z]+){0,2} (?:send|sent|text|texted|say|said|write|wrote|email|emailed|reply|replied|ask|asked)\b")
+            || Has(@"^(?:read|what(?:'s| is| are| was| were)) (?:me )?(?:my |the |this |that )?(?:last |latest |new |newest |recent |unread )?(?:message|messages|text|texts|email|emails|reply|dm|dms)\b")
+            || Has(@"^who (?:just )?(?:texted|messaged|emailed|wrote to|replied to) me\b|^did (?:my )?[a-z]+(?: [a-z]+)? (?:text|message|email|reply|write)(?: to)? me\b"))
+            return new Page();
+        // How things work, the past, and definitions do not change from day to day.
+        if (Has(@"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))")
+            && !Has(@"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b")) return new Ordinary();
+        string[] live =
+        [
+            @"\b(?:weather|forecast)\b", @"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))",
+            @"\b(?:is it|will it|is it going to|gonna) (?:rain|snow|be (?:sunny|cold|hot|warm|windy))\b|\b(?:raining|snowing) (?:in|today|outside|right now)\b",
+            @"\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b",
+            @"\b(?:the |what(?:'s| is) the )?score (?:of|in|for)\b|\bwho (?:won|is winning|'s winning|plays|is playing)\b|\b(?:game|match) (?:tonight|today|score)\b|\bstandings\b",
+            @"\b(?:latest|breaking|today's|recent|current) (?:news|headlines?|events?|update|version|price|score)\b|\bin the news\b|\bthe news\b",
+            @"\b(?:current|currently the|new) (?:president|prime minister|ceo|mayor|governor|champion|king|pope|world record)\b|\bwho is the (?:president|prime minister|ceo|mayor|governor)\b",
+            @"\b(?:open|closed) (?:right now|now|today)\b|\bwhat time (?:does|do|is) .+ (?:open|close|start|play|game|on)\b|\bhours (?:of|for)\b|\btraffic\b|\bflight status\b|\bshowtimes?\b",
+            @"\bwhat time is it in\b|\btime in [a-z]+$", @"\b(?:right now|tonight|this weekend)\b", @"\b(?:when does|when is) .+ (?:come out|release|released|on sale|next)\b|\brelease date\b",
+        ];
+        return live.Any(Has) ? new Live() : new Ordinary();
+    }
+
+    /// A screen question a picture answers better than the window's text.
+    public static bool WantsPicture(string utterance) =>
+        Regex.IsMatch(utterance, @"(?i)\b(?:screen|see|look|looking|picture|image|photo|chart|graph|diagram|video|map|meme|colou?r)\b");
+
+    /// What to type into a search engine.
+    public static string SearchWords(string utterance)
+    {
+        var trimmed = utterance.Trim(' ', '.', '?', '!', '\n');
+        var cut = Regex.Replace(trimmed, @"(?i)^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please)[,.]?\s+)*(?:(?:can|could|would) you (?:please )?(?:tell me |look up |find out )?|tell me |do you know |i want to know )?", "");
+        return cut.Length == 0 ? trimmed : cut;
+    }
+}
+
+/// A spoken reply to a confirmation card. Only a whole, plain yes or no counts;
+/// anything longer or mixed ("yes but not yet") is not an answer.
+static class SpokenAnswer
+{
+    public enum Answer { Yes, No }
+
+    /// What the card is about, so "send it" answers a text and "quit Chrome" does not answer "Quit Spotify?".
+    public sealed record Topic(string[] Verbs, string Subject);
+
+    static readonly HashSet<string> YesWords =
+    [
+        "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "correct", "do it", "go ahead", "go for it",
+        "yes do it", "yes go ahead", "yes confirm", "i confirm", "yes i confirm", "confirm it", "yes i'm sure", "i'm sure", "absolutely",
+        "definitely", "yes sure", "yeah sure", "yes yes", "yeah do it",
+    ];
+    /// Things people say in passing. They count while Caps Lock is held, but in hands-free
+    /// mode the microphone hears the whole room, so they are ignored there.
+    static readonly HashSet<string> CasualWords =
+        ["yeah", "yep", "yup", "sure", "ok", "okay", "correct", "absolutely", "definitely", "yeah sure", "yes yes", "i'm sure", "quit", "close", "send", "type", "press", "text", "click", "tap"];
+    static readonly HashSet<string> YesTokens = ["yes", "yeah", "yep", "yup", "sure", "okay", "ok", "confirm", "absolutely", "definitely"];
+    static readonly HashSet<string> LinkWords = ["i", "do", "it", "that", "that's", "the", "to", "go", "ahead", "and", "right", "correct", "now", "please", "app", "text", "message", "fine", "good", "for", "me", "i'm"];
+    static readonly HashSet<string> NoWords =
+    [
+        "no", "nope", "nah", "cancel", "cancel it", "cancel that", "stop", "don't", "do not", "don't do it", "no don't", "never mind",
+        "nevermind", "no cancel", "no stop", "no no", "no way", "leave it", "forget it", "wait", "no wait",
+    ];
+
+    public static bool IsCasual(string text) => CasualWords.Contains(Words(text));
+
+    public static Answer? Parse(string text, Topic topic)
+    {
+        if (Bare(text) is { } plain) return plain;
+        var said = Words(text);
+        var subject = Words(topic.Subject);
+        // "Yes, send it please", "yep go ahead and send the text": every word agrees, none objects.
+        var list = said.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var agree = new HashSet<string>(YesTokens.Concat(topic.Verbs));
+        var allowed = new HashSet<string>(agree.Concat(LinkWords).Concat(subject.Split(' ', StringSplitOptions.RemoveEmptyEntries)));
+        if (list.Length <= 8 && list.Any(YesTokens.Contains) && list.All(allowed.Contains)) return Answer.Yes;
+        foreach (var verb in topic.Verbs)
+        {
+            var objects = new List<string> { "", " it", " that" };
+            if (subject.Length > 0) objects.AddRange([$" {subject}", $" to {subject}", $" the {subject}"]);
+            foreach (var obj in objects)
+            {
+                var phrase = verb + obj;
+                if (said == phrase || said == $"yes {phrase}" || said == $"yeah {phrase}") return Answer.Yes;
+                if (said == $"don't {phrase}" || said == $"do not {phrase}" || said == $"no don't {phrase}") return Answer.No;
+            }
+        }
+        return null;
+    }
+
+    /// A yes or no that means the same whatever was asked.
+    public static Answer? Bare(string text)
+    {
+        var said = Words(text);
+        return YesWords.Contains(said) ? Answer.Yes : NoWords.Contains(said) ? Answer.No : null;
+    }
+
+    static string Words(string s)
+    {
+        var mapped = new string(s.ToLowerInvariant().Replace("’", "'").Select(c => char.IsLetterOrDigit(c) || c == '\'' ? c : ' ').ToArray());
+        var said = string.Join(' ', mapped.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        // Courtesy and filler do not change the answer.
+        foreach (var filler in new[] { "um", "uh", "please", "thanks", "thank you" })
+            said = (" " + said + " ").Replace($" {filler} ", " ").Trim();
+        return said;
+    }
+}

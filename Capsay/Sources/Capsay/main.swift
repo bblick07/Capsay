@@ -1,0 +1,160 @@
+import EventKit
+import AppKit
+
+setlinebuf(stdout)
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.contains("--siri-report") { exit(SiriReport.run(arguments)) }
+if arguments.contains("--ax-report") { exit(AXReport.run(arguments)) }
+if arguments.first == "--strip-gguf", arguments.count == 3 {
+    do { try ActionModelMaker.strip(URL(fileURLWithPath: arguments[1]), to: URL(fileURLWithPath: arguments[2])); exit(0) }
+    catch { print(error.localizedDescription); exit(1) }
+}
+// Capsay --try-ai "question" ...: what Ask AI's model replies, with timings.
+// Add -modelTier gemmaE4B for the larger size, or -actionModel <name> for one model.
+if arguments.first == "--try-ai" {
+    Task.detached {
+        do {
+            let model = try await ActionEngine.resolve(UserDefaults.standard.string(forKey: "actionModel") ?? "", progress: { _ in })
+            let clock = ContinuousClock(), began = clock.now
+            await ActionEngine.warm(model)
+            print("\(model.name): loaded in \(began.duration(to: clock.now))")
+            let flags = Set(arguments.indices.filter { arguments[$0].hasPrefix("-") && !arguments[$0].hasPrefix("--") }.map { $0 + 1 })
+            for (i, text) in arguments.enumerated().dropFirst() where !text.hasPrefix("-") && !flags.contains(i) {
+                let start = clock.now
+                var first: Duration?, reply = ""
+                try await ActionEngine.reply(to: [ChatMessage(role: .user, text: text)], model: model) { piece in
+                    if first == nil { first = start.duration(to: clock.now) }
+                    reply += piece
+                }
+                print("\n> \(text)\n\(reply.trimmingCharacters(in: .whitespacesAndNewlines))\n  [first words \(first.map { "\($0)" } ?? "-"), done \(start.duration(to: clock.now))]")
+            }
+            exit(0)
+        } catch { print(error.localizedDescription); exit(1) }
+    }
+    dispatchMain()
+}
+// Capsay --list-calendars <out file>: every event calendar EventKit shows Capsay, and the next 3 days of events.
+if arguments.first == "--list-calendars", arguments.count >= 2 {
+    let store = EKEventStore()
+    Task.detached {
+        let ok = (try? await store.requestFullAccessToEvents()) ?? false
+        var out = "access: \(ok) status: \(EKEventStore.authorizationStatus(for: .event).rawValue)\n"
+        for c in store.calendars(for: .event) { out += "calendar: \(c.title) type \(c.type.rawValue) source \(c.source.title) (\(c.source.sourceType.rawValue))\n" }
+        let start = Calendar.current.startOfDay(for: Date())
+        for e in store.events(matching: store.predicateForEvents(withStart: start, end: start.addingTimeInterval(4 * 86400), calendars: nil)) {
+            out += "event: \(e.startDate!) \(e.title ?? "-") [\(e.calendar?.title ?? "-")]\n"
+        }
+        try? out.write(toFile: arguments[1], atomically: true, encoding: .utf8)
+        exit(0)
+    }
+    dispatchMain()
+}
+// Capsay --try-route "text" ...: which built-in rule takes each sentence, if any.
+if arguments.first == "--try-route" {
+    for text in arguments.dropFirst() {
+        let quick = QuickCommand.parse(text, appExists: { AppFinder.installed($0) != nil }).map { "\($0)" } ?? "model"
+        print("\(text) -> quick: \(quick), kind: \(QuestionKind.of(text)), task: \(TaskHint.isTask(text))")
+    }
+    exit(0)
+}
+// Capsay --try-task <model> "goal" <controls file: role|label|x,y,w,h per line> [picture.jpg] [steps file]:
+// the next step the task loop would take on that screen.
+if arguments.first == "--try-task", arguments.count >= 4 {
+    Task { @MainActor in
+        do {
+            let models = try await OllamaClient.localModels()
+            guard let model = models.first(where: { $0.name == arguments[1] }) else { print("no model \(arguments[1])"); exit(1) }
+            var screen = TaskAgent.Screen()
+            screen.app = NSRunningApplication.current
+            screen.window = CGRect(x: 0, y: 0, width: 1440, height: 900)
+            let dummy = AXUIElementCreateApplication(1)
+            for line in try String(contentsOfFile: arguments[3], encoding: .utf8).split(separator: "\n") {
+                let parts = line.split(separator: "|").map(String.init)
+                guard parts.count == 3 else { continue }
+                let n = parts[2].split(separator: ",").compactMap { Double($0) }
+                screen.controls.append(AXScanner.Node(element: dummy, role: parts[0], labels: [parts[1]], box: CGRect(x: n[0], y: n[1], width: n[2], height: n[3]), url: nil, inWeb: true, inHeading: false, order: screen.controls.count))
+            }
+            if arguments.count > 4, arguments[4] != "-", let data = FileManager.default.contents(atPath: arguments[4]) { screen.picture = data.base64EncodedString() }
+            if let text = ProcessInfo.processInfo.environment["CAPSAY_SCREEN_TEXT"] { screen.text = String(text.prefix(900)) }
+            let agent = TaskAgent(executor: ActionExecutor(), model: model,
+                                  sees: screen.picture != nil || ProcessInfo.processInfo.environment["CAPSAY_SEES"] != nil, contextTokens: 8192)
+            if arguments.count > 5 { agent.pretend(steps: try String(contentsOfFile: arguments[5], encoding: .utf8).split(separator: "\n").map(String.init)) }
+            let start = Date()
+            let reply = try await agent.ask(goal: arguments[2], screen: screen)
+            print(reply.trimmingCharacters(in: .whitespacesAndNewlines), String(format: "  [%.1f s]", Date().timeIntervalSince(start)),
+                  agent.lastStats.map { "\($0.key)=\(Int($0.value))" }.sorted().joined(separator: " "))
+            if arguments.count > 6, let text = try? String(contentsOfFile: arguments[6], encoding: .utf8) { _ = text }
+            exit(0)
+        } catch { print(error.localizedDescription); exit(1) }
+    }
+    dispatchMain()
+}
+// Stress suite entry points (scripts/stress). All of them are dry runs.
+if arguments.first == "--sim-task", arguments.count >= 3 {
+    Task { @MainActor in await StressHarness.simTask(model: arguments[1], goal: arguments[2]) }
+    dispatchMain()
+}
+if arguments.first == "--try-chat", arguments.count >= 2 {
+    Task { @MainActor in await StressHarness.chat(model: arguments[1]) }
+    dispatchMain()
+}
+if arguments.first == "--stress-barge" {
+    Task { @MainActor in await StressHarness.barge(rounds: Int(arguments.dropFirst().first ?? "5") ?? 5) }
+    dispatchMain()
+}
+if arguments.first == "--stress-thrash", arguments.count >= 4 {
+    Task { @MainActor in await StressHarness.thrash(rounds: Int(arguments[1]) ?? 30, clip: arguments[2], model: arguments[3]) }
+    dispatchMain()
+}
+// Capsay --bench-ax <bundle id> <out.json>: times the task snapshot and settle check on that app's
+// front window (read only). Launch it with `open -n -a Capsay --args ...` so it has Capsay's Accessibility permission.
+if arguments.first == "--bench-ax", arguments.count >= 3 {
+    func ms(_ start: Date) -> Double { Date().timeIntervalSince(start) * 1000 }
+    var out: [String: Any] = ["trusted": AXIsProcessTrusted()]
+    if let app = NSRunningApplication.runningApplications(withBundleIdentifier: arguments[1]).first {
+        let pid = app.processIdentifier
+        let wasOn = AXScanner.isEnhanced(pid)
+        if AXScanner.isChromium(app) { AXScanner.exposeWebContent(pid, enhanced: true) }
+        defer { if !wasOn { AXScanner.endEnhanced(pid) } }
+        // How long until the page shows up in the tree after turning it on.
+        let exposed = Date()
+        var firstPage = -1.0
+        while Date().timeIntervalSince(exposed) < 3 {
+            if !AXScanner.snapshot(pid: pid).url.isEmpty { firstPage = ms(exposed); break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        out["page_appears_after_ms"] = firstPage
+        var snaps: [Double] = [], prints: [Double] = [], old: [Double] = []
+        var last = AXScanner.Snapshot()
+        for _ in 0..<8 {
+            var t = Date(); last = AXScanner.snapshot(pid: pid); snaps.append(ms(t))
+            t = Date(); _ = AXScanner.fingerprint(pid: pid); prints.append(ms(t))
+        }
+        for _ in 0..<3 { // the two reads tasks used before
+            let t = Date(); _ = AXScanner.controls(pid: pid, limit: 70); _ = PageReader.read(pid: pid); old.append(ms(t))
+        }
+        out["app"] = app.localizedName ?? ""
+        out["snapshot_ms"] = snaps; out["fingerprint_ms"] = prints; out["old_two_reads_ms"] = old
+        out["controls"] = last.controls.count; out["text_chars"] = last.text.count; out["visited"] = last.visited; out["url"] = last.url
+        out["sample"] = last.controls.prefix(12).map { "\($0.role) \($0.labels[0].prefix(40))" + ($0.value.map { " = \($0.prefix(20))" } ?? "") }
+    } else { out["error"] = "app not running" }
+    if let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted]) { try? data.write(to: URL(fileURLWithPath: arguments[2])) }
+    exit(0)
+}
+if arguments.first == "--make-action-model" {
+    Task.detached {
+        do { _ = try await ActionEngine.resolve("") { print(String(format: "\r%.0f%%", $0 * 100), terminator: "") }; print("Ready: \(ActionEngine.preferred[0])"); exit(0) }
+        catch { print(error.localizedDescription); exit(1) }
+    }
+    dispatchMain()
+}
+if arguments.contains(where: { ["--download", "--transcribe", "--restore-capslock"].contains($0) }) {
+    Task.detached { exit(await CommandLineMode.run(arguments)) }
+    dispatchMain()
+}
+
+let app = NSApplication.shared
+let delegate = MainActor.assumeIsolated { AppDelegate() }
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

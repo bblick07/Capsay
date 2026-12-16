@@ -1,0 +1,3 @@
+Resources\words.txt is web2, the word list from Webster's Second International
+Dictionary (1934), as distributed with FreeBSD and macOS in /usr/share/dict/words.
+Its copyright has lapsed; it is in the public domain.

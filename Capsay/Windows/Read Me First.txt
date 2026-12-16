@@ -1,0 +1,98 @@
+CAPSAY FOR WINDOWS: voice typing and a voice assistant. Everything runs on your PC.
+
+NEEDS
+  - Windows 10 (version 2004 or later) or Windows 11, 64-bit.
+  - 16 GB of memory is best for the AI features. 8 GB works but is slower.
+  - About 6 GB of free space, and internet the first time each part is used.
+
+INSTALL
+  1. Right-click the zip and choose Extract All. Move the Capsay folder somewhere
+     permanent, such as your Documents folder. Keep everything in it together.
+  2. Open Capsay.exe. Windows may say it "protected your PC", because the app isn't
+     signed with a paid certificate. Click "More info", then "Run anyway".
+  3. Look for the keycap icon in the system tray (click ^ next to the clock).
+     Settings opens by itself the first time; it shows download progress.
+  4. Wait until Settings shows "Speech model: Ready" (about 1.2 GB downloads the
+     first time).
+  5. If Settings says cleanup needs the Visual C++ runtime, run vc_redist.x64.exe
+     from the Capsay folder, then quit and reopen Capsay.
+  6. For the AI chat, install Ollama from https://ollama.com and open it once.
+     (Skip it if you only want voice typing.)
+
+USE IT
+  Hold Caps Lock, talk, release ......... your words are typed where the cursor is.
+  Shift + Caps Lock ...................... opens the AI chat. Hold Caps Lock to talk to it.
+  Ctrl + Shift + Caps Lock ............... hands-free: it keeps listening between turns.
+  Double-tap Ctrl (chat open) ............ turns hands-free on or off.
+  Esc .................................... closes the chat.
+  Tap Caps Lock (quickly) ................ the normal Caps Lock, for typing capitals.
+
+  Ask it questions, or tell it to do things: "open Spotify", "turn the volume
+  down", "search YouTube for cats", "set a timer for 10 minutes", "put this on the
+  left", "dark mode on". It always asks before closing, sending, buying or deleting
+  anything, and you can answer out loud with "yes" or "no".
+
+  The first time you use the AI chat it downloads Qwen3-VL 4B (about 3.3 GB)
+  through Ollama, and starts Ollama in the background for you. That one model
+  answers questions, does PC Control and can see the screen. After that it's offline.
+
+  Web actions and live lookups (weather, scores) use your default browser.
+  Spotify playlists: copy a playlist's link (Share > Copy link), then say
+  "save this playlist as gym". After that, "play my gym playlist" works.
+
+DIFFERENT FROM THE MAC VERSION
+  - Texting isn't available: Windows has no messages app Capsay can check before
+    sending. Calling uses Phone Link.
+  - Calendar, unread mail and contacts work with classic Outlook only.
+  - Timers, alarms and reminders ring only while Capsay is running. One missed
+    while it was closed is shown the next time it opens.
+  - Notes go to "Capsay Notes.txt" in your Documents folder.
+  - Siri requests (smart home, Focus, Find My) aren't available.
+
+SCREEN TASKS
+  Ask for a job that takes many steps and Capsay works the screen for you:
+  "go to Amazon and add AA batteries to my cart", "fill in this form with my
+  name Alex Kim", "take over", "do it for me". It reads the window's buttons
+  and text, does one step, checks the screen, and keeps going until it's done.
+  - A glowing edge shows it's working; a ring marks what it's about to click.
+  - The bar at the bottom shows each step, with Pause, Resume and Stop.
+  - Move the mouse or type to pause it. Hold Caps Lock to steer it
+    ("actually make it AAA"). Press Esc twice to stop.
+  - It never buys, pays, sends or deletes unless you asked, and asks first.
+    It stops for "I am human" checks so you can tick them.
+  - Pointer speed (Settings > PC Control) sets how fast the pointer glides.
+
+ASKING ABOUT YOUR SCREEN
+  "What's on my screen?", "what does this page say?", "what's in this picture?"
+  Capsay reads the window you're in and, when it helps, shows the AI a picture
+  of the screen. Live questions (weather, scores) open a Google search, read it,
+  close the tab and put you back where you were.
+
+USING YOUR OWN MODELS
+  Settings > Models lets you write down (or Browse to) the path for each part.
+  Leave a box empty to use Capsay's own download.
+  - Speech recognition: a folder with a sherpa-onnx Parakeet or Whisper model
+    (encoder, decoder and tokens files, plus a joiner for Parakeet).
+  - Dictation cleanup: a .gguf file, used in place of S1-mini or Qwen 0.8B.
+  - AI model: a .gguf file, or the name of a model already in Ollama, for the AI
+    chat, PC Control and reading the screen. A file is copied into Ollama as
+    "capsay-custom" the first time.
+  - Vision file: the mmproj .gguf that comes with a vision model (such as
+    Qwen3-VL), so your own AI model file can see the screen.
+  - Models folder: where Capsay saves what it downloads (another drive, say).
+  Tip: in File Explorer, Shift + right-click a file and choose "Copy as path",
+  then paste it into the box. The quotes are fine.
+
+GOOD TO KNOW
+  - A quick tap of Caps Lock turns capitals on or off; holding it talks.
+    Alt + Caps Lock also works as the normal key.
+  - Capsay can't hear Caps Lock in apps run as administrator. That's a Windows
+    security rule.
+  - If dictation says the microphone is blocked: Settings > Privacy & security >
+    Microphone, and turn on "Let desktop apps access your microphone".
+  - Your voice isn't uploaded. Live questions are looked up in your browser.
+  - Models are stored in %LOCALAPPDATA%\Capsay\Models, settings and memory in
+    %APPDATA%\Capsay. Delete those folders to remove Capsay completely.
+
+License texts for the parts Capsay uses are in the Licenses folder.
+S1-mini by Superwhisper is used under its license, which requires that name.

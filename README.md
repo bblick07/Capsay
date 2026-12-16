@@ -1,0 +1,148 @@
+<p align="center">
+  <img src=".github/assets/banner.jpg" width="100%" alt="Capsay">
+</p>
+
+<p align="center">
+  <b>Hold Caps Lock, talk, release.</b><br>
+  Voice typing and a voice assistant that run entirely on your own computer.
+</p>
+
+<p align="center">
+  <img alt="macOS 15+ on Apple Silicon" src="https://img.shields.io/badge/macOS-15%2B%20·%20Apple%20Silicon-000000?logo=apple&logoColor=white">
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20·%2011-0078D4?logo=windows&logoColor=white">
+  <img alt="Runs offline" src="https://img.shields.io/badge/runs-100%25%20offline-2ea44f">
+  <img alt="No account or subscription" src="https://img.shields.io/badge/no%20account-no%20subscription-f5a623">
+</p>
+
+<p align="center">
+  <a href="https://github.com/bblick07/Capsay/releases"><b>Download</b></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install-on-mac">Mac</a> ·
+  <a href="#install-on-windows">Windows</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#credits">Credits</a>
+</p>
+
+---
+
+Capsay turns Caps Lock into a voice key for your whole computer. Hold it and speak, and your words are typed, cleaned up, wherever your cursor is. Add Shift and you're talking to an AI that answers questions, runs commands, and works through multi-step jobs on screen while you watch. Your voice, your screen and your text never leave your computer.
+
+## Features
+
+- 🎙️ **Dictation in any app.** Speech is turned into text, punctuated, stripped of "um"s and self-corrections ("Tuesday, no, Wednesday" becomes "Wednesday"), and typed in about a quarter of a second.
+- 💬 **Ask AI.** A floating chat you talk to. It answers questions, looks up live facts in your browser, and can read your screen.
+- 🖥️ **Voice commands.** "Open Spotify", "turn the volume down", "set a timer for 10 minutes", "dark mode on".
+- 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and captions. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
+- 🗣️ **Hands-free mode** and an optional **"Hey Jarvis"** wake word.
+- 🔒 **Safety built into the code.** Capsay always asks before sending, buying, deleting or quitting anything, and you can answer out loud. It ignores instructions written on web pages and never types into password fields.
+- ⌨️ **Caps Lock still works.** A quick tap toggles capitals as usual.
+
+## Download
+
+| Platform | Version | File | Needs |
+|---|---|---|---|
+| **Mac** | 2.2.1 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v2.2.1) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Windows** | 2.0.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v2.0.0) (≈135 MB) | Windows 10 (2004+) or 11, 64-bit |
+
+16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
+
+## Install on Mac
+
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v2.2.1) and open it.
+2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
+3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
+4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
+5. Click **Grant Access** for Microphone and Accessibility.
+6. Wait until Settings shows **Ready** (about 820 MB downloads the first time).
+
+Screen tasks also need **Screen Recording** permission. Capsay asks the first time a feature needs it.
+
+## Install on Windows
+
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v2.0.0).
+2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
+3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
+4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.
+5. Wait until Settings shows **"Speech model: Ready"** (about 1.2 GB downloads the first time).
+6. If Settings asks for the Visual C++ runtime, run `vc_redist.x64.exe` from the Capsay folder, then quit and reopen Capsay.
+7. For the AI chat, install Ollama from [ollama.com](https://ollama.com) and open it once. The first chat downloads a 3.3 GB model.
+
+If dictation says the microphone is blocked, go to Windows **Settings → Privacy & security → Microphone** and turn on **"Let desktop apps access your microphone"**.
+
+## Controls
+
+| Do this | Mac | Windows |
+|---|---|---|
+| Type with your voice | Hold **Caps Lock**, talk, release | Hold **Caps Lock**, talk, release |
+| Open the AI chat | **Shift + Caps Lock** | **Shift + Caps Lock** |
+| Hands-free (keeps listening) | **Cmd + Shift + Caps Lock** | **Ctrl + Shift + Caps Lock** |
+| Toggle hands-free (chat open) | Double-tap **Cmd** | Double-tap **Ctrl** |
+| Close the chat / cancel | **Esc** | **Esc** |
+| Stop a screen task | **Esc** twice | **Esc** twice |
+| Normal Caps Lock | Tap **Caps Lock** quickly | Tap **Caps Lock** quickly |
+
+Each download includes a `Read Me First.txt` with the full guide.
+
+## Privacy
+
+- **Offline.** After the first model download, the only network traffic is between Capsay and Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser.
+- **Nothing stored without asking.** Conversations stay in memory until you quit or clear them. Screenshots are never saved. Capsay writes to its memory only when you say "remember".
+- **No account, no telemetry, no subscription.**
+
+## Speed
+
+Measured on an M4 MacBook Air with 16 GB, using the Speed model:
+
+| What | Typical |
+|---|---|
+| Dictation (6 s of speech) | 0.26 s |
+| Ask AI, first words | 0.18 s |
+| One-step command | 0.5–1 s |
+| Screen task, per action | about 0.7–2.5 s |
+
+## Build from source
+
+**Mac** (Apple Silicon, macOS 15+, Xcode 26+):
+
+```bash
+cd Capsay
+scripts/setup.sh
+```
+
+This builds the app, downloads the default models, installs it to `/Applications` and opens it. `scripts/make-dmg.sh` makes the shareable `build/Capsay.dmg`. See [Capsay/README.md](Capsay/README.md).
+
+**Windows** (cross-compiled on a Mac or Linux with the .NET 9 SDK):
+
+```bash
+cd Capsay/Windows
+./build-windows.sh
+```
+
+This makes `Capsay/build/Capsay-Windows.zip`. See [Capsay/Windows/README.md](Capsay/Windows/README.md) for how each Mac piece maps to Windows.
+
+### Project layout
+
+| Path | What's there |
+|---|---|
+| [`Capsay/Sources`](Capsay/Sources) | The Mac app (Swift) |
+| [`Capsay/Windows`](Capsay/Windows) | The Windows port (C# / .NET 9, WPF) |
+| [`Capsay/scripts`](Capsay/scripts) | Build, packaging and test scripts |
+| [`Capsay/Docs`](Capsay/Docs) | [Full product overview](Capsay/Docs/Capsay-Product-Overview.md) and update notes |
+| [`Capsay/Resources/Licenses`](Capsay/Resources/Licenses) | License texts and model credits |
+
+## Credits
+
+Capsay runs these models on your computer. None of them are included in this repository; each downloads from its publisher on first use and stays under its own license.
+
+| Model | Job | By | License |
+|---|---|---|---|
+| Parakeet TDT 0.6B v3 | Speech to text | NVIDIA (Core ML conversion: FluidInference) | CC BY 4.0 |
+| Whisper (optional) | Speech to text | OpenAI (Core ML conversion: Argmax) | MIT |
+| S1-mini | Dictation cleanup | Superwhisper | Apache 2.0 + naming term |
+| Qwen3-VL 4B / 8B Instruct | AI chat, commands, screen tasks | Qwen team, Alibaba Cloud | Apache 2.0 |
+
+Built with [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://ollama.com), [FluidAudio](https://github.com/FluidInference/FluidAudio), [WhisperKit](https://github.com/argmaxinc/WhisperKit), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai) and [NAudio](https://github.com/naudio/NAudio). Full license texts are in [`Capsay/Resources/Licenses`](Capsay/Resources/Licenses) and [`Capsay/Windows/Licenses`](Capsay/Windows/Licenses).
+
+## Reporting problems
+
+The Windows version is new and hasn't been widely tested yet. If something goes wrong, [open an issue](https://github.com/bblick07/Capsay/issues) with what you were doing. On Windows, attach the log at `%LOCALAPPDATA%\Capsay\capsay.log`.

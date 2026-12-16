@@ -1,0 +1,122 @@
+import Foundation
+
+/// Decides, from the words alone, whether something is a request to do something on the Mac.
+///
+/// It leans towards yes. Calling a question a command only means the larger model answers it;
+/// calling a command a question would send it to a model that cannot act but says it did.
+enum CommandRouter {
+    private static let lead = #"^(?:(?:ok|okay|hey|now|so|and|then|please|alright|just|also|um|uh|actually|capsay)[,.]?\s+)*"#
+    private static let filler = #"(?:(?:please|maybe|just|possibly|kindly|quickly|also|now|perhaps|then)\s+)*"#
+    private static let ask = #"(?:(?:can|could|would|will)\s+you\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+|i(?:'d|\s+would)\s+like\s+(?:you\s+)?to\s+|go\s+ahead\s+and\s+|let's\s+|try\s+to\s+)?"#
+    private static let verbs = [
+        "open", "launch", "start", "run", "fire up", "bring up", "pull up", "load", "switch", "go", "take me", "navigate", "visit", "quit", "close", "exit", "kill",
+        "click", "tap", "press", "hit", "select", "choose", "check", "uncheck", "tick", "type", "write", "enter", "fill", "insert", "paste", "copy", "cut", "undo", "redo", "save",
+        "search", "google", "look up", "find", "play", "pause", "unpause", "resume", "stop", "shuffle", "skip", "next", "previous", "mute", "unmute", "silence",
+        "volume", "turn", "set", "make", "raise", "lower", "increase", "decrease", "quieter", "louder", "dim", "dark mode", "light mode", "toggle", "enable", "disable",
+        "put", "move", "snap", "tile", "resize", "minimize", "maximize", "hide", "scroll", "refresh", "reload", "reopen", "new tab", "new window", "back", "forward",
+        "text", "message", "send", "reply", "call", "email", "tell", "ask", "let", "remind", "reminder", "note", "take", "add", "create", "schedule",
+        "delete", "remove", "empty", "clear", "trash", "download", "upload", "share", "submit", "log", "sign", "focus", "screenshot", "use", "do it", "do that", "try again", "again"]
+    /// Starts like a command but is talk: "tell me a joke", "write a poem", "find the area of a circle".
+    private static let talk = [
+        #"^(?:tell|give|teach|show|ask)\s+me\b"#, #"^(?:let\s+me|let's\s+(?:talk|discuss|say|chat))\b"#,
+        #"^(?:write|make|create|give)\s+(?:me\s+)?(?:up\s+)?(?:a|an|some|the|another|two|three)\s+(?:\w+\s+){0,3}(?:poem|joke|story|haiku|song|limerick|essay|list|summary|sentence|paragraph|function|script|code|program|email|letter|riddle|rhyme|recipe|plan)\b"#,
+        #"^(?:find|set)\s+(?:the\s+)?(?:area|sum|value|derivative|square root|average|difference)\b"#]
+    private static let speaking = #"^(?:explain|describe|summari[sz]e|translate|help|define|list|name|compare|recommend|suggest|give|tell|teach|answer|repeat|say|spell|clarify|elaborate|think|believe|imagine|guess|know|understand|hear|see|remember|talk|speak|recite|count|calculate|convert|solve|compute|be|explain|rephrase|paraphrase|simplify|proofread|brainstorm|come up with|walk me)\b"#
+    /// About something Capsay did, which only the action model's history knows.
+    private static let about = #"^(?:did|have|were|are)\s+(?:you|it|that)\s+(?:do|done|doing|send|sent|open|opened|finish|finished|work|type|typed|click|clicked|quit|able)\b|^(?:did|has)\s+(?:it|that)\s+(?:work|go|send)"#
+
+    /// "Did you do it?" - answered from the record, never by a model.
+    static func asksWhatHappened(_ utterance: String) -> Bool {
+        matches(utterance.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines), about)
+    }
+
+    static func isCommand(_ utterance: String) -> Bool {
+        let text = utterance.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if matches(text, about) { return true }
+        let body = text.replacingOccurrences(of: lead + ask + filler, with: "", options: .regularExpression)
+        if talk.contains(where: { matches(body, $0) }) { return false }
+        // "Could you ..." is a request to act unless what follows is plainly talking.
+        if matches(text, lead + #"(?:can|could|would|will)\s+you\b"#), !matches(body, speaking) { return true }
+        return matches(body, "^(?:" + verbs.map(NSRegularExpression.escapedPattern).joined(separator: "|") + #")\b"#)
+    }
+
+    /// Asks to send something other than words, which has no tool.
+    static func sendsFile(_ utterance: String) -> Bool {
+        matches(utterance.lowercased(), #"\b(?:send|text|message|share|email|forward)\b.*\b(?:screenshots?|photos?|pictures?|pics?|images?|files?|videos?|documents?|pdfs?|attachments?)\b"#)
+            && !matches(utterance.lowercased(), #"^\W*(?:what|how|why|when|who|where|is|are|do|does)\b|\b(?:saying|says|that says)\b"#)
+    }
+
+    private static func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: pattern, options: .regularExpression) != nil
+    }
+}
+
+/// Everyday one-step commands that need no model: instant, and exactly what was said.
+enum QuickCommand {
+    static func parse(_ utterance: String, appExists: (String) -> Bool) -> MacAction? {
+        if let direct = MacAction.direct(utterance) { return direct }
+        var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"[.!]+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i),?\s+please$"#, with: "", options: .regularExpression)
+        if let range = text.range(of: #"^(?i)(?:can|could|would|will) you (?:please )?"#, options: .regularExpression) {
+            text.removeSubrange(range)
+            if text.hasSuffix("?") { text.removeLast() }
+        }
+        let lower = text.lowercased()
+        func capture(_ pattern: String) -> String? {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                  let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let r = Range(m.range(at: 1), in: text) else { return nil }
+            return String(text[r])
+        }
+        if let n = capture(#"^(?:(?:set|turn|put)\s+)?(?:the\s+|my\s+)?volume\s+(?:up\s+|down\s+)?(?:to\s+|at\s+)?(\d{1,3})\s*(?:%|percent)?$"#),
+           let value = Int(n), value <= 100 { return .system(.volume(value)) }
+        let phrases: [String: MacAction] = [
+            "mute": .system(.mute(true)), "mute my mac": .system(.mute(true)), "mute the sound": .system(.mute(true)), "unmute": .system(.mute(false)),
+            "unmute my mac": .system(.mute(false)), "volume up": .system(.volumeStep(12)), "turn it up": .system(.volumeStep(12)), "volume down": .system(.volumeStep(-12)),
+            "turn it down": .system(.volumeStep(-12)), "turn the volume up": .system(.volumeStep(12)), "turn the volume down": .system(.volumeStep(-12)),
+            "pause": .system(.pause), "unpause": .system(.play), "unpause the music": .system(.play), "unpause it": .system(.play), "resume": .system(.play), "pause it": .system(.pause),
+            "pause the video": .system(.pauseVideo), "pause video": .system(.pauseVideo), "stop the video": .system(.pauseVideo), "unpause the video": .system(.playVideo),
+            "unpause video": .system(.playVideo), "resume the video": .system(.playVideo), "resume video": .system(.playVideo), "play the video": .system(.playVideo), "play video": .system(.playVideo), "continue the video": .system(.playVideo),
+            "pause the music": .system(.pause), "pause music": .system(.pause), "play music": .system(.play), "resume the music": .system(.play),
+            "skip": .system(.next), "skip this song": .system(.next), "skip the song": .system(.next), "next song": .system(.next), "next track": .system(.next),
+            "previous song": .system(.previous), "previous track": .system(.previous), "dark mode": .system(.darkMode(true)), "turn on dark mode": .system(.darkMode(true)),
+            "dark mode on": .system(.darkMode(true)), "turn off dark mode": .system(.darkMode(false)), "light mode": .system(.darkMode(false)),
+            "switch to light mode": .system(.darkMode(false)), "switch to dark mode": .system(.darkMode(true)), "tile left": .system(.tileLeft), "tile right": .system(.tileRight),
+            "put this on the left": .system(.tileLeft), "put this on the right": .system(.tileRight), "put this window on the left": .system(.tileLeft), "put this window on the right": .system(.tileRight)]
+        if let action = phrases[lower] { return action }
+        let keys: [String: [String]] = [
+            "new tab": ["cmd", "t"], "open a new tab": ["cmd", "t"], "open new tab": ["cmd", "t"], "close this tab": ["cmd", "w"], "close the tab": ["cmd", "w"], "close tab": ["cmd", "w"],
+            "reopen the last tab": ["cmd", "shift", "t"], "reopen that tab": ["cmd", "shift", "t"], "new window": ["cmd", "n"], "open a new window": ["cmd", "n"],
+            "press escape": ["escape"], "press enter": ["enter"], "hit enter": ["enter"], "press return": ["enter"], "refresh": ["cmd", "r"], "refresh the page": ["cmd", "r"],
+            "reload the page": ["cmd", "r"], "undo": ["cmd", "z"], "undo that": ["cmd", "z"], "copy this": ["cmd", "c"], "copy that": ["cmd", "c"], "paste": ["cmd", "v"],
+            "paste it": ["cmd", "v"], "save": ["cmd", "s"], "save this": ["cmd", "s"], "close this down": ["cmd", "w"], "close it down": ["cmd", "w"], "close down": ["cmd", "w"],
+            "closest down": ["cmd", "w"], "close this": ["cmd", "w"], "close it": ["cmd", "w"], "close that": ["cmd", "w"], "close this window": ["cmd", "w"],
+            "close the window": ["cmd", "w"], "close window": ["cmd", "w"], "close this page": ["cmd", "w"], "close the page": ["cmd", "w"], "scroll down": ["pagedown"], "scroll up": ["pageup"], "next tab": ["ctrl", "tab"]]
+        if let k = keys[lower], let shortcut = Shortcut(k) { return .shortcut(shortcut) }
+        if let host = capture(#"^(?:go to|open|visit|pull up)\s+((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$"#) {
+            return try? MacAction.browse(url: host.lowercased(), query: nil, site: nil)
+        }
+        if let query = capture(#"^search youtube for\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
+        if let query = capture(#"^(?:google|search google for|search for)\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
+        if let app = capture(#"^(?:open|launch|start|switch to|go to|bring up)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app), appExists(app) { return .openApp(AppFinder.correctedName(app) ?? app) }
+        if let app = capture(#"^(?:quit|exit|close)\s+(?:out of\s+)?(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
+           app.range(of: #"(?i)^(?:this|that|it|tab|window|page|everything|all)\b"#, options: .regularExpression) == nil, appExists(app) {
+            return .system(.quit(AppFinder.correctedName(app) ?? app))
+        }
+        // One click needs no model: some (Gemma E4B) ask "which one?" instead of passing the name on.
+        if lower.range(of: #"^select (?:all|everything)(?: (?:the )?text)?$"#, options: .regularExpression) != nil, let all = Shortcut(["cmd", "a"]) {
+            return .shortcut(all)
+        }
+        if let label = capture(#"^(?:click|tap|select)\s+(?:on\s+)?(?:the\s+)?(.{2,60}?)(?:\s+(?:button|link|tab))?$"#), !hasSecondStep(label) {
+            return .click(MacAction.unquote(label))
+        }
+        return nil
+    }
+
+    private static func hasSecondStep(_ text: String) -> Bool {
+        text.range(of: #"(?i)(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b"#, options: .regularExpression) != nil
+    }
+}

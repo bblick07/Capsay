@@ -1,0 +1,67 @@
+import Foundation
+
+/// Questions the offline model must not answer from memory.
+enum QuestionKind: Equatable {
+    case live      // weather, scores, prices, news: look it up
+    case page      // "what does it say?": read what is in front
+    case clock(String)
+    case ordinary
+
+    static func of(_ utterance: String, now: Date = Date()) -> QuestionKind {
+        let text = utterance.lowercased().replacingOccurrences(of: "’", with: "'")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .?!\n"))
+            .replacingOccurrences(of: #"^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please)[,.]?\s+)+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^(?:can|could|would) you (?:please )?(?:tell me |look up |find out )?"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^(?:tell me|do you know|i want to know) "#, with: "", options: .regularExpression)
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+
+        // A place needs a time zone lookup; the Mac only knows its own clock.
+        if has(#"^what(?:'s| is)? (?:the )?time(?: is it)?(?: right now| now)?$|^what time is it(?: right now| now)?$"#) {
+            return .clock("It's \(now.formatted(date: .omitted, time: .shortened)).")
+        }
+        if has(#"^what(?:'s| is)? (?:the )?(?:date|day)(?: is it)?(?: today)?$|^what(?:'s| is) today(?:'s date)?$|^what (?:day|date) is it(?: today)?$|^what(?:'s| is) today's date$"#) {
+            return .clock("It's \(now.formatted(.dateTime.weekday(.wide).month(.wide).day().year())).")
+        }
+        if has(#"^(?:so )?what does (?:it|this|that|the (?:page|screen|site|website|article|result|answer|first result|top result)|this (?:page|article|site)|my screen|google) say\b"#)
+            || has(#"^read (?:me )?(?:it|this|that|the (?:page|screen|article|answer|result)|this (?:page|article)|my screen)(?: to me| out loud| aloud)?$"#)
+            || has(#"^what(?:'s| is) (?:on|this on) (?:my|the|this) (?:screen|page)|^what am i looking at|^what(?:'s| is) (?:this|the) (?:page|article|site|website) about"#)
+            || has(#"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$"#)
+            || has(#"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b"#)
+            || has(#"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b"#)
+            || has(#"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b"#)
+            // Messages and email on screen: "what did my dad send me?", "read my last text".
+            || has(#"^what (?:did|does|has) (?!(?:you|i|we|u|they|it)\b)(?:my |the )?[a-z]+(?: (?:and |& )?[a-z]+){0,2} (?:send|sent|text|texted|say|said|write|wrote|email|emailed|reply|replied|ask|asked)\b"#)
+            || has(#"^(?:read|what(?:'s| is| are| was| were)) (?:me )?(?:my |the |this |that )?(?:last |latest |new |newest |recent |unread )?(?:message|messages|text|texts|email|emails|reply|dm|dms)\b"#)
+            || has(#"^who (?:just )?(?:texted|messaged|emailed|wrote to|replied to) me\b|^did (?:my )?[a-z]+(?: [a-z]+)? (?:text|message|email|reply|write)(?: to)? me\b"#) {
+            return .page
+        }
+        // How things work, the past, and definitions do not change from day to day.
+        if has(#"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))"#),
+           !has(#"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b"#) { return .ordinary }
+        let live = [
+            #"\b(?:weather|forecast)\b"#, #"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))"#,
+            #"\b(?:is it|will it|is it going to|gonna) (?:rain|snow|be (?:sunny|cold|hot|warm|windy))\b|\b(?:raining|snowing) (?:in|today|outside|right now)\b"#,
+            #"\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b"#,
+            #"\b(?:the |what(?:'s| is) the )?score (?:of|in|for)\b|\bwho (?:won|is winning|'s winning|plays|is playing)\b|\b(?:game|match) (?:tonight|today|score)\b|\bstandings\b"#,
+            #"\b(?:latest|breaking|today's|recent|current) (?:news|headlines?|events?|update|version|price|score)\b|\bin the news\b|\bthe news\b"#,
+            #"\b(?:current|currently the|new) (?:president|prime minister|ceo|mayor|governor|champion|king|pope|world record)\b|\bwho is the (?:president|prime minister|ceo|mayor|governor)\b"#,
+            #"\b(?:open|closed) (?:right now|now|today)\b|\bwhat time (?:does|do|is) .+ (?:open|close|start|play|game|on)\b|\bhours (?:of|for)\b|\btraffic\b|\bflight status\b|\bshowtimes?\b"#,
+            #"\bwhat time is it in\b|\btime in [a-z]+$"#, #"\b(?:right now|tonight|this weekend)\b"#, #"\b(?:when does|when is) .+ (?:come out|release|released|on sale|next)\b|\brelease date\b"#]
+        return live.contains(where: has) ? .live : .ordinary
+    }
+
+    /// A screen question a picture answers better than the window's text.
+    static func wantsPicture(_ utterance: String) -> Bool {
+        utterance.range(of: #"(?i)\b(?:screen|see|look|looking|picture|image|photo|chart|graph|diagram|video|map|meme|colou?r)\b"#,
+                         options: .regularExpression) != nil
+    }
+
+    /// What to type into a search engine.
+    static func searchWords(_ utterance: String) -> String {
+        let trimmed = utterance.trimmingCharacters(in: CharacterSet(charactersIn: " .?!\n"))
+        let cut = trimmed.replacingOccurrences(
+            of: #"(?i)^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please)[,.]?\s+)*(?:(?:can|could|would) you (?:please )?(?:tell me |look up |find out )?|tell me |do you know |i want to know )?"#,
+            with: "", options: .regularExpression)
+        return cut.isEmpty ? trimmed : cut
+    }
+}

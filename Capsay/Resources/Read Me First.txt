@@ -1,0 +1,57 @@
+CAPSAY: voice typing and a voice assistant for your Mac. Everything runs on your Mac.
+
+NEEDS
+  - An Apple Silicon Mac (M1 or newer) with macOS 15 or later.
+  - 16 GB of memory is best for the AI features. 8 GB works but is slower.
+  - About 5 GB of free space, and internet the first time each part is used.
+
+INSTALL
+  1. Drag Capsay AND Ollama into the Applications folder.
+     (Ollama runs the AI models. Skip it if you only want voice typing.)
+  2. Open Capsay. macOS will say it cannot verify the app. Click Done.
+     This is because the app isn't signed with a paid Apple developer account.
+  3. Go to System Settings > Privacy & Security, scroll down,
+     click Open Anyway next to Capsay, then open it again.
+  4. In the Capsay window, click Grant Access for Microphone and Accessibility.
+  5. Wait until Settings shows Ready (about 820 MB downloads the first time).
+
+USE IT
+  Hold Caps Lock, talk, release ......... your words are typed where the cursor is.
+  Tap Caps Lock .......................... normal Caps Lock (capitals on or off).
+  Shift + Caps Lock ...................... opens the AI chat. Hold Caps Lock to talk to it.
+  Command + Shift + Caps Lock ............ hands-free: it keeps listening between turns.
+  Double-tap Command (chat open) ......... turns hands-free on or off.
+  Esc .................................... cancels.
+
+  Ask it questions, or tell it to do things: "open Spotify", "turn the volume
+  down", "search YouTube for cats", "set a timer for 10 minutes", "text Mom
+  I'm on my way". It always asks before sending, quitting or deleting anything,
+  and you can answer out loud with "yes" or "no".
+
+  The first time you use the AI chat it downloads its model (3.3 GB),
+  and opens Ollama in the background for you. After that it's offline.
+
+  Settings > AI Power > Priority: Speed (default) or Skills. Both use one
+  Qwen3-VL model for everything, so it never reloads. Speed (4B, about
+  4.5 GB) is quickest. Skills (8B, about 7 GB, needs a 16 GB Mac) answers
+  better and looks at the screen on every task step.
+
+  Bigger jobs run as a task: "go to Amazon and add AA batteries to my cart",
+  "fill in this form with my name". Capsay works the Mac step by step while
+  it watches the screen, with a glowing edge and captions. It asks before
+  sending, buying or deleting. Moving the mouse or typing pauses it (Resume
+  on the bar at the bottom). Hold Caps Lock to tell it to change course.
+  Press Esc twice to stop.
+  Tasks need Screen Recording permission to see the screen.
+
+  Web actions and live lookups (weather, scores) use your default browser.
+  Spotify playlists: copy a playlist's link (Share > Copy link), then say
+  "save this playlist as gym". After that, "play my gym playlist" works.
+
+GOOD TO KNOW
+  - Tap Caps Lock quickly for capitals, as usual. Holding it talks instead.
+  - Your voice isn't uploaded. Live questions are looked up in your browser.
+  - macOS will ask for permissions (Contacts, Calendars, controlling other
+    apps) the first time a feature needs them.
+
+License texts for the parts Capsay uses are in the Licenses folder.

@@ -1,0 +1,859 @@
+using System.Text.RegularExpressions;
+using System.Windows;
+
+namespace Capsay;
+
+/// The Ask AI conversation: what was said, what is happening, and the questions waiting for a yes or no.
+/// Lives on the UI thread.
+sealed class ConversationModel
+{
+    public abstract record Status
+    {
+        public sealed record Ready : Status;
+        public sealed record Listening : Status;
+        public sealed record Thinking : Status;
+        public sealed record Replying : Status;
+        public sealed record Acting : Status;
+        public sealed record Confirming : Status;
+        public sealed record Preparing(string What) : Status;
+
+        public string Label => this switch
+        {
+            Ready => "Hold Caps Lock to speak",
+            Listening => "Listening...",
+            Thinking => "Thinking...",
+            Replying => "Replying...",
+            Acting => "Working...",
+            Confirming => "Waiting for you",
+            Preparing p => p.What,
+            _ => "",
+        };
+    }
+
+    /// A step that needs the user's click before it runs.
+    public sealed record Confirmation(string Question, SpokenAnswer.Topic Topic)
+    {
+        public DateTime Shown { get; } = DateTime.Now;
+    }
+
+    public event Action? Changed;
+    public List<ChatMessage> Messages { get; } = [];
+    public Status Current { get; private set; } = new Status.Ready();
+    public bool IsOpen { get; private set; }
+    public string ModelName { get; private set; } = "";
+    /// Listening by itself, turn after turn. Driven by HandsFreeLoop.
+    bool handsFree;
+    public bool HandsFree { get => handsFree; set { handsFree = value; Notify(); } }
+    bool speakReplies;
+    public bool SpeakReplies { get => speakReplies; set { speakReplies = value; if (!value) speaker.Stop(); Notify(); } }
+    public Confirmation? Pending { get; private set; }
+    /// What was heard instead of a yes or no, shown on the card.
+    public string? UnclearAnswer { get; private set; }
+    /// Live mic level while listening, for the status pill.
+    public Func<float> Level = () => 0;
+    /// When something else may be talking, hands-free should not listen to it.
+    public DateTime QuietUntil { get; private set; } = DateTime.MinValue;
+
+    public readonly ActionExecutor Executor = new();
+    readonly DirectControls direct = new();
+    readonly ReplySpeaker speaker = new();
+    readonly Settings settings = Settings.Shared;
+    TaskCompletionSource<bool>? answer;
+    CancellationTokenSource? confirmationTimeout;
+    CancellationTokenSource? reply;
+    Task<OllamaModel>? preparation;
+    Task? warming;
+    string? lastSearch;
+    int routineDepth;
+
+    public ConversationModel()
+    {
+        speakReplies = settings.SpeakRepliesByDefault;
+        Executor.Remind = async (text, token) =>
+        {
+            var when = When.Find(text);
+            return (await direct.Run(new DirectRequest.Reminder(Text.Capital(when?.Rest ?? text), when), token))?.Text ?? "";
+        };
+        direct.Confirm = Ask;
+        Executor.Confirm = Ask;
+    }
+
+    void Notify() => Changed?.Invoke();
+
+    void SetStatus(Status s) { Current = s; Notify(); }
+
+    void Append(ChatMessage m) { Messages.Add(m); Notify(); }
+
+    /// The chosen voice changed.
+    public void RefreshVoice() => speaker.RefreshVoice();
+
+    // Lifecycle
+
+    public void Open()
+    {
+        IsOpen = true;
+        SetStatus(new Status.Ready());
+        Prepare();
+    }
+
+    public void Close()
+    {
+        IsOpen = false;
+        CancelReply();
+        SetStatus(new Status.Ready());
+    }
+
+    enum Kind { Ask, Act }
+
+    /// Loads the small model so the first question is quick. If the action model is still
+    /// warm from a moment ago, it answers instead and nothing is reloaded.
+    void Prepare()
+    {
+        var task = PrepareModel();
+        preparation = task;
+        warming = WarmPrepared(task);
+    }
+
+    async Task<OllamaModel> PrepareModel()
+    {
+        if (settings.PcControl && await WarmActionModel() is { } warm) return warm;
+        return await Resolve(Kind.Ask, CancellationToken.None);
+    }
+
+    async Task WarmPrepared(Task<OllamaModel> task)
+    {
+        try
+        {
+            var model = await task;
+            if (Current is Status.Preparing) SetStatus(reply == null ? new Status.Ready() : new Status.Thinking());
+            if (!IsOpen || preparation != task || reply != null || (await OllamaClient.Running()).Contains(model.Name)) return;
+            await ConversationEngine.Warm(model);
+        }
+        catch (Exception e)
+        {
+            if (preparation != task || !IsOpen) return;
+            if (Current is Status.Preparing) SetStatus(reply == null ? new Status.Ready() : new Status.Thinking());
+            if (reply == null) Fail(e);
+        }
+    }
+
+    Task<OllamaModel> Resolve(Kind kind, CancellationToken token)
+    {
+        var name = kind == Kind.Act ? ActionEngine.Fallback : ConversationEngine.DefaultModel;
+        var ui = System.Windows.Application.Current.Dispatcher;
+        void Progress(double f) => ui.BeginInvoke(() => ShowDownload(name, f));
+        return kind == Kind.Act ? ActionEngine.Resolve(settings.ActionModel, Progress, token) : ConversationEngine.Resolve(settings.AskModel, Progress, token);
+    }
+
+    async Task<OllamaModel?> WarmActionModel()
+    {
+        var running = await OllamaClient.Running();
+        if (running.Count == 0) return null;
+        List<OllamaModel> installed;
+        try { installed = await OllamaClient.LocalModels(); } catch { return null; }
+        var chosen = CustomModels.AiName ?? settings.ActionModel;
+        var model = chosen.Length == 0 ? ActionEngine.Automatic(installed) : installed.FirstOrDefault(m => m.Name == chosen);
+        return model != null && running.Contains(model.Name) ? model : null;
+    }
+
+    /// Loads what is needed after freeing the other model: only one is ever in memory.
+    async Task<OllamaModel> Ready(Kind kind, CancellationToken token)
+    {
+        if (warming != null) { try { await warming; } catch { } }
+        var model = await Resolve(kind, token);
+        token.ThrowIfCancellationRequested();
+        var running = await OllamaClient.Running();
+        if (!running.Contains(model.Name))
+        {
+            var other = await ResolveInstalled(kind == Kind.Act ? Kind.Ask : Kind.Act);
+            if (other != null && other != model.Name && running.Contains(other)) await OllamaClient.Unload(other);
+            // Models from older versions (gemma3:1b, capsay-action:4b) may still be loaded.
+            foreach (var name in running.Where(n => n != model.Name && n != other && ModelTiers.CapsayModels.Contains(n)))
+                await OllamaClient.Unload(name);
+            token.ThrowIfCancellationRequested();
+            SetStatus(new Status.Preparing($"Loading {model.Name}..."));
+            // Also leaves the checkpoint that keeps later commands fast.
+            if (kind == Kind.Act) await ActionEngine.Warm(model);
+        }
+        token.ThrowIfCancellationRequested();
+        SetStatus(new Status.Thinking());
+        ModelName = model.Name;
+        return model;
+    }
+
+    async Task<string?> ResolveInstalled(Kind kind)
+    {
+        var installed = await OllamaClient.LocalModels();
+        if (CustomModels.AiName is { } custom) return custom;
+        return kind == Kind.Act
+            ? (settings.ActionModel.Length == 0 ? ActionEngine.Automatic(installed)?.Name : settings.ActionModel)
+            : (settings.AskModel.Length == 0 ? ConversationEngine.Automatic(installed)?.Name : settings.AskModel);
+    }
+
+    void ShowDownload(string name, double fraction)
+    {
+        if (!IsOpen || Current is Status.Listening or Status.Replying) return;
+        SetStatus(new Status.Preparing($"Downloading {name} {(int)(fraction * 100)}%"));
+    }
+
+    // Turns
+
+    public void StartListening()
+    {
+        if (TaskRunning && Pending == null && agent != null)
+        {
+            // Talking to a running task steers it: hold the next step, keep everything done so far.
+            steering++;
+            agent.Pause();
+            Overlay.Caption = "Listening...";
+            SetStatus(new Status.Listening());
+            return;
+        }
+        if (Pending != null)
+        {
+            // Answering the question: keep it up, and do not let it time out mid-word.
+            confirmationTimeout?.Cancel();
+            speaker.Stop();
+        }
+        else CancelReply();
+        SetStatus(new Status.Listening());
+    }
+
+    /// Hands-free: the microphone is open but nobody has spoken yet, so an open question keeps its time limit.
+    public void WaitForSpeech() => SetStatus(new Status.Listening());
+
+    public void ListeningStopped()
+    {
+        if (Current is Status.Listening) SetStatus(Pending == null ? new Status.Ready() : new Status.Confirming());
+    }
+
+    /// Hands-free: someone started talking.
+    public void SpeechBegan()
+    {
+        if (Pending != null) confirmationTimeout?.Cancel();
+    }
+
+    public bool IsSpeaking => speaker.IsSpeaking;
+
+    /// Ready for the next hands-free turn: nothing running and nothing being read aloud.
+    public bool CanListen => DateTime.Now > QuietUntil && Current is Status.Ready or Status.Confirming && !speaker.IsSpeaking;
+
+    public void StartTranscribing() => SetStatus(new Status.Thinking());
+
+    public void CancelTurn(Exception? error = null)
+    {
+        if (TaskRunning && Pending == null)
+        {
+            // Nothing usable was heard: carry on, unless the words are still on their way to Hear().
+            SetStatus(new Status.Acting());
+            var turn = steering;
+            _ = Task.Delay(400).ContinueWith(_ =>
+            {
+                if (steering == turn && TaskRunning && !Overlay.Paused) agent?.Resume();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+            return;
+        }
+        if (Pending != null)
+        {
+            SetStatus(new Status.Confirming());
+            StartConfirmationTimeout();
+        }
+        else SetStatus(new Status.Ready());
+        if (error != null) Fail(error);
+    }
+
+    /// What the user just said: an answer to the open question if it is one, otherwise a new message.
+    public void Hear(string text, string raw)
+    {
+        if (TaskRunning && Pending == null && agent != null)
+        {
+            steering++;
+            if (Regex.IsMatch(text, @"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b")) { StopTask("Stopped."); return; }
+            if (text.Length == 0) { ResumeTask(); return; }
+            Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
+            agent.Steer(text);
+            Overlay.Caption = "Got it: " + text;
+            ResumeTask();
+            return;
+        }
+        if (Pending is { } pending)
+        {
+            // The whole room can be heard in hands-free. Right after the card appears "okay" is an
+            // answer; much later it is more likely someone talking.
+            if (HandsFree && SpokenAnswer.IsCasual(raw) && DateTime.Now - pending.Shown > TimeSpan.FromSeconds(15))
+            {
+                UnclearAnswer = raw;
+                Notify();
+                return;
+            }
+            if ((SpokenAnswer.Parse(raw, pending.Topic) ?? SpokenAnswer.Parse(text, pending.Topic)) is { } spoken)
+            {
+                ResolveConfirmation(spoken == SpokenAnswer.Answer.Yes);
+                return;
+            }
+            // Other voices must not cancel the card. A new command still does.
+            if (HandsFree && !CommandRouter.IsCommand(text))
+            {
+                UnclearAnswer = raw;
+                Notify();
+                return;
+            }
+        }
+        else if (settings.PcControl && SpokenAnswer.Bare(raw) != null && (Messages.Count == 0 || Messages[^1].Role == ChatMessage.Roles.Action))
+        {
+            // A late yes must not reach the model, which could repeat the last command.
+            if (!HandsFree) Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Nothing is waiting for a yes or no.", IsError = true });
+            return;
+        }
+        if (text.Length > 0) Submit(text); // also declines an open question
+    }
+
+    public void Submit(string text)
+    {
+        CancelReply();
+        Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
+        SetStatus(new Status.Thinking());
+        var cts = new CancellationTokenSource();
+        reply = cts;
+        _ = RunTurn(text, cts);
+    }
+
+    async Task RunTurn(string text, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Respond(text, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if (SpeakReplies) speaker.Finish();
+            if (reply == cts) reply = null;
+            SetStatus(new Status.Ready());
+        }
+        catch (Exception e)
+        {
+            if (cts.IsCancellationRequested) return;
+            speaker.Stop();
+            if (reply == cts) reply = null;
+            SetStatus(new Status.Ready());
+            Fail(e);
+        }
+    }
+
+    /// Picks what handles this: nothing but code, the action model, or the question model.
+    async Task Respond(string said, CancellationToken token)
+    {
+        // A change of mind: act on what it asks for, never on the "no" or "actually" in front.
+        var text = Correction.Strip(said) ?? said;
+        if (CommandRouter.AsksWhatHappened(text))
+        {
+            // The record, not a model's opinion of it.
+            var last = Messages.LastOrDefault(m => m.Role == ChatMessage.Roles.Action);
+            Say(last == null ? "I haven't done anything on your PC in this conversation." : last.IsError ? $"No. {last.Text}" : $"Yes: {last.Text}");
+            return;
+        }
+        var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
+        if (assistant != null && !assistant.IsSiri && await Handle(assistant, token)) return;
+        // Windows itself first; what only Siri could do on a Mac is left.
+        if (DirectRequest.Parse(text) is { } request && await Handle(request, token)) return;
+        if (assistant != null && assistant.IsSiri && await Handle(assistant, token)) return;
+        direct.ForgetFound();
+        var command = CommandRouter.IsCommand(text);
+        var kind = QuestionKind.Of(text);
+        if (kind is QuestionKind.Clock clock) { Say(clock.Answer); return; }
+        if (!settings.PcControl)
+        {
+            if (kind is QuestionKind.Live) { Report("I don't have live information. Turn on PC Control and I can look it up."); return; }
+            if (kind is QuestionKind.Page) { Report("Turn on PC Control and I can read the page for you."); return; }
+            // The question model cannot act, but would say it had.
+            if (command) { Report("PC Control is off, so I can't do that. Turn it on at the top of this panel."); return; }
+            await Answer(Kind.Ask, token);
+            return;
+        }
+        if (CommandRouter.SendsFile(text)) { Report("I can't send screenshots, photos or files."); return; }
+        // "Go back to the first app": worked out from what was opened here, not left to the model.
+        if (ActionEngine.AppByOrder(text, Messages) is { } byOrder) { await Perform([new PcAction.OpenApp(byOrder)], token); return; }
+        // Jobs that take several steps on screen go straight to a task.
+        if (TaskHint.IsTask(text)) { await RunTask(text, token); return; }
+        if (QuickCommand.Parse(text, name => AppFinder.Installed(name) != null || AppFinder.Running(name) != null) is { } step) { await Perform([step], token); return; }
+        // "Study mode" with no such routine: a model would say it was running it.
+        if (Regex.IsMatch(text, @"(?i)^(?:(?:run|start|begin|activate|turn on|go into|enter) )?(?:my |the )?(?:\w+ ){1,2}(?:mode|routine)[.!]?$"))
+        {
+            Report("There's no routine with that name. Add one in Settings, or say \"When I say ..., open Notepad and play music\".");
+            return;
+        }
+        if (kind is QuestionKind.Page) { await ReadPage(text, token); return; }
+        var lookup = Regex.IsMatch(text, @"(?i)\b(?:check|look up|find out|see)\b");
+        if (kind is QuestionKind.Live && (!command || lookup)) { await LookUp(text, token); return; }
+        if (command) { await Answer(Kind.Act, token); return; }
+        // Already in memory, and the better of the two: no reason to swap it out for a question.
+        await Answer(await WarmActionModel() != null ? Kind.Act : Kind.Ask, token);
+    }
+
+    // Direct requests, routines and memory
+
+    async Task<bool> Handle(DirectRequest request, CancellationToken token)
+    {
+        if (!settings.PcControl && request is DirectRequest.Wifi or DirectRequest.Bluetooth or DirectRequest.Call or DirectRequest.Directions
+                or DirectRequest.PlayMusic or DirectRequest.Shuffle or DirectRequest.OpenFound or DirectRequest.Brightness)
+        {
+            Report("PC Control is off, so I can't do that.");
+            return true;
+        }
+        SetStatus(new Status.Acting());
+        try
+        {
+            var result = await direct.Run(request, token);
+            if (result == null) return false;
+            token.ThrowIfCancellationRequested();
+            if (result.IsAction)
+            {
+                Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = result.Text });
+                if (SpeakReplies) speaker.Add(Polite(result.Text) + ".\n");
+            }
+            else Say(result.Text, result.Data);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
+        {
+            token.ThrowIfCancellationRequested();
+            Report(e is SayException ? e.Message : "That didn't work: " + e.Message);
+        }
+        return true;
+    }
+
+    async Task<bool> Handle(AssistantRequest request, CancellationToken token)
+    {
+        switch (request)
+        {
+            case AssistantRequest.NoSiri s:
+                Report($"Windows has no Siri, so I can't do \"{Text.Brief(s.Words)}\" yet.");
+                break;
+            case AssistantRequest.RunRoutine run:
+                if (!settings.PcControl) { Report("PC Control is off, so I can't run routines."); return true; }
+                if (RoutineStore.Named(run.Name) is not { } routine) return false;
+                if (routineDepth > 0) { Report("A routine can't start another routine."); return true; }
+                routineDepth++;
+                try
+                {
+                    Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"Starting {routine.Name}" });
+                    foreach (var raw in routine.Steps)
+                    {
+                        var step = raw.Trim();
+                        if (step.Length == 0) continue;
+                        token.ThrowIfCancellationRequested();
+                        var failed = Messages.Count(m => m.Role == ChatMessage.Roles.Action && m.IsError);
+                        await Respond(step, token); // the same checks and questions as if it were spoken
+                        token.ThrowIfCancellationRequested();
+                        if (Messages.Count(m => m.Role == ChatMessage.Roles.Action && m.IsError) > failed) { Report($"Stopped {routine.Name} at \"{step}\"."); return true; }
+                        await Task.Delay(500, token);
+                    }
+                }
+                finally { routineDepth--; }
+                break;
+            case AssistantRequest.NewRoutine nr:
+                if (nr.Steps.Count == 0) return false;
+                if (!await Ask($"Save routine \"{nr.Name}\"?\n" + string.Join("\n", nr.Steps.Select((s, i) => $"{i + 1}. {s}")), new(["save"], nr.Name)))
+                {
+                    Report("Not saved.");
+                    return true;
+                }
+                token.ThrowIfCancellationRequested();
+                RoutineStore.Put(nr.Name, nr.Steps);
+                Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"Saved. Say \"{nr.Name}\" to run it." });
+                break;
+            case AssistantRequest.Remember r:
+                MemoryStore.Add(r.Fact);
+                Say("I'll remember that.");
+                break;
+            case AssistantRequest.Forget f:
+                Say(MemoryStore.Remove(f.Words) is string gone ? $"Forgotten: {gone}" : "I don't have one clear memory matching that.");
+                break;
+            case AssistantRequest.Recall:
+                var facts = MemoryStore.Facts();
+                Say(facts.Count == 0 ? "You haven't asked me to remember anything yet." : "You asked me to remember: " + string.Join(". ", facts.TakeLast(12)) + ".");
+                break;
+        }
+        return true;
+    }
+
+    /// Everything said aloud lately, for telling it apart from an interruption.
+    public string SpokenText => string.Join(" ", speaker.Recent);
+
+    /// A timer went off. Spoken only if replies are.
+    public void Announce(string text)
+    {
+        if (SpeakReplies && IsOpen) speaker.Add(text + ".\n");
+    }
+
+    /// Someone cut in while a reply was being read.
+    public void Interrupt()
+    {
+        CancelReply();
+        SetStatus(new Status.Ready());
+    }
+
+    // Reading
+
+    async Task LookUp(string text, CancellationToken token)
+    {
+        var words = QuestionKind.SearchWords(text);
+        // The larger model reads tables and dates correctly where the small one guesses. Loads while the page does.
+        var model = Ready(Kind.Act, token);
+        SetStatus(new Status.Preparing("Looking it up..."));
+        var page = await Reading(() => Executor.LookUp(words, token), token);
+        if (page == null) { try { await model; } catch { } return; }
+        lastSearch = words;
+        await AnswerFrom(page, text, words, await model, token);
+    }
+
+    async Task ReadPage(string text, CancellationToken token)
+    {
+        var model = Ready(Kind.Act, token);
+        SetStatus(new Status.Preparing("Reading the screen..."));
+        var front = ForegroundApp.Current();
+        var app = front != null && !front.IsSelf ? front.Name : AppWatcher.ForReading?.Name;
+        // Qwen3-VL can look: a window with no text (a photo, a video) is still worth a picture.
+        var look = QuestionKind.WantsPicture(text);
+        PageReader.Page page;
+        try { page = await Executor.ReadFront(token); }
+        catch (SayException e) when (look && e.Message.StartsWith("I couldn't read any text")) { page = new PageReader.Page("", ""); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
+        {
+            token.ThrowIfCancellationRequested();
+            Report(e is SayException ? e.Message : "I couldn't read that: " + e.Message);
+            try { await model; } catch { }
+            return;
+        }
+        var loaded = await model;
+        string? picture = null;
+        if (look && loaded.CanSee)
+        {
+            var window = AppWatcher.ForReading is { } reading ? Native.FrameOf(reading.Window) : default;
+            Rect? area = window.Width > 0 ? new Rect(window.Left, window.Top, window.Width, window.Height) : null;
+            try { picture = await Task.Run(() => ScreenGrab.Jpeg(area), token); } catch (Exception e) when (e is not OperationCanceledException) { Log.Error("screen picture failed: " + e.Message); }
+        }
+        // "What does it say?" means about the thing just searched for, if that page is still in front.
+        var about = lastSearch != null && ActionExecutor.IsResults(page.Url, lastSearch) ? lastSearch : Searched(page.Url);
+        await AnswerFrom(page, text, about, loaded, token, app, picture);
+    }
+
+    static string? Searched(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || !u.Host.Contains("google.") || u.AbsolutePath != "/search") return null;
+        return System.Web.HttpUtility.ParseQueryString(u.Query)["q"];
+    }
+
+    async Task<PageReader.Page?> Reading(Func<Task<PageReader.Page>> work, CancellationToken token)
+    {
+        try { return await work(); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
+        {
+            token.ThrowIfCancellationRequested();
+            Report(e is SayException ? e.Message : "I couldn't read that: " + e.Message);
+            return null;
+        }
+    }
+
+    async Task AnswerFrom(PageReader.Page page, string question, string? about, OllamaModel model, CancellationToken token,
+        string? app = null, string? picture = null)
+    {
+        token.ThrowIfCancellationRequested();
+        SetStatus(new Status.Thinking());
+        ChatMessage? bubble = null;
+        var ui = System.Windows.Application.Current.Dispatcher;
+        await ConversationEngine.Read(page.Text, question, about, model, piece => ui.Invoke(() =>
+        {
+            if (token.IsCancellationRequested) return;
+            if (bubble == null)
+            {
+                bubble = new ChatMessage { Role = ChatMessage.Roles.Assistant, FromPage = true };
+                Messages.Add(bubble);
+                Current = new Status.Replying();
+            }
+            bubble.Text += piece;
+            if (SpeakReplies) speaker.Add(piece);
+            Notify();
+        }), token, app, picture);
+    }
+
+    void Say(string text, bool data = false)
+    {
+        Append(new ChatMessage { Role = ChatMessage.Roles.Assistant, Text = text, FromPage = data });
+        if (SpeakReplies) speaker.Add(text + "\n");
+    }
+
+    void Report(string text)
+    {
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = text, IsError = true });
+        if (SpeakReplies) speaker.Add(text + "\n");
+    }
+
+    async Task Answer(Kind kind, CancellationToken token)
+    {
+        var acting = kind == Kind.Act;
+        var model = await Ready(kind, token);
+        var history = Messages.ToList();
+        ChatMessage? bubble = null;
+        var whole = "";
+        var ui = System.Windows.Application.Current.Dispatcher;
+        void Receive(string piece) => ui.Invoke(() =>
+        {
+            if (token.IsCancellationRequested) return;
+            whole += piece;
+            // A command arrives as JSON; keep it off the screen and out of the speaker.
+            if (acting && (PcAction.LooksLikeJson(whole) || string.IsNullOrWhiteSpace(whole))) return;
+            if (bubble == null)
+            {
+                bubble = new ChatMessage { Role = ChatMessage.Roles.Assistant };
+                Messages.Add(bubble);
+                Current = new Status.Replying();
+            }
+            bubble.Text += piece;
+            if (SpeakReplies) speaker.Add(piece);
+            Notify();
+        });
+        if (acting)
+        {
+            await ActionEngine.Reply(history, model, Receive, token);
+            token.ThrowIfCancellationRequested();
+            if (bubble != null) return;
+            var asked = history.LastOrDefault(m => m.Role == ChatMessage.Roles.User)?.Text;
+            // The model can't see the screen, but it can ask for it to be read.
+            if (whole.Contains("\"read_screen\"") && asked != null) { await ReadPage(asked, token); return; }
+            // A job of many steps, or one that needs to look between steps, runs as a task.
+            if ((TaskGoal(whole) ?? (TooManySteps(whole) ? asked : null)) is { } goal) { await RunTask(goal, token); return; }
+            var steps = PcAction.Parse(whole);
+            // "Add batteries to my cart" answered with only "open Amazon": do the whole job.
+            if (steps.All(s => s is PcAction.Browse or PcAction.OpenApp) && asked != null && TaskHint.AsksForMoreThanOpening(asked)) { await RunTask(asked, token); return; }
+            await Perform(steps, token);
+        }
+        else await ConversationEngine.Reply(history, model, Receive, token);
+    }
+
+    // PC Control
+
+    string Polite(string done) => Manner.Done(done, settings.Butler, settings.AddressAs, Messages.Count);
+
+    /// Stops at the first step that fails or is declined.
+    async Task Perform(List<PcAction> steps, CancellationToken token)
+    {
+        for (int i = 0; i < steps.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            SetStatus(new Status.Acting());
+            if (i > 0) await Task.Delay(300, token); // let the previous step take effect
+            try
+            {
+                var done = await Executor.Run(steps[i], token);
+                token.ThrowIfCancellationRequested();
+                Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = done });
+                if (SpeakReplies) speaker.Add(Polite(done) + ".\n");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e)
+            {
+                token.ThrowIfCancellationRequested();
+                var left = steps.Count - i - 1;
+                var message = e is SayException ? e.Message : "That didn't work: " + e.Message;
+                Append(new ChatMessage { Role = ChatMessage.Roles.Action, IsError = true, Text = message + (left > 0 ? $" ({left} more step{(left == 1 ? "" : "s")} skipped)" : "") });
+                return;
+            }
+        }
+    }
+
+    // Tasks
+
+    /// Drawn over the screen while a task runs.
+    public readonly TaskOverlay Overlay = new();
+    /// True while a task is working the PC.
+    public bool TaskRunning { get; private set; }
+    /// The panel hides during a task (it would cover the page); it comes back for a question.
+    public event Action<bool>? TaskRunningChanged;
+    TaskAgent? agent;
+    DateTime escapeAt = DateTime.MinValue;
+    /// Input from the person is ignored until then (right after Resume, the hand is still on the mouse).
+    DateTime takeoverQuietUntil = DateTime.MinValue;
+    /// Bumped whenever the person starts talking to a running task.
+    int steering;
+
+    static string? TaskGoal(string reply)
+    {
+        if (!reply.Contains("\"do_task\"")) return null;
+        var o = TaskAgent.Parse(reply.Replace("\"action\"", "\"do\""));
+        return o != null && TaskAgent.Str(o, "goal") is { Length: > 0 } goal ? goal : null;
+    }
+
+    static bool TooManySteps(string reply)
+    {
+        try { PcAction.Parse(reply); return false; }
+        catch (SayException e) { return e.Message.StartsWith("That takes more than"); }
+    }
+
+    /// Works on the PC step by step, looking at the screen between steps, until the goal is met.
+    async Task RunTask(string goal, CancellationToken token)
+    {
+        if (!settings.PcControl) { Report("PC Control is off, so I can't do that."); return; }
+        // The same model that answers works the screen: nothing is swapped in.
+        var model = await Ready(Kind.Act, token);
+        var task = new TaskAgent(Executor, model, model.CanSee);
+        agent = task;
+        Overlay.OnPause = () => PauseTask(null);
+        Overlay.OnResume = ResumeTask;
+        Overlay.OnStop = () => StopTask("Stopped.");
+        task.OnStep = (caption, rect) => Overlay.Step(caption, rect);
+        task.OnNeedsPerson = why =>
+        {
+            PauseTask(why);
+            Overlay.Hint = why; // the panel is hidden during a task, so say it on the bar
+            System.Media.SystemSounds.Exclamation.Play();
+            if (SpeakReplies) speaker.Add(why + "\n");
+        };
+        task.OnDone = (text, failed) => Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = text, IsError = failed });
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Working on it: " + goal });
+        if (SpeakReplies) speaker.Add("On it.\n");
+        TaskRunning = true;
+        SetStatus(new Status.Acting());
+        var app = AppWatcher.ForReading;
+        var frame = app != null ? Native.FrameOf(app.Window) : default;
+        Overlay.Show(frame.Width > 0 ? new Rect(frame.Left, frame.Top, frame.Width, frame.Height) : null);
+        takeoverQuietUntil = DateTime.Now.AddSeconds(1);
+        Executor.TaskGoal = goal;
+        TaskRunningChanged?.Invoke(true);
+        try
+        {
+            var summary = await task.Run(goal, token);
+            token.ThrowIfCancellationRequested();
+            Say(summary);
+        }
+        finally
+        {
+            Overlay.Hide();
+            TaskRunning = false;
+            agent = null;
+            Executor.TaskGoal = null;
+            TaskRunningChanged?.Invoke(false);
+            Notify();
+        }
+    }
+
+    /// Esc once shows how to stop; twice within two seconds stops.
+    public void EscapeDuringTask()
+    {
+        if ((DateTime.Now - escapeAt).TotalSeconds < 2) StopTask("Stopped.");
+        else
+        {
+            escapeAt = DateTime.Now;
+            Overlay.Hint = "Press Esc again to stop";
+        }
+    }
+
+    /// The person took the mouse or started typing: they want the PC for a moment.
+    public void Takeover(string how)
+    {
+        if (!TaskRunning || Pending != null || DateTime.Now < takeoverQuietUntil) return;
+        PauseTask(how == "keys" ? "You started typing, so I paused." : "You moved the mouse, so I paused.");
+    }
+
+    /// Holds the task before its next step. `why` goes in the chat.
+    void PauseTask(string? why)
+    {
+        if (!TaskRunning || agent == null || agent.IsPaused) return;
+        agent.Pause();
+        Overlay.Paused = true;
+        Overlay.Hint = "Resume when you're ready, or Stop";
+        if (why != null) Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = why });
+    }
+
+    void ResumeTask()
+    {
+        if (!TaskRunning || agent == null) return;
+        takeoverQuietUntil = DateTime.Now.AddSeconds(1.5);
+        Overlay.Paused = false;
+        Overlay.Hint = TaskOverlay.RunningHint;
+        SetStatus(new Status.Acting());
+        agent.Resume();
+    }
+
+    void StopTask(string why)
+    {
+        if (!TaskRunning) return;
+        CancelReply(); // cancels the task's turn; RunTask tidies up
+        agent?.Resume(); // let a paused task see that it was cancelled
+        Overlay.Hide();
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = why });
+        SetStatus(new Status.Ready());
+    }
+
+    async Task<bool> Ask(string question, SpokenAnswer.Topic topic)
+    {
+        ResolveConfirmation(false);
+        if (!IsOpen) return false;
+        SetStatus(new Status.Confirming());
+        if (SpeakReplies) speaker.Add(question + " Say yes or no.\n");
+        var waiting = new TaskCompletionSource<bool>();
+        answer = waiting;
+        UnclearAnswer = null;
+        Pending = new Confirmation(question, topic);
+        StartConfirmationTimeout();
+        Notify();
+        return await waiting.Task;
+    }
+
+    void StartConfirmationTimeout()
+    {
+        confirmationTimeout?.Cancel();
+        var cts = new CancellationTokenSource();
+        confirmationTimeout = cts;
+        _ = Task.Delay(TimeSpan.FromSeconds(30), cts.Token).ContinueWith(t =>
+        {
+            if (!t.IsCanceled) ResolveConfirmation(false);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    public void ResolveConfirmation(bool approved)
+    {
+        confirmationTimeout?.Cancel();
+        Pending = null;
+        var waiting = answer;
+        answer = null;
+        if (waiting != null) Current = new Status.Acting();
+        Notify();
+        waiting?.TrySetResult(approved);
+    }
+
+    public void Clear()
+    {
+        CancelReply();
+        Messages.Clear();
+        if (Current is not Status.Listening) Current = new Status.Ready();
+        Notify();
+    }
+
+    /// Settings changed which model to use, or PC Control was switched.
+    public void ModelChanged()
+    {
+        CancelReply();
+        preparation = null;
+        ModelName = "";
+        if (IsOpen) Prepare();
+        Notify();
+    }
+
+    void CancelReply()
+    {
+        reply?.Cancel();
+        reply = null;
+        ResolveConfirmation(false); // cancelled first, so a declined step cannot continue
+        speaker.Stop();
+        if (Current is not Status.Listening) Current = new Status.Ready();
+        Notify();
+    }
+
+    void Fail(Exception e)
+    {
+        var message = e is SayException ? e.Message : e is TaskCanceledException ? "That took too long." : e.Message;
+        Log.Error("conversation: " + message);
+        Append(new ChatMessage { Role = ChatMessage.Roles.Assistant, Text = message, IsError = true });
+    }
+}

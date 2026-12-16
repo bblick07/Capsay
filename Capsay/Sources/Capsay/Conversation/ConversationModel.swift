@@ -1,0 +1,855 @@
+import AppKit
+import Combine
+import Foundation
+
+@MainActor
+final class ConversationModel: ObservableObject {
+    enum Status: Equatable {
+        case ready, listening, thinking, replying, acting, confirming, preparing(String)
+
+        var label: String {
+            switch self {
+            case .ready: return "Hold Caps Lock to speak"
+            case .listening: return "Listening..."
+            case .thinking: return "Thinking..."
+            case .replying: return "Replying..."
+            case .acting: return "Working..."
+            case .confirming: return "Waiting for you"
+            case .preparing(let what): return what
+            }
+        }
+    }
+
+    @Published private(set) var messages: [ChatMessage] = []
+    @Published private(set) var status: Status = .ready
+    @Published private(set) var isOpen = false
+    @Published private(set) var modelName = ""
+    /// Listening by itself, turn after turn. Driven by HandsFreeLoop.
+    @Published var handsFree = false
+    @Published var speakReplies: Bool { didSet { if !speakReplies { speaker.stop() } } }
+    /// A step that needs the user's click before it runs.
+    struct Confirmation: Equatable, Identifiable {
+        let id = UUID()
+        let question: String
+        let topic: SpokenAnswer.Topic
+        let shown = ContinuousClock.now
+    }
+    @Published private(set) var confirmation: Confirmation?
+    /// What was heard instead of a yes or no, shown on the card.
+    @Published private(set) var unclearAnswer: String?
+    private var answer: CheckedContinuation<Bool, Never>?
+    private var confirmationTimeout: Task<Void, Never>?
+    let executor = ActionExecutor()
+    private let direct = DirectControls()
+
+    /// Live mic level while listening, for the status pill.
+    var level: () -> Float = { 0 }
+
+    private let settings = Settings.shared
+    private let speaker = ReplySpeaker()
+    private var reply: Task<Void, Never>?
+    private var preparation: Task<OllamaModel, Error>?
+    private var lastSearch: String?
+    /// Loading the small model in the background; must finish before another is loaded beside it.
+    private var warming: Task<Void, Never>?
+    /// When a model last answered; Ollama unloads it after five idle minutes.
+    private var lastModelUse = Date()
+    /// The day the last calendar answer was about, so "no, Thursday the 17th" corrects it.
+    private var lastAgendaDay: Date?
+    /// Streamed text not yet on screen. Showing it every 50 ms instead of every token keeps
+    /// the panel from redrawing (and re-parsing the Markdown) a hundred times a second.
+    private var unshown = ""
+    private var unshownID: UUID?
+    private var showing: Task<Void, Never>?
+
+    /// The chosen voice changed, or one was downloaded.
+    func refreshVoice() { speaker.refreshVoice(); if isOpen { speaker.prepareVoice() } }
+
+    init() {
+        speakReplies = Settings.shared.speakRepliesByDefault
+        executor.remind = { [direct] text in
+            let when = When.find(in: text)
+            return try await direct.run(.reminder(when?.rest ?? text, when))?.text ?? ""
+        }
+        direct.confirm = { [weak self] question, topic in await self?.ask(question, topic) ?? false }
+        executor.confirm = { [weak self] question, topic in await self?.ask(question, topic) ?? false }
+    }
+
+    // MARK: Lifecycle
+
+    func open() {
+        isOpen = true
+        AppWatcher.prepareBrowsers = true
+        status = .ready
+        Task { await direct.refreshShortcuts() }
+        speaker.prepareVoice()
+        lastModelUse = Date()
+        prepare()
+    }
+
+    func close() {
+        isOpen = false
+        AppWatcher.prepareBrowsers = false
+        warming?.cancel()
+        cancelReply()
+        executor.releaseBrowsers()
+        status = .ready
+    }
+
+    private enum Kind { case ask, act }
+
+    /// Loads the small model so the first question is quick. If the action model is still
+    /// warm from a moment ago, it answers instead and nothing is reloaded.
+    private func prepare() {
+        let max = ModelTier.current.oneModel
+        let task = Task { () -> OllamaModel in
+            if settings.macControl, let warm = await warmActionModel() { return warm }
+            // Gemma E4B has one model for both: load it with the actions checkpoint, so commands stay quick.
+            return try await resolve(max && settings.macControl ? .act : .ask)
+        }
+        preparation = task
+        warming = Task {
+            do {
+                let model = try await task.value
+                if case .preparing = status { status = reply == nil ? .ready : .thinking }
+                guard isOpen, preparation == task, reply == nil, await !OllamaClient.running().contains(model.name) else { return }
+                if max && settings.macControl { await ActionEngine.warm(model) } else { await ConversationEngine.warm(model) }
+            } catch {
+                guard preparation == task, isOpen else { return }
+                if case .preparing = status { status = reply == nil ? .ready : .thinking }
+                if reply == nil { fail(error) }
+            }
+        }
+    }
+
+    private func resolve(_ kind: Kind) async throws -> OllamaModel {
+        let name = kind == .act ? ActionEngine.fallback : ConversationEngine.defaultModel
+        let progress: ProgressFn = { [weak self] fraction in Task { @MainActor in self?.showDownload(name, fraction) } }
+        return kind == .act
+            ? try await ActionEngine.resolve(settings.actionModel, progress: progress)
+            : try await ConversationEngine.resolve(settings.askModel, progress: progress)
+    }
+
+    private func warmActionModel() async -> OllamaModel? {
+        let running = await OllamaClient.running()
+        guard !running.isEmpty, let installed = try? await OllamaClient.localModels() else { return nil }
+        let model = settings.actionModel.isEmpty ? ActionEngine.automatic(from: installed) : installed.first { $0.name == settings.actionModel }
+        return model.flatMap { running.contains($0.name) ? $0 : nil }
+    }
+
+    /// Loads what is needed after freeing the other model: only one is ever in memory.
+    private func ready(_ kind: Kind) async throws -> OllamaModel {
+        await warming?.value
+        let model = try await resolve(kind)
+        try Task.checkCancellation()
+        let running = await OllamaClient.running()
+        if !running.contains(model.name) {
+            let other = try await resolveInstalled(kind == .act ? .ask : .act)
+            if let other, other != model.name, running.contains(other) { await OllamaClient.unload(other) }
+            // After switching between Standard and Gemma E4B, the other tier's model may still be loaded.
+            for name in running where name != model.name && name != other && ModelTier.capsayModels.contains(name) {
+                await OllamaClient.unload(name)
+            }
+            try Task.checkCancellation()
+            status = .preparing("Loading \(model.name)...")
+            // Also leaves the checkpoint that keeps later commands fast.
+            if kind == .act { await ActionEngine.warm(model) }
+        }
+        try Task.checkCancellation()
+        status = .thinking
+        modelName = model.name
+        lastModelUse = Date()
+        return model
+    }
+
+    private func resolveInstalled(_ kind: Kind) async throws -> String? {
+        let installed = try await OllamaClient.localModels()
+        return kind == .act
+            ? (settings.actionModel.isEmpty ? ActionEngine.automatic(from: installed)?.name : settings.actionModel)
+            : (settings.askModel.isEmpty ? ConversationEngine.automatic(from: installed)?.name : settings.askModel)
+    }
+
+    private func showDownload(_ name: String, _ fraction: Double) {
+        guard isOpen, status != .listening, status != .replying else { return }
+        status = .preparing("Downloading \(name) \(Int(fraction * 100))%")
+    }
+
+    // MARK: Turns
+
+    func startListening() {
+        if taskRunning, confirmation == nil, let agent {
+            // Talking to a running task steers it: hold the next step, keep everything done so far.
+            steering += 1
+            agent.pause()
+            TaskOverlay.shared.caption = "Listening..."
+            status = .listening
+            return
+        }
+        if confirmation != nil {
+            // Answering the question: keep it up, and do not let it time out mid-word.
+            confirmationTimeout?.cancel()
+            speaker.stop()
+        } else {
+            cancelReply()
+        }
+        status = .listening
+        rewarmIfIdle()
+    }
+
+    /// Ollama frees the model after five quiet minutes. If the panel stayed open that long,
+    /// start loading again while the person talks rather than after.
+    private func rewarmIfIdle() {
+        if reply == nil, Date().timeIntervalSince(lastModelUse) > 240 { lastModelUse = Date(); prepare() }
+    }
+
+    /// Hands-free: the microphone is open but nobody has spoken yet, so an open question keeps its time limit.
+    func waitForSpeech() { status = .listening }
+
+    func listeningStopped() {
+        if status == .listening { status = confirmation == nil ? .ready : .confirming }
+    }
+
+    /// Hands-free: someone started talking.
+    func speechBegan() {
+        if confirmation != nil { confirmationTimeout?.cancel() }
+        rewarmIfIdle()
+    }
+
+    var isSpeaking: Bool { speaker.isSpeaking }
+
+    /// Ready for the next hands-free turn: nothing running and nothing being read aloud.
+    var canListen: Bool { Date() > quietUntil && (status == .ready || status == .confirming) && !speaker.isSpeaking }
+
+    func startTranscribing() { status = .thinking }
+
+    func cancelTurn(error: Error? = nil) {
+        if taskRunning, confirmation == nil {
+            // Nothing usable was heard: carry on, unless the words are still on their way to hear().
+            status = .acting
+            let turn = steering
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self, self.steering == turn, self.taskRunning, !TaskOverlay.shared.paused else { return }
+                self.agent?.resume()
+            }
+            return
+        }
+        if confirmation != nil {
+            status = .confirming
+            startConfirmationTimeout()
+        } else {
+            status = .ready
+        }
+        if let error { fail(error) }
+    }
+
+    /// What the user just said: an answer to the open question if it is one, otherwise a new message.
+    func hear(_ text: String, raw: String) {
+        if taskRunning, confirmation == nil, let agent {
+            steering += 1
+            if text.range(of: #"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b"#, options: .regularExpression) != nil {
+                return stopTask("Stopped.")
+            }
+            guard !text.isEmpty else { return resumeTask() }
+            messages.append(ChatMessage(role: .user, text: text))
+            agent.steer(text)
+            TaskOverlay.shared.caption = "Got it: \(text)"
+            resumeTask()
+            return
+        }
+        if let topic = confirmation?.topic {
+            // The whole room can be heard in hands-free. Right after the card appears "okay" is an
+            // answer; much later it is more likely someone talking.
+            if handsFree, SpokenAnswer.isCasual(raw), let shown = confirmation?.shown, ContinuousClock.now - shown > .seconds(15) {
+                unclearAnswer = raw
+                return
+            }
+            if let spoken = SpokenAnswer.parse(raw, topic: topic) ?? SpokenAnswer.parse(text, topic: topic) {
+                resolveConfirmation(spoken == .yes)
+                return
+            }
+            // Other voices must not cancel the card. A new command still does.
+            if handsFree, !CommandRouter.isCommand(text), Correction.strip(text).map(CommandRouter.isCommand) != true {
+                unclearAnswer = raw
+                return
+            }
+        } else if settings.macControl, SpokenAnswer.bare(raw) != nil, messages.last.map({ $0.role == .action }) ?? true {
+            // A late yes must not reach the model, which could repeat the last command.
+            if !handsFree { messages.append(ChatMessage(role: .action, text: "Nothing is waiting for a yes or no.", isError: true)) }
+            return
+        }
+        if !text.isEmpty {
+            submit(text) // also declines an open question
+        }
+    }
+
+    func submit(_ text: String) {
+        cancelReply()
+        messages.append(ChatMessage(role: .user, text: text))
+        status = .thinking
+        reply = Task {
+            do {
+                try await respond(to: text)
+                flushText()
+                try Task.checkCancellation()
+                if speakReplies { speaker.finish() }
+                reply = nil
+                status = .ready
+            } catch {
+                guard !Task.isCancelled else { return }
+                flushText()
+                speaker.stop()
+                reply = nil
+                status = .ready
+                fail(error)
+            }
+        }
+    }
+
+    /// Picks what handles this: nothing but code, the action model, or the question model.
+    private func respond(to said: String) async throws {
+        var text = said
+        if let rest = Correction.strip(said) {
+            // A change of mind: act on what it asks for, never on the "no" or "actually" in front.
+            text = rest
+            if let day = lastAgendaDay {
+                let cal = Calendar.current
+                if let when = When.find(in: rest), when.rest.range(of: #"(?i)^(?:(?:on|for|the|it's|its|it is|i meant|my|calendar|check|what's|what is)\s*)*$"#, options: .regularExpression) != nil {
+                    // Only a date: the same question about another day.
+                    if try await handle(.agenda(.day(cal.startOfDay(for: when.date)))) { return }
+                } else if case .agenda(.day)? = DirectRequest.parse(rest, shortcuts: direct.shortcuts), When.find(in: rest) == nil {
+                    // "Actually check the calendar": look again at the day we were talking about.
+                    if try await handle(.agenda(.day(day))) { return }
+                }
+            }
+        }
+        if CommandRouter.asksWhatHappened(text) {
+            // The record, not a model's opinion of it.
+            guard let last = messages.last(where: { $0.role == .action }) else { return say("I haven't done anything on your Mac in this conversation.") }
+            return say(last.isError ? "No. \(last.text)" : "Yes: \(last.text)")
+        }
+        let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
+        if let assistant, !assistant.isSiri, try await handle(assistant) { return }
+        // macOS itself first; Siri only for what is left.
+        if let request = DirectRequest.parse(text, shortcuts: direct.shortcuts), try await handle(request) { return }
+        if let assistant, assistant.isSiri, try await handle(assistant) { return }
+        direct.forgetFound()
+        let command = CommandRouter.isCommand(text)
+        let kind = QuestionKind.of(text)
+        if case .clock(let answer) = kind { return say(answer) }
+        guard settings.macControl else {
+            if kind == .live { return report("I don't have live information. Turn on Mac Control and I can look it up.") }
+            if kind == .page { return report("Turn on Mac Control and I can read the page for you.") }
+            // The question model cannot act, but would say it had.
+            if command { return report("Mac Control is off, so I can't do that. Turn it on at the top of this panel.") }
+            return try await answer(.ask)
+        }
+        if CommandRouter.sendsFile(text) { return report("I can text words, but I can't send screenshots, photos or files.") }
+        // "Go back to the first app": worked out from what was opened here, not left to the model.
+        if let app = ActionEngine.appByOrder(text, history: messages) { return try await perform([.openApp(app)]) }
+        // Jobs that take several steps on screen go straight to a task, whichever model is chosen.
+        if TaskHint.isTask(text) { return try await runTask(text) }
+        if let step = QuickCommand.parse(text, appExists: { AppFinder.installed($0) != nil }) { return try await perform([step]) }
+        // "Study mode" with no such routine: a model would say it was running it.
+        if text.range(of: #"(?i)^(?:(?:run|start|begin|activate|turn on|go into|enter) )?(?:my |the )?(?:\w+ ){1,2}(?:mode|routine)[.!]?$"#, options: .regularExpression) != nil {
+            return report("There's no routine with that name. Add one in Settings, or say \"When I say ..., open Notes and play music\".")
+        }
+        if kind == .page { return try await readPage(text) }
+        let lookup = text.range(of: #"(?i)\b(?:check|look up|find out|see)\b"#, options: .regularExpression) != nil
+        if kind == .live, !command || lookup { return try await lookUp(text) }
+        if command { return try await answer(.act) }
+        // Already in memory, and the better of the two: no reason to swap it out for a question.
+        // Gemma E4B answers questions with the action model anyway; going through it keeps its checkpoint.
+        let act = ModelTier.current.oneModel ? true : await warmActionModel() != nil
+        try await answer(act ? .act : .ask)
+    }
+
+    // MARK: Siri, routines and memory
+
+    /// When Siri may be talking, hands-free should not listen to it.
+    private(set) var quietUntil = Date.distantPast
+    private var routineDepth = 0
+
+    private func handle(_ request: DirectRequest) async throws -> Bool {
+        if !settings.macControl {
+            switch request {
+            case .runShortcut, .openFound, .wifi, .call, .directions, .playMusic, .shuffle: report("Mac Control is off, so I can't do that."); return true
+            default: break
+            }
+        }
+        status = .acting
+        if case .agenda(.day(let day)) = request { lastAgendaDay = day } else if case .agenda = request {} else { lastAgendaDay = nil }
+        do {
+            guard let reply = try await direct.run(request) else { return false }
+            try Task.checkCancellation()
+            if reply.isAction { messages.append(ChatMessage(role: .action, text: reply.text)); if speakReplies { speaker.add(polite(reply.text) + ".\n") } }
+            else { say(reply.text, data: reply.data) }
+        } catch is CancellationError { throw CancellationError() } catch {
+            try Task.checkCancellation()
+            report(error.localizedDescription)
+        }
+        return true
+    }
+
+    private func handle(_ request: AssistantRequest) async throws -> Bool {
+        switch request {
+        case .siri(let words):
+            guard settings.macControl else { report("Mac Control is off, so I can't hand that to Siri."); return true }
+            // Siri acts at once, and hands-free hears the whole room: doors, locks and deletions ask first.
+            if ActionPolicy.isRisky(words) || words.range(of: #"(?i)\b(unlock|lock|open|garage|gate|door|cancel|reschedule|move)\b"#, options: .regularExpression) != nil {
+                guard await ask("Ask Siri to \"\(words)\"?", .init(verbs: ["ask", "do", "tell"], subject: "")) else {
+                    report("Okay, I didn't ask Siri.")
+                    return true
+                }
+            }
+            status = .acting
+            do {
+                let done = try await SiriBridge.send(words)
+                quietUntil = Date().addingTimeInterval(9)
+                messages.append(ChatMessage(role: .action, text: done))
+            } catch is CancellationError { throw CancellationError() } catch {
+                try Task.checkCancellation()
+                report(error.localizedDescription)
+            }
+        case .runRoutine(let name):
+            guard settings.macControl else { report("Mac Control is off, so I can't run routines."); return true }
+            guard let routine = RoutineStore.shared.named(name) else { return false }
+            guard routineDepth == 0 else { report("A routine can't start another routine."); return true }
+            routineDepth += 1
+            defer { routineDepth -= 1 }
+            messages.append(ChatMessage(role: .action, text: "Starting \(routine.name)"))
+            for step in routine.steps.map({ $0.trimmingCharacters(in: .whitespaces) }) where !step.isEmpty {
+                try Task.checkCancellation()
+                let failed = messages.filter { $0.role == .action && $0.isError }.count
+                try await respond(to: step) // the same checks and questions as if it were spoken
+                try Task.checkCancellation()
+                if messages.filter({ $0.role == .action && $0.isError }).count > failed { report("Stopped \(routine.name) at \"\(step)\"."); return true }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        case .newRoutine(let name, let steps):
+            guard !steps.isEmpty else { return false }
+            guard await ask("Save routine \"\(name)\"?\n" + steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"),
+                            .init(verbs: ["save"], subject: name)) else { report("Not saved."); return true }
+            try Task.checkCancellation()
+            RoutineStore.shared.put(name, steps)
+            messages.append(ChatMessage(role: .action, text: "Saved. Say \"\(name)\" to run it."))
+        case .remember(let fact):
+            try MemoryStore.add(fact)
+            say("I'll remember that.")
+        case .forget(let words):
+            if let gone = try MemoryStore.remove(words) { say("Forgotten: \(gone)") } else { say("I don't have one clear memory matching that.") }
+        case .recall:
+            let facts = MemoryStore.facts()
+            say(facts.isEmpty ? "You haven't asked me to remember anything yet." : "You asked me to remember: " + facts.suffix(12).joined(separator: ". ") + ".")
+        }
+        return true
+    }
+
+    /// Everything said aloud lately, for telling it apart from an interruption.
+    var spokenText: String { speaker.recent.joined(separator: " ") }
+
+    /// A timer went off. Spoken only if replies are.
+    func announce(_ text: String) {
+        if speakReplies, isOpen { speaker.add(text + ".\n") }
+    }
+
+    /// Someone cut in while a reply was being read.
+    func interrupt() {
+        cancelReply()
+        status = .ready
+    }
+
+    // MARK: Reading
+
+    private func lookUp(_ text: String) async throws {
+        let words = QuestionKind.searchWords(text)
+        // The larger model reads tables and dates correctly where the small one guesses. Loads while the page does.
+        async let model = ready(.act)
+        status = .preparing("Looking it up...")
+        guard let page = try await reading({ try await self.executor.lookUp(words) }) else { _ = try? await model; return }
+        lastSearch = words
+        try await answer(from: page, question: text, about: words, model: try await model)
+    }
+
+    private func readPage(_ text: String) async throws {
+        async let model = ready(.act)
+        status = .preparing("Reading the screen...")
+        let app = AppWatcher.forReading?.localizedName
+        // Gemma E4B can also look: a window with no text (a photo, a video) is still worth a picture.
+        let look = ModelTier.current.seesScreen && QuestionKind.wantsPicture(text)
+        // "What did my dad send me?" in Messages: open Dad's conversation first, if it is listed.
+        if AppWatcher.forReading?.bundleIdentifier == "com.apple.MobileSMS", let person = Self.personAsked(text),
+           NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.MobileSMS",
+           (try? await executor.run(.click(person))) != nil {
+            try await Task.sleep(for: .milliseconds(600))
+        }
+        let page: PageReader.Page
+        do {
+            page = try await executor.readFront()
+        } catch ActionExecutor.Failure.refused(let why) where look && why.hasPrefix("I couldn't read any text") {
+            page = PageReader.Page(text: "", url: "")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            report(error.localizedDescription)
+            _ = try? await model
+            return
+        }
+        let loaded = try await model
+        var picture: String?
+        if look, loaded.canSee {
+            if ScreenGrab.allowed {
+                picture = try? await ScreenGrab.jpeg()
+            } else {
+                say("To look at pictures on your screen, turn on Capsay in System Settings, Privacy and Security, Screen Recording. For now I'll go by the text.")
+                ScreenGrab.ask()
+            }
+        }
+        // "What does it say?" means about the thing just searched for, if that page is still in front.
+        let about = lastSearch.flatMap { ActionExecutor.isResults(page.url, for: $0) ? $0 : nil } ?? Self.searched(page.url)
+        try await answer(from: page, question: text, about: about, app: app, picture: picture, model: loaded)
+    }
+
+    /// The person in "what did my dad send me?" or "did Raina text me?".
+    static func personAsked(_ text: String) -> String? {
+        let patterns = [#"(?i)^what (?:did|does|has) (?:my |the )?(.{2,30}?) (?:send|sent|text|texted|say|said|write|wrote|reply|replied|ask|asked)\b"#,
+                        #"(?i)^did (?:my )?(.{2,30}?) (?:text|message|reply|write)(?: to)? me\b"#,
+                        #"(?i)^read (?:me )?(?:my |the )?(?:last |latest |new )?(?:texts?|messages?) from (?:my )?(.{2,30}?)[?.!]*$"#]
+        for pattern in patterns {
+            guard let match = try? NSRegularExpression(pattern: pattern).firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text) else { continue }
+            return String(text[range])
+        }
+        return nil
+    }
+
+    private static func searched(_ url: String) -> String? {
+        guard let parts = URLComponents(string: url), parts.host?.contains("google.") == true, parts.path == "/search" else { return nil }
+        return parts.queryItems?.first { $0.name == "q" }?.value?.replacingOccurrences(of: "+", with: " ")
+    }
+
+    private func reading(_ work: () async throws -> PageReader.Page) async throws -> PageReader.Page? {
+        do { return try await work() } catch is CancellationError { throw CancellationError() } catch {
+            try Task.checkCancellation()
+            report(error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func answer(from page: PageReader.Page, question: String, about: String?, app: String? = nil, picture: String? = nil,
+                        model: OllamaModel) async throws {
+        try Task.checkCancellation()
+        status = .thinking
+        var bubble: UUID?
+        try await ConversationEngine.read(page.text, question: question, about: about, app: app, picture: picture, model: model) { [self] piece in
+            guard !Task.isCancelled else { return }
+            if bubble == nil {
+                var first = ChatMessage(role: .assistant, text: "")
+                first.fromPage = true
+                bubble = first.id
+                messages.append(first)
+                status = .replying
+            }
+            if let bubble { show(piece, in: bubble) }
+            if speakReplies { speaker.add(piece) }
+        }
+    }
+
+    private func say(_ text: String, data: Bool = false) {
+        var message = ChatMessage(role: .assistant, text: text)
+        message.fromPage = data
+        messages.append(message)
+        if speakReplies { speaker.add(text + "\n") }
+    }
+
+    private func report(_ text: String) {
+        messages.append(ChatMessage(role: .action, text: text, isError: true))
+        if speakReplies { speaker.add(text + "\n") }
+    }
+
+    private func answer(_ kind: Kind) async throws {
+        let acting = kind == .act
+        let model = try await ready(kind)
+        let history = messages
+        var bubble: UUID?
+        var whole = ""
+        // Strong on purpose: it lives only as long as this call.
+        let receive: @MainActor (String) -> Void = { [self] piece in
+            guard !Task.isCancelled else { return }
+            whole += piece
+            // A command arrives as JSON; keep it off the screen and out of the speaker.
+            if acting, MacAction.looksLikeJSON(whole) || whole.allSatisfy(\.isWhitespace) { return }
+            if bubble == nil {
+                let first = ChatMessage(role: .assistant, text: "")
+                bubble = first.id
+                messages.append(first)
+                status = .replying
+            }
+            if let bubble { show(piece, in: bubble) }
+            if speakReplies { speaker.add(piece) }
+        }
+        if acting {
+            try await ActionEngine.reply(to: history, model: model, onText: receive)
+            try Task.checkCancellation()
+            // The model can't see the screen, but it can ask for it to be read.
+            if bubble == nil, whole.contains("\"read_screen\""), let asked = history.last(where: { $0.role == .user })?.text {
+                return try await readPage(asked)
+            }
+            // A job of many steps, or one that needs to look between steps, runs as a task.
+            if bubble == nil, let goal = Self.taskGoal(whole) ?? (Self.tooManySteps(whole) ? history.last(where: { $0.role == .user })?.text : nil) {
+                return try await runTask(goal)
+            }
+            if bubble == nil {
+                let steps = try MacAction.parse(whole)
+                // "Add batteries to my cart" answered with only "open Amazon": do the whole job.
+                let onlyOpens = steps.allSatisfy { if case .browse = $0 { return true }; if case .openApp = $0 { return true }; return false }
+                if onlyOpens, let asked = history.last(where: { $0.role == .user })?.text, TaskHint.asksForMoreThanOpening(asked) {
+                    return try await runTask(asked)
+                }
+                try await perform(steps)
+            }
+        } else {
+            try await ConversationEngine.reply(to: history, model: model, onText: receive)
+        }
+    }
+
+    // MARK: Mac Control
+
+    private func polite(_ done: String) -> String {
+        Manner.done(done, butler: settings.butler, addressAs: settings.addressAs, turn: messages.count)
+    }
+
+    /// Stops at the first step that fails or is declined.
+    // MARK: Tasks
+
+    /// True while a task is working the Mac.
+    @Published private(set) var taskRunning = false
+    private var escapeAt = Date.distantPast
+    private var mouseWatch: Any?
+    private var recentInput = TakeoverMeter.Recent()
+    /// The task working the Mac now, if any.
+    private var agent: TaskAgent?
+    /// Input from the person is ignored until then (right after Resume, the hand is still on the mouse).
+    private var takeoverQuietUntil = Date.distantPast
+    /// Bumped whenever the person starts talking to a running task.
+    private var steering = 0
+
+    static func taskGoal(_ reply: String) -> String? {
+        guard reply.contains("\"do_task\""), let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end,
+              let object = try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: Any],
+              let goal = object["goal"] as? String, !goal.isEmpty else { return nil }
+        return goal
+    }
+
+    private static func tooManySteps(_ reply: String) -> Bool {
+        do { _ = try MacAction.parse(reply) } catch MacAction.Failure.tooMany { return true } catch {}
+        return false
+    }
+
+    /// Works on the Mac step by step, looking at the screen between steps, until the goal is met.
+    func runTask(_ goal: String) async throws {
+        guard settings.macControl else { return report("Mac Control is off, so I can't do that.") }
+        // The same model that answers works the screen: nothing is swapped in.
+        let model = try await ready(.act)
+        let canSee = model.canSee
+        let sees = canSee && ScreenGrab.allowed
+        if canSee && !ScreenGrab.allowed { ScreenGrab.ask() } // works without it, by reading the window
+        let agent = TaskAgent(executor: executor, model: model, sees: sees, everyStep: ModelTier.current.picturesEveryStep)
+        let overlay = TaskOverlay.shared
+        self.agent = agent
+        overlay.onPause = { [weak self] in self?.pauseTask(nil) }
+        overlay.onResume = { [weak self] in self?.resumeTask() }
+        overlay.onStop = { [weak self] in self?.stopTask("Stopped.") }
+        agent.onStep = { caption, rect in overlay.step(caption, rect: rect) }
+        agent.onNeedsPerson = { [weak self] why in
+            self?.pauseTask(why)
+            TaskOverlay.shared.hint = why // the panel is hidden during a task, so say it on the bar
+            NSSound.beep()
+            if self?.speakReplies == true { self?.speaker.add(why + "\n") }
+        }
+        agent.onDone = { [weak self] text, failed in self?.messages.append(ChatMessage(role: .action, text: text, isError: failed)) }
+        messages.append(ChatMessage(role: .action, text: "Working on it: \(goal)"))
+        if speakReplies { speaker.add("On it.\n") }
+        taskRunning = true
+        status = .acting
+        let front = NSWorkspace.shared.frontmostApplication
+        let app = front?.processIdentifier == getpid() ? AppWatcher.forReading : front
+        overlay.show(on: app.flatMap { AXScanner.window($0.processIdentifier) }.map(AXScanner.frame))
+        watchMouse()
+        executor.taskGoal = goal
+        defer {
+            stopWatchingMouse()
+            overlay.hide()
+            taskRunning = false
+            self.agent = nil
+            executor.taskGoal = nil
+        }
+        let summary = try await agent.run(goal)
+        try Task.checkCancellation()
+        say(summary)
+    }
+
+    /// Esc once shows how to stop; twice within two seconds stops.
+    func escapeDuringTask() {
+        if Date().timeIntervalSince(escapeAt) < 2 {
+            stopTask("Stopped.")
+        } else {
+            escapeAt = Date()
+            TaskOverlay.shared.hint = "Press Esc again to stop"
+        }
+    }
+
+    /// Holds the task before its next step. `why` goes in the chat.
+    private func pauseTask(_ why: String?) {
+        guard taskRunning, let agent, !agent.isPaused else { return }
+        agent.pause()
+        TaskOverlay.shared.paused = true
+        TaskOverlay.shared.hint = "Resume when you're ready, or Stop"
+        if let why { messages.append(ChatMessage(role: .action, text: why)) }
+    }
+
+    private func resumeTask() {
+        guard taskRunning, let agent else { return }
+        recentInput.reset()
+        takeoverQuietUntil = Date().addingTimeInterval(1.5)
+        TaskOverlay.shared.paused = false
+        TaskOverlay.shared.hint = TaskOverlay.runningHint
+        status = .acting
+        agent.resume()
+    }
+
+    private func stopTask(_ why: String) {
+        guard taskRunning else { return }
+        agent?.resume() // let a paused task see that it was cancelled
+        cancelReply()
+        stopWatchingMouse()
+        TaskOverlay.shared.hide()
+        taskRunning = false
+        messages.append(ChatMessage(role: .action, text: why))
+        status = .ready
+    }
+
+    /// The person moving the mouse or typing means they want the Mac for a moment: pause.
+    private func watchMouse() {
+        recentInput.reset()
+        mouseWatch = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .leftMouseDragged, .keyDown]) { [weak self] event in
+            // Capsay's own input is tagged, and arrives right after it posts it.
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == InputInjector.tag { return }
+            if Date().timeIntervalSince(InputInjector.lastPosted) < 0.4 { return }
+            let moved = TakeoverMeter.weight(of: event.type, dx: event.deltaX, dy: event.deltaY)
+            MainActor.assumeIsolated {
+                guard let self, self.taskRunning, self.confirmation == nil, Date() > self.takeoverQuietUntil else { return }
+                if self.recentInput.add(moved) {
+                    self.pauseTask(event.type == .keyDown ? "You started typing, so I paused." : "You moved the mouse, so I paused.")
+                }
+            }
+        }
+    }
+
+    private func stopWatchingMouse() {
+        if let mouseWatch { NSEvent.removeMonitor(mouseWatch) }
+        mouseWatch = nil
+    }
+
+    private func perform(_ steps: [MacAction]) async throws {
+        for (i, step) in steps.enumerated() {
+            try Task.checkCancellation()
+            status = .acting
+            if i > 0 { try await Task.sleep(for: .milliseconds(300)) } // let the previous step take effect
+            do {
+                let done = try await executor.run(step)
+                try Task.checkCancellation()
+                messages.append(ChatMessage(role: .action, text: done))
+                if speakReplies { speaker.add(polite(done) + ".\n") }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                let left = steps.count - i - 1
+                messages.append(ChatMessage(
+                    role: .action, text: error.localizedDescription + (left > 0 ? " (\(left) more step\(left == 1 ? "" : "s") skipped)" : ""), isError: true))
+                return
+            }
+        }
+    }
+
+    private func ask(_ question: String, _ topic: SpokenAnswer.Topic) async -> Bool {
+        resolveConfirmation(false)
+        guard isOpen else { return false }
+        status = .confirming
+        if speakReplies { speaker.add(question + " Say yes or no.\n") }
+        return await withCheckedContinuation { continuation in
+            answer = continuation
+            unclearAnswer = nil
+            confirmation = Confirmation(question: question, topic: topic)
+            startConfirmationTimeout()
+        }
+    }
+
+    private func startConfirmationTimeout() {
+        confirmationTimeout?.cancel()
+        confirmationTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { self?.resolveConfirmation(false) }
+        }
+    }
+
+    func resolveConfirmation(_ approved: Bool) {
+        confirmationTimeout?.cancel()
+        confirmation = nil
+        let waiting = answer
+        answer = nil
+        if waiting != nil { status = .acting }
+        waiting?.resume(returning: approved)
+    }
+
+    func clear() {
+        cancelReply()
+        messages = []
+        if status != .listening { status = .ready }
+    }
+
+    /// Settings changed which model to use, or Mac Control was switched.
+    func modelChanged() {
+        warming?.cancel()
+        cancelReply()
+        preparation = nil
+        modelName = ""
+        if isOpen { prepare() }
+    }
+
+    private func show(_ piece: String, in id: UUID) {
+        if unshownID != id { flushText() }
+        unshownID = id
+        unshown += piece
+        guard showing == nil else { return }
+        showing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            self?.showing = nil
+            self?.flushText()
+        }
+    }
+
+    private func flushText() {
+        showing?.cancel()
+        showing = nil
+        if let id = unshownID, !unshown.isEmpty, let i = messages.lastIndex(where: { $0.id == id }) { messages[i].text += unshown }
+        unshown = ""
+        unshownID = nil
+    }
+
+    private func cancelReply() {
+        flushText()
+        reply?.cancel()
+        reply = nil
+        resolveConfirmation(false) // cancelled first, so a declined step cannot continue
+        speaker.stop()
+        if status != .listening { status = .ready }
+    }
+
+    private func fail(_ error: Error) {
+        Log.pipeline.error("conversation: \(error.localizedDescription)")
+        messages.append(ChatMessage(role: .assistant, text: error.localizedDescription, isError: true))
+    }
+}

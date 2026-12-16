@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Mac app build output
+Capsay/.build/
+Capsay/build/
+Capsay/.swiftpm/
+
+# Windows build output and downloaded tools (rebuilt by build-windows.sh)
+Capsay/Windows/vendor/
+Capsay/Windows/publish/
+Capsay/Windows/Capsay/bin/
+Capsay/Windows/Capsay/obj/
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Local notes for Claude Code
+CLAUDE.md

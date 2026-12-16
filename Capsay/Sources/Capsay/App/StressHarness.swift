@@ -1,0 +1,233 @@
+import AppKit
+import Darwin
+
+/// Hidden entry points for the stress suite (scripts/stress). Nothing here runs in normal use, and
+/// every one turns on the dry run: no click, key or message reaches the Mac.
+@MainActor
+enum StressHarness {
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_000_000 : -1
+    }
+
+    static func emit(_ object: [String: Any]) {
+        if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) {
+            print(String(decoding: data, as: UTF8.self)); fflush(stdout)
+        }
+    }
+
+    static func model(_ name: String) async throws -> OllamaModel {
+        guard let model = try await OllamaClient.installedModels().first(where: { $0.name == name }) else { throw OllamaClient.Failure.notLocal(name) }
+        return model
+    }
+
+    // MARK: Simulated world
+
+    /// The screen and the effect of each step come from the test script over standard input and output.
+    final class PipeWorld: TaskWorld {
+        let dummy = AXUIElementCreateApplication(1)
+        /// Answers arrive in the order asked. One reader hands them out, so a step the task gave
+        /// up waiting for still gets its own answer, and the next question gets the next one.
+        private var waiting: [CheckedContinuation<String?, Never>] = []
+        private var reading = false
+
+        private func ask(_ line: String) async -> [String: Any] {
+            print("@@" + line); fflush(stdout)
+            let reply: String? = await withCheckedContinuation { waiting.append($0); readNext() }
+            guard let reply, let object = try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any] else { return [:] }
+            return object
+        }
+
+        private func readNext() {
+            guard !reading, !waiting.isEmpty else { return }
+            reading = true
+            Task {
+                let line = await Task.detached(operation: { readLine() }).value
+                reading = false
+                if !waiting.isEmpty { waiting.removeFirst().resume(returning: line) }
+                readNext()
+            }
+        }
+
+        func look() async -> TaskAgent.Screen {
+            let o = await ask("LOOK")
+            var screen = TaskAgent.Screen()
+            screen.appName = o["app"] as? String
+            screen.url = o["url"] as? String ?? ""
+            screen.text = o["text"] as? String ?? ""
+            screen.window = CGRect(x: 0, y: 0, width: 1440, height: 900)
+            for (i, c) in (o["controls"] as? [[String]] ?? []).enumerated() where c.count == 2 {
+                screen.controls.append(AXScanner.Node(element: dummy, role: c[0], labels: [c[1]], box: CGRect(x: 10, y: 10 + i * 30, width: 100, height: 24),
+                                                      url: nil, inWeb: true, inHeading: false, order: i))
+            }
+            return screen
+        }
+
+        func perform(_ step: [String: Any]) async throws -> String {
+            let json = String(decoding: (try? JSONSerialization.data(withJSONObject: step, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
+            let o = await ask("DO " + json)
+            if o["ok"] as? Bool == true { return o["done"] as? String ?? "Done" }
+            let message = o["message"] as? String ?? "failed"
+            switch o["error"] as? String {
+            case "notFound": throw ActionExecutor.Failure.notFound(message, "the app")
+            case "covered": throw ActionExecutor.Failure.covered
+            case "moved": throw ActionExecutor.Failure.moved
+            case "cancelled": throw ActionExecutor.Failure.cancelled
+            default: throw MacAction.Failure.invalid(message)
+            }
+        }
+    }
+
+    /// Capsay --sim-task <model> "goal": runs the real task loop against the script's world.
+    static func simTask(model name: String, goal: String) async {
+        ActionExecutor.dryRun = true
+        ScreenSettle.disabled = true
+        do {
+            let model = try await model(name)
+            let agent = TaskAgent(executor: ActionExecutor(), model: model, sees: ProcessInfo.processInfo.environment["CAPSAY_SEES"] != nil)
+            let world = PipeWorld()
+            agent.world = world
+            let start = Date()
+            let summary: String
+            do { summary = try await agent.run(goal) } catch { summary = "ERROR: \(error.localizedDescription)" }
+            emit(["result": summary, "seconds": Date().timeIntervalSince(start), "modelCalls": agent.modelCalls,
+                  "modelSeconds": agent.modelSeconds, "steps": agent.log, "footprintMB": footprintMB(), "timings": agent.timings])
+        } catch { emit(["result": "ERROR: \(error.localizedDescription)"]) }
+        exit(0)
+    }
+
+    // MARK: Multi-turn chat
+
+    /// Capsay --try-chat <model>: one line per turn on standard input. "DONE: x" records what an
+    /// action did, as the panel does; anything else is the user speaking. Prints each reply.
+    static func chat(model name: String) async {
+        ActionExecutor.dryRun = true
+        do {
+            let model = try await model(name)
+            var history: [ChatMessage] = []
+            while let line = await Task.detached(operation: { readLine() }).value {
+                if line.hasPrefix("DONE: ") {
+                    history.append(ChatMessage(role: .action, text: String(line.dropFirst(6))))
+                    continue
+                }
+                history.append(ChatMessage(role: .user, text: line))
+                var reply = ""
+                let start = Date()
+                try await ActionEngine.reply(to: history, model: model) { reply += $0 }
+                let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !MacAction.looksLikeJSON(text) { history.append(ChatMessage(role: .assistant, text: text)) }
+                emit(["turn": line, "reply": text, "seconds": Date().timeIntervalSince(start)])
+            }
+        } catch { emit(["error": error.localizedDescription]) }
+        exit(0)
+    }
+
+    // MARK: Barge-in
+
+    /// Capsay --stress-barge <rounds>: asks, then cuts in at random moments with new questions,
+    /// on the real conversation engine (silent voice, dry run). Reports anything left running
+    /// and any text that kept arriving in a reply after it was cut off.
+    static func barge(rounds: Int) async {
+        ActionExecutor.dryRun = true
+        ReplySpeaker.silent = true
+        let conversation = ConversationModel()
+        conversation.speakReplies = true
+        conversation.open()
+        try? await Task.sleep(for: .seconds(4)) // let the model load, as it does while you talk
+        let questions = ["Explain how a rainbow forms, in detail.", "Actually, tell me about volcanoes instead.",
+                         "No wait, describe how bees make honey.", "Forget that, how do airplanes stay up?",
+                         "Last one: why is the ocean salty?", "Explain photosynthesis step by step.",
+                         "Tell me the history of the bicycle.", "How does a refrigerator work?"]
+        var leaks = 0, overlaps = 0
+        var cutAt: [Double] = []
+        let begin = Date()
+        for round in 0..<rounds {
+            conversation.submit(questions[round % questions.count])
+            let wait = Double.random(in: 0.15...1.2)
+            try? await Task.sleep(for: .seconds(wait))
+            cutAt.append(wait)
+            // Cut in: what the bubbles say now must not change afterwards.
+            conversation.startListening()
+            // What was shown at the moment of cutting in must not change afterwards.
+            let before = conversation.messages.map(\.text)
+            try? await Task.sleep(for: .milliseconds(100))
+            if conversation.isSpeaking { overlaps += 1 } // speech must have stopped
+            try? await Task.sleep(for: .milliseconds(300))
+            let after = conversation.messages.prefix(before.count).map(\.text)
+            if Array(after) != before { leaks += 1 }
+            conversation.listeningStopped()
+        }
+        // The last one runs to the end.
+        conversation.submit("In one sentence, what is 2 plus 2?")
+        var waited = 0.0
+        while conversation.status != .ready, waited < 60 { try? await Task.sleep(for: .milliseconds(100)); waited += 0.1 }
+        let finalReply = conversation.messages.last(where: { $0.role == .assistant })?.text ?? ""
+        try? await Task.sleep(for: .seconds(1))
+        emit(["rounds": rounds, "leakedText": leaks, "speechStillPlaying": overlaps, "finalReply": finalReply,
+              "finalSeconds": waited, "statusAtEnd": "\(conversation.status)", "stillSpeaking": conversation.isSpeaking,
+              "totalSeconds": Date().timeIntervalSince(begin), "messages": conversation.messages.count, "footprintMB": footprintMB()])
+        exit(0)
+    }
+
+    // MARK: Mixed load
+
+    /// Capsay --stress-thrash <rounds> <clip.wav> <model>: dictation, chat and a task step back
+    /// to back, timing each stage and the memory Capsay itself holds.
+    static func thrash(rounds: Int, clip: String, model name: String) async {
+        ActionExecutor.dryRun = true
+        do {
+            let pipeline = TranscriptionPipeline()
+            try await pipeline.loadSpeech(.parakeetV3, progress: { _ in })
+            try await pipeline.loadCleanup(.s1Mini, styling: .semiFormal, ollamaModel: "", progress: { _ in })
+            let samples = try AudioRecorder.load(file: URL(fileURLWithPath: clip))
+            let model = try await model(name)
+            let agent = TaskAgent(executor: ActionExecutor(), model: model, sees: false)
+            var screen = TaskAgent.Screen()
+            screen.appName = "Safari"
+            screen.url = "https://shop.example.com"
+            let dummy = AXUIElementCreateApplication(1)
+            for (i, label) in ["Search", "Go", "Cart", "Duracell AA 24 Pack", "Add to Cart", "AmazonBasics AA 48 Pack", "Add to Cart"].enumerated() {
+                screen.controls.append(AXScanner.Node(element: dummy, role: i == 0 ? "AXTextField" : "AXButton", labels: [label],
+                                                      box: .zero, url: nil, inWeb: true, inHeading: false, order: i))
+            }
+            screen.text = "Duracell AA 24 Pack $18.99. AmazonBasics AA 48 Pack $14.49."
+            var history: [ChatMessage] = []
+            let chats = ["what's a good name for a cat", "turn the volume down", "how far is the moon", "open Notes and type hello",
+                         "explain gravity in one sentence", "skip this song"]
+            for round in 0..<rounds {
+                var row: [String: Any] = ["round": round]
+                var t = Date()
+                let heard = try await pipeline.process(samples, vocabulary: [], bypassCleanup: false)
+                row["dictationMs"] = Date().timeIntervalSince(t) * 1000
+                row["sttMs"] = heard.sttMs
+                row["cleanupMs"] = heard.cleanupMs
+                t = Date()
+                history.append(ChatMessage(role: .user, text: chats[round % chats.count]))
+                var first: Double?
+                var reply = ""
+                try await ActionEngine.reply(to: history, model: model) { piece in
+                    if first == nil { first = Date().timeIntervalSince(t) * 1000 }
+                    reply += piece
+                }
+                row["chatFirstMs"] = first ?? -1
+                row["chatMs"] = Date().timeIntervalSince(t) * 1000
+                if !MacAction.looksLikeJSON(reply) { history.append(ChatMessage(role: .assistant, text: reply)) }
+                if history.count > 12 { history.removeFirst(history.count - 12) }
+                t = Date()
+                _ = try await agent.ask(goal: "add the cheapest AA batteries to my cart", screen: screen)
+                row["taskStepMs"] = Date().timeIntervalSince(t) * 1000
+                t = Date()
+                _ = QuickCommand.parse("open Spotify", appExists: { _ in true })
+                _ = TaskHint.isTask("add AA batteries to my cart")
+                row["routeMs"] = Date().timeIntervalSince(t) * 1000
+                row["footprintMB"] = footprintMB()
+                emit(row)
+            }
+        } catch { emit(["error": error.localizedDescription]) }
+        exit(0)
+    }
+}
