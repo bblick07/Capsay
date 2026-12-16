@@ -278,6 +278,10 @@ final class ConversationModel: ObservableObject {
             if !handsFree { messages.append(ChatMessage(role: .action, text: "Nothing is waiting for a yes or no.", isError: true)) }
             return
         }
+        // "Actually", "wait", "hmm" on their own: the thought isn't finished, so do nothing yet.
+        if confirmation == nil, text.range(of: #"(?i)^\W*(?:actually|wait|hold on|hmm+|um+|uh+|so|okay so|well|and|but)\W*$"#, options: .regularExpression) != nil {
+            return
+        }
         if !text.isEmpty {
             submit(text) // also declines an open question
         }
@@ -345,6 +349,31 @@ final class ConversationModel: ObservableObject {
             return try await answer(.ask)
         }
         if CommandRouter.sendsFile(text) { return report("I can text words, but I can't send screenshots, photos or files.") }
+        // "Go to my Gemini tab": chosen from the tabs that are really open, never guessed by number.
+        let tabRequest = TabSwitcher.wanted(text) ?? TabSwitcher.closing(text).map { ($0, true) }
+            ?? TabSwitcher.loose(text).flatMap { AppFinder.installed($0, fuzzy: false) == nil && ActionExecutor.sites[$0.lowercased().filter { $0.isLetter || $0.isNumber }] == nil ? ($0, false) : nil }
+        if let (name, closing) = tabRequest.map({ ($0.0, $0.1) }), let open = await TabSwitcher.frontTabs(),
+           TabSwitcher.wanted(text) != nil || closing || TabSwitcher.choose(name, among: open.tabs) != nil {
+            status = .acting
+            let fits = TabSwitcher.candidates(name, among: open.tabs)
+            if fits.count > 1 {
+                let titles = fits.prefix(4).map { ActionPolicy.brief(open.tabs[$0].title) }
+                return report("\(fits.count) tabs fit \"\(name)\": " + titles.joined(separator: "; ") + ". Say more of its name, or its number.")
+            }
+            guard let i = fits.first else {
+                let titles = open.tabs.map { ActionPolicy.brief($0.title.components(separatedBy: " - ").first ?? $0.title) }
+                return report("I don't see a \(name) tab. Open: " + titles.prefix(8).joined(separator: "; ") + ".")
+            }
+            guard await TabSwitcher.select(i) else { return report("\(open.browser) didn't let me switch tabs. Allow Capsay to control it in Privacy & Security > Automation.") }
+            if closing {
+                try await Task.sleep(for: .milliseconds(150))
+                guard let w = Shortcut(["cmd", "w"]) else { return }
+                return try await perform([.shortcut(w)])
+            }
+            messages.append(ChatMessage(role: .action, text: "Switched to \(ActionPolicy.brief(open.tabs[i].title))"))
+            if speakReplies { speaker.add("Switched tabs.\n") }
+            return
+        }
         // "Go back to the first app": worked out from what was opened here, not left to the model.
         if let app = ActionEngine.appByOrder(text, history: messages) { return try await perform([.openApp(app)]) }
         // Jobs that take several steps on screen go straight to a task, whichever model is chosen.
@@ -607,6 +636,11 @@ final class ConversationModel: ObservableObject {
                 if onlyOpens, let asked = history.last(where: { $0.role == .user })?.text, TaskHint.asksForMoreThanOpening(asked) {
                     return try await runTask(asked)
                 }
+                // A stray word ("actually", "fourth time") must not make the model redo the last thing.
+                if let asked = history.last(where: { $0.role == .user })?.text, let last = lastSteps, last.steps == steps,
+                   Date().timeIntervalSince(last.at) < 120, !Self.asksAgain(asked, for: steps) {
+                    return report("That's already done. Say \"again\" if you want it once more.")
+                }
                 try await perform(steps)
             }
         } else {
@@ -752,7 +786,19 @@ final class ConversationModel: ObservableObject {
         mouseWatch = nil
     }
 
+    private var lastSteps: (steps: [MacAction], at: Date)?
+
+    /// Whether the words ask for these steps themselves, rather than being taken as a repeat.
+    nonisolated static func asksAgain(_ text: String, for steps: [MacAction]) -> Bool {
+        let lower = text.lowercased()
+        if lower.range(of: #"\b(?:again|another|once more|one more|repeat|redo)\b"#, options: .regularExpression) != nil { return true }
+        let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 })
+        let named = steps.map { "\($0)".lowercased() }.joined(separator: " ")
+        return words.contains { named.contains($0) && !["the", "and", "open", "app"].contains($0) }
+    }
+
     private func perform(_ steps: [MacAction]) async throws {
+        lastSteps = (steps, Date())
         for (i, step) in steps.enumerated() {
             try Task.checkCancellation()
             status = .acting

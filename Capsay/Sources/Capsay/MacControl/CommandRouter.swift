@@ -64,6 +64,8 @@ enum QuickCommand {
             text.removeSubrange(range)
             if text.hasSuffix("?") { text.removeLast() }
         }
+        // "Go to YouTube on Opera GX": the page opens in the browser either way.
+        text = text.replacingOccurrences(of: #"(?i)\s+(?:on|in|using)\s+(?:opera(?: gx)?|safari|(?:google )?chrome|firefox|arc|edge|(?:the|my) browser)$"#, with: "", options: .regularExpression)
         let lower = text.lowercased()
         func capture(_ pattern: String) -> String? {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
@@ -96,12 +98,19 @@ enum QuickCommand {
             "closest down": ["cmd", "w"], "close this": ["cmd", "w"], "close it": ["cmd", "w"], "close that": ["cmd", "w"], "close this window": ["cmd", "w"],
             "close the window": ["cmd", "w"], "close window": ["cmd", "w"], "close this page": ["cmd", "w"], "close the page": ["cmd", "w"], "scroll down": ["pagedown"], "scroll up": ["pageup"], "next tab": ["ctrl", "tab"]]
         if let k = keys[lower], let shortcut = Shortcut(k) { return .shortcut(shortcut) }
+        // "Go to my first tab" (often heard as "step" or "tap"): Command-1 to 8, the last is Command-9.
+        if let which = capture(#"^(?:go (?:back )?to|switch to|open)\s+(?:my|the)\s+(first|second|third|fourth|fifth|sixth|seventh|eighth|last|1st|2nd|3rd|4th|5th|6th|7th|8th)\s+(?:tab|step|tap|tabs)$"#) {
+            let order = ["first": "1", "1st": "1", "second": "2", "2nd": "2", "third": "3", "3rd": "3", "fourth": "4", "4th": "4", "fifth": "5", "5th": "5",
+                         "sixth": "6", "6th": "6", "seventh": "7", "7th": "7", "eighth": "8", "8th": "8", "last": "9"]
+            if let n = order[which.lowercased()], let shortcut = Shortcut(["cmd", n]) { return .shortcut(shortcut) }
+        }
         if let host = capture(#"^(?:go to|open|visit|pull up)\s+((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$"#) {
             return try? MacAction.browse(url: host.lowercased(), query: nil, site: nil)
         }
         if let query = capture(#"^search youtube for\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
         if let query = capture(#"^(?:google|search google for|search for)\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
-        if let app = capture(#"^(?:open|launch|start|switch to|go to|bring up)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app), appExists(app) { return .openApp(AppFinder.correctedName(app) ?? app) }
+        if let app = capture(#"^(?:open|launch|start|switch(?: back)? to|go (?:back )?to|bring up)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
+           appExists(app) || ActionExecutor.sites[app.lowercased().filter { $0.isLetter || $0.isNumber }] != nil { return .openApp(AppFinder.correctedName(app) ?? app) }
         if let app = capture(#"^(?:quit|exit|close)\s+(?:out of\s+)?(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
            app.range(of: #"(?i)^(?:this|that|it|tab|window|page|everything|all)\b"#, options: .regularExpression) == nil, appExists(app) {
             return .system(.quit(AppFinder.correctedName(app) ?? app))

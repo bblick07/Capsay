@@ -70,3 +70,50 @@ final class SoundalikeAppTests: XCTestCase {
         }
     }
 }
+
+final class TabAndRepeatTests: XCTestCase {
+    func testOrdinalTabs() {
+        XCTAssertEqual(QuickCommand.parse("go to my first tab", appExists: { _ in false }), .shortcut(Shortcut(["cmd", "1"])!))
+        XCTAssertEqual(QuickCommand.parse("go to my first step", appExists: { _ in false }), .shortcut(Shortcut(["cmd", "1"])!))
+        XCTAssertEqual(QuickCommand.parse("switch to the last tab", appExists: { _ in false }), .shortcut(Shortcut(["cmd", "9"])!))
+    }
+
+    func testSiteInNamedBrowser() {
+        XCTAssertEqual(QuickCommand.parse("go to YouTube on Opera GX", appExists: { _ in false }), .openApp("YouTube"))
+        XCTAssertEqual(QuickCommand.parse("go to YouTube", appExists: { _ in false }), .openApp("YouTube"))
+    }
+
+    @MainActor func testRepeatNeedsAsking() throws {
+        let youtube = [try MacAction.browse(url: "youtube.com", query: nil, site: nil)]
+        XCTAssertFalse(ConversationModel.asksAgain("fourth time", for: youtube))
+        XCTAssertFalse(ConversationModel.asksAgain("actually", for: youtube))
+        XCTAssertTrue(ConversationModel.asksAgain("go to YouTube", for: youtube))
+        XCTAssertTrue(ConversationModel.asksAgain("do it again", for: youtube))
+    }
+}
+
+final class TabSwitcherTests: XCTestCase {
+    let tabs: [TabSwitcher.Tab] = [
+        .init(title: "CarmenCanvas | Logout", url: "https://carmen.osu.edu/Shibboleth.sso/Logout"),
+        .init(title: "CarmenCanvas | My Courses", url: "https://carmen.osu.edu/app/courses"),
+        .init(title: "CSE2321Syllabus5198-1240.pdf", url: "https://osu.instructure.com/courses/220629/files/1"),
+        .init(title: "Inbox", url: "https://osu.instructure.com/conversations"),
+        .init(title: "Capsay GitHub Review - Google Gemini", url: "https://gemini.google.com/app/b1"),
+        .init(title: "\"capsay\" site:github.com - Google Search", url: "https://www.google.com/search?q=capsay"),
+    ]
+
+    func testFindsTabsByNameAddressOrSound() {
+        XCTAssertEqual(TabSwitcher.wanted("go to my Gemini tab")?.0, "Gemini"); XCTAssertEqual(TabSwitcher.closing("close the Canvas logout tab"), "Canvas logout"); XCTAssertEqual(TabSwitcher.choose("Canvas logout", among: tabs), 0); XCTAssertEqual(TabSwitcher.loose("switch to the syllabus"), "syllabus"); XCTAssertEqual(QuickCommand.parse("go back to Messages", appExists: { $0 == "Messages" }), .openApp("Messages"))
+        XCTAssertEqual(TabSwitcher.choose("Gemini", among: tabs), 4)
+        XCTAssertEqual(TabSwitcher.choose("inbox", among: tabs), 3)
+        XCTAssertEqual(TabSwitcher.choose("syllabus", among: tabs), 2)
+        XCTAssertEqual(TabSwitcher.choose("Jemini", among: tabs), 4)
+        XCTAssertEqual(TabSwitcher.choose("my courses", among: tabs), 1)
+    }
+
+    func testNoGuessing() {
+        XCTAssertNil(TabSwitcher.choose("Netflix", among: tabs))
+        XCTAssertNil(TabSwitcher.choose("Carmen", among: tabs)) // two fit equally
+        XCTAssertNil(TabSwitcher.wanted("go to my fourth tab"))
+    }
+}

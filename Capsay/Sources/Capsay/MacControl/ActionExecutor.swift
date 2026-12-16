@@ -64,14 +64,11 @@ final class ActionExecutor {
     // MARK: Apps and pages
 
     private func openApp(_ name: String) async throws -> String {
-        let url = AppFinder.running(name)?.bundleURL ?? AppFinder.installed(name)
-        guard let url else {
-            // "Open YouTube": the model sometimes takes a site for an app.
-            if let site = Self.sites[name.lowercased().filter { $0.isLetter || $0.isNumber }] {
-                return try await browse(URL(string: site)!, label: name)
-            }
-            throw Failure.noApp(name)
-        }
+        // "Open YouTube": a site, unless an app has exactly that name. Checked before sound-alike app names.
+        let site = Self.sites[name.lowercased().filter { $0.isLetter || $0.isNumber }]
+        let exact = AppFinder.installed(name, fuzzy: false)
+        if exact == nil, let site { return try await browse(URL(string: site)!, label: name) }
+        guard let url = exact ?? AppFinder.running(name)?.bundleURL ?? AppFinder.installed(name) else { throw Failure.noApp(name) }
         let options = NSWorkspace.OpenConfiguration()
         options.activates = true
         let app = try await NSWorkspace.shared.openApplication(at: url, configuration: options)
@@ -92,7 +89,7 @@ final class ActionExecutor {
         return "Opened \(label) in \(name)"
     }
 
-    private static let sites = [
+    static let sites = [
         "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
         "github": "https://github.com", "netflix": "https://www.netflix.com", "reddit": "https://www.reddit.com",
         "twitter": "https://x.com", "x": "https://x.com", "instagram": "https://www.instagram.com", "facebook": "https://www.facebook.com",

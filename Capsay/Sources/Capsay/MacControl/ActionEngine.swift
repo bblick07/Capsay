@@ -67,8 +67,8 @@ enum ActionEngine {
         _ = try? await URLSession.shared.data(for: request)
     }
 
-    static func reply(to history: [ChatMessage], model: OllamaModel, onText: @escaping @MainActor (String) -> Void) async throws {
-        let messages = primed + [["role": "user", "content": question(history)]]
+    static func reply(to history: [ChatMessage], model: OllamaModel, context: String = "", onText: @escaping @MainActor (String) -> Void) async throws {
+        let messages = primed + [["role": "user", "content": question(history, context: context)]]
         let request = try OllamaClient.request("api/chat", body(model, messages: messages, stream: true, tokens: 400), timeout: 120)
         var steps: [[String: Any]] = []
         try await OllamaClient.stream(request) { line in
@@ -93,11 +93,11 @@ enum ActionEngine {
     /// 50 MB checkpoint for each one. Twelve messages keep "the first app" and "change that to 7"
     /// in reach (four lost them in the stress tests); at 180 characters each that is under 700
     /// tokens of the 8K context.
-    static func question(_ history: [ChatMessage]) -> String {
+    static func question(_ history: [ChatMessage], context: String = "") -> String {
         guard let last = history.last(where: { $0.role == .user }), let index = history.lastIndex(of: last) else { return "" }
         let asked = String(last.text.suffix(2000))
         let earlier = history[..<index].filter { !$0.isError && !$0.text.isEmpty && !$0.fromPage }.suffix(12)
-        let known = (MemoryStore.prompt(limit: 400).map { "Known about me: \($0)\n" } ?? "") + appsLine(history)
+        let known = (MemoryStore.prompt(limit: 400).map { "Known about me: \($0)\n" } ?? "") + appsLine(history) + context
         guard !earlier.isEmpty else { return known.isEmpty ? asked : known + "\nNow: " + asked }
         let lines = earlier.map { m -> String in
             let text = m.text.replacingOccurrences(of: "\n", with: " ")
