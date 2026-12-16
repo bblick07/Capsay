@@ -134,6 +134,10 @@ Built with [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://
 
 The Windows version is new and hasn't been widely tested yet. If something goes wrong, [open an issue](https://github.com/bblick07/Capsay/issues) with what you were doing. On Windows, attach the log at `%LOCALAPPDATA%\Capsay\capsay.log`.
 
+## Contributors
+
+- [@Kryoni](https://github.com/Kryoni): Windows tester. Their feedback shaped Windows 2.1.0.
+
 ## License and disclaimer
 
 **All rights reserved.** The code is public so you can read it, but no license is granted: you may not copy, change, redistribute or reuse it without permission. You may download the released apps and use them on your own computers.
