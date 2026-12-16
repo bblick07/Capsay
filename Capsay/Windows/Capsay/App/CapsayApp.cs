@@ -50,12 +50,14 @@ sealed class CapsayApp
         panel = new ConversationPanel(conversation, ExitConversation);
         panel.ToggleHandsFree = on => { if (on != handsFree.IsOn) DoubleControl(); };
         conversation.Executor.SetPanelClickThrough = on => { panel.SetClickThrough(on); conversation.Overlay.SetBarClickThrough(on); };
+        // Tasks show Capsay's own cursor where it is working.
+        InputInjector.ShowCursorAt = (x, y) => Application.Current.Dispatcher.InvokeAsync(() => conversation.Overlay.MoveCursor(x, y)).Task.Unwrap();
         // During a task the panel hides (it would cover the page) and the person's own input pauses
         // the task. A question for them still shows the panel.
         conversation.TaskRunningChanged += running =>
         {
             keys.WatchInput = running;
-            keys.ResetTakeover();
+            panel.TaskRunning = running;
             SyncPanel();
         };
         conversation.Changed += SyncPanel;
@@ -562,6 +564,7 @@ sealed class CapsayApp
         Item("Skip Cleanup (Fastest)", settings.BypassCleanup, () => settings.BypassCleanup = !settings.BypassCleanup);
         menu.Items.Add(new Forms.ToolStripSeparator());
         Item("Settings...", false, ShowSettings);
+        Item($"Check for updates... ({Updater.Current})", false, () => _ = Updater.Check(s => tray.Text = s.Length > 0 ? s : "Capsay"));
         Item("Quit Capsay", false, () => Application.Current.Shutdown());
 
         void Item(string title, bool on, Action action)

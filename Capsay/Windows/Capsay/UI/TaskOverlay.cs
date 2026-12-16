@@ -7,22 +7,26 @@ using System.Windows.Shapes;
 
 namespace Capsay;
 
-/// Drawn over the screen while a task runs: a glowing edge and a ring around what is about to be
-/// clicked (both click-through), plus a small bar with what is happening and Pause, Resume and
-/// Stop, the only part that takes clicks. Capsay's windows are left out of the pictures the model
-/// sees. Positions are physical pixels; WPF draws in device-independent units, so they are scaled.
+/// Drawn over the screen while a task runs: a soft glowing edge, Capsay's own cursor and a ring
+/// around what it is about to press (all click-through), plus a short note and round Pause, Resume
+/// and Stop buttons in the top right corner, the only parts that take clicks. Capsay's windows are
+/// left out of the pictures the model sees. Positions are physical pixels; WPF draws in
+/// device-independent units, so they are scaled.
 sealed class TaskOverlay
 {
-    public const string RunningHint = "Esc twice to stop · move the mouse to pause · hold Caps Lock to steer";
+    public const string RunningHint = "Esc twice to stop · click or type to pause · hold Caps Lock to steer";
 
     public Action OnPause = () => { }, OnResume = () => { }, OnStop = () => { };
 
-    readonly Window glow, bar;
+    readonly Window glow, controls;
     readonly Canvas canvas = new();
-    readonly Border edge, ring;
+    readonly Grid edge = new();
+    readonly Border ring;
+    readonly System.Windows.Shapes.Path pointer;
+    readonly Ellipse ripple;
     readonly TextBlock caption = Theme.Label("", 13, weight: FontWeights.SemiBold), hint = Theme.Label(RunningHint, 11, Theme.Muted);
-    readonly Ellipse dot = new() { Width = 9, Height = 9, Fill = Theme.Brush(Theme.Accent), VerticalAlignment = VerticalAlignment.Center };
     readonly Button pause, resume, stop;
+    Point? cursorAt; // canvas coordinates
     Rect screen;
     bool paused;
 
@@ -30,38 +34,44 @@ sealed class TaskOverlay
 
     public TaskOverlay()
     {
+        // Three layers, wide and faint to thin and bright, so the edge fades into the screen.
         var colors = new GradientStopCollection
         {
-            new(Color.FromRgb(0x4F, 0x8B, 0xFF), 0), new(Color.FromRgb(0xA8, 0x5C, 0xFF), 0.25), new(Color.FromRgb(0xFF, 0x5C, 0xA8), 0.5),
-            new(Theme.Accent, 0.75), new(Color.FromRgb(0x4F, 0xD8, 0xFF), 1),
+            new(Color.FromRgb(0x8B, 0xDD, 0xFF), 0), new(Theme.Blue, 0.3), new(Color.FromRgb(0x5B, 0x7C, 0xFF), 0.65), new(Color.FromRgb(0x8B, 0xDD, 0xFF), 1),
         };
         var brush = new LinearGradientBrush(colors, 0) { MappingMode = BrushMappingMode.RelativeToBoundingBox };
-        edge = new Border
-        {
-            BorderThickness = new Thickness(5), CornerRadius = new CornerRadius(14), BorderBrush = brush, Opacity = 0.9,
-            Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 6 },
-        };
-        // The colors drift around the edge.
-        var turn = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(6)) { RepeatBehavior = RepeatBehavior.Forever };
+        foreach (var (thickness, blur, opacity) in new[] { (22.0, 44.0, 0.40), (9.0, 16.0, 0.65), (3.0, 3.0, 0.95) })
+            edge.Children.Add(new Border
+            {
+                BorderThickness = new Thickness(thickness), CornerRadius = new CornerRadius(18), BorderBrush = brush, Opacity = opacity,
+                Effect = new System.Windows.Media.Effects.BlurEffect { Radius = blur, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance },
+            });
+        // The colors drift around the edge, and it breathes.
         var rotate = new RotateTransform(0, 0.5, 0.5);
         brush.RelativeTransform = rotate;
-        rotate.BeginAnimation(RotateTransform.AngleProperty, turn);
+        rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(8)) { RepeatBehavior = RepeatBehavior.Forever });
+        var breathe = new DoubleAnimation(1, 0.7, TimeSpan.FromSeconds(1.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() };
 
-        var cross = new System.Windows.Shapes.Path
-        {
-            Stroke = Theme.Brush(Theme.Accent), StrokeThickness = 1.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Data = Geometry.Parse("M0,8 L16,8 M8,0 L8,16"),
-        };
         ring = new Border
         {
-            BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(10), BorderBrush = Theme.Brush(Theme.Accent), Background = Theme.Brush(Theme.Accent, 0.12),
-            Child = cross, Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(0.5, 0.5),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Theme.Accent, BlurRadius = 12, ShadowDepth = 0, Opacity = 0.8 },
+            BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(10), BorderBrush = Theme.Brush(Theme.Blue), Background = Theme.Brush(Theme.Blue, 0.12),
+            Visibility = Visibility.Collapsed, RenderTransformOrigin = new Point(0.5, 0.5),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Theme.Blue, BlurRadius = 14, ShadowDepth = 0, Opacity = 0.9 },
         };
+        ripple = new Ellipse { Width = 46, Height = 46, Stroke = Theme.Brush(Theme.Blue), StrokeThickness = 2, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
+        pointer = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M0,0 L0,21 L5.5,16 L9.5,25 L14,23 L10,14.5 L17,14.5 Z"),
+            Fill = Theme.Brush(Theme.Blue), Stroke = Brushes.White, StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round, Visibility = Visibility.Collapsed,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Theme.Blue, BlurRadius = 16, ShadowDepth = 0, Opacity = 0.95 },
+        };
+        canvas.Children.Add(ring);
+        canvas.Children.Add(ripple);
+        canvas.Children.Add(pointer);
         var grid = new Grid();
         grid.Children.Add(edge);
         grid.Children.Add(canvas);
-        canvas.Children.Add(ring);
+        edge.BeginAnimation(UIElement.OpacityProperty, breathe);
         glow = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false,
@@ -70,32 +80,27 @@ sealed class TaskOverlay
         glow.SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(glow).Handle, clickThrough: true);
         ScreenGrab.Exclude(glow);
 
-        pause = Theme.Button("Pause", () => OnPause());
-        resume = Theme.Button("Resume", () => OnResume(), primary: true);
-        stop = Theme.Button("Stop", () => OnStop());
-        foreach (var b in new[] { pause, resume, stop }) { b.Margin = new Thickness(8, 0, 0, 0); b.Focusable = false; }
-        caption.TextTrimming = hint.TextTrimming = TextTrimming.CharacterEllipsis;
-        var words = new StackPanel { Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Children = { caption, hint } };
-        var row = new DockPanel { LastChildFill = true };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { pause, resume, stop } };
-        DockPanel.SetDock(dot, Dock.Left);
-        DockPanel.SetDock(buttons, Dock.Right);
-        row.Children.Add(dot);
-        row.Children.Add(buttons);
-        row.Children.Add(words);
-        var pill = new Border
+        (pause, _) = Theme.Circle("\uE769", "Pause", () => OnPause());
+        (resume, var resumeLit) = Theme.Circle("\uE768", "Resume", () => OnResume());
+        resumeLit(true);
+        (stop, _) = Theme.Circle("\uE71A", "Stop", () => OnStop());
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { pause, resume, stop } };
+        caption.TextAlignment = hint.TextAlignment = TextAlignment.Right;
+        var note = new Border
         {
-            Width = 560, Height = 56, CornerRadius = new CornerRadius(28), Padding = new Thickness(18, 8, 12, 8), Background = Theme.Brush(Theme.Surface, 0.95),
-            BorderBrush = Theme.Brush(Theme.Line), BorderThickness = new Thickness(1), Child = row, Effect = Theme.Shadow, Margin = new Thickness(12),
+            CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 9, 14, 9), Background = Theme.Brush(Theme.Glass, 0.94), Effect = Theme.Shadow,
+            BorderBrush = Theme.Brush(Theme.Blue, 0.45), BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
+            MaxWidth = 290, Child = new StackPanel { Children = { caption, hint } },
         };
-        bar = new Window
+        controls = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false,
-            ShowActivated = false, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.WidthAndHeight, Content = pill, FontFamily = Theme.Font,
+            ShowActivated = false, ResizeMode = ResizeMode.NoResize, Width = 320, Height = 190, FontFamily = Theme.Font,
+            Content = new StackPanel { Margin = new Thickness(12), Children = { row, note } },
         };
         // Takes clicks, but never the focus: the task's app stays in front.
-        bar.SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(bar).Handle, clickThrough: false);
-        ScreenGrab.Exclude(bar);
+        controls.SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(controls).Handle, clickThrough: false);
+        ScreenGrab.Exclude(controls);
         Paused = false;
     }
 
@@ -110,8 +115,8 @@ sealed class TaskOverlay
             paused = value;
             pause.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
             resume.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-            dot.Fill = Theme.Brush(value ? Theme.Bad : Theme.Accent);
-            edge.Opacity = value ? 0.4 : 0.9;
+            canvas.Opacity = value ? 0.5 : 1;
+            foreach (UIElement layer in edge.Children) layer.Visibility = value && layer != edge.Children[2] ? Visibility.Hidden : Visibility.Visible;
             if (value) { caption.Text = "Paused"; ring.Visibility = Visibility.Collapsed; }
         }
     }
@@ -124,30 +129,60 @@ sealed class TaskOverlay
         Hint = RunningHint;
         Paused = false;
         ring.Visibility = Visibility.Collapsed;
+        cursorAt = null;
+        pointer.Visibility = Visibility.Collapsed;
         if (!glow.IsVisible) glow.Show();
-        if (!bar.IsVisible) bar.Show();
+        if (!controls.IsVisible) controls.Show();
         Place(glow, screen);
-        bar.UpdateLayout();
-        var scale = Scale(bar);
-        var width = bar.ActualWidth * scale;
-        var height = bar.ActualHeight * scale;
-        Place(bar, new Rect(screen.X + (screen.Width - width) / 2, screen.Bottom - height - 24 * scale, width, height));
+        var work = FloatingHud.WorkArea();
+        controls.Left = work.Right - controls.Width;
+        controls.Top = work.Top;
     }
 
     public void Hide()
     {
         glow.Hide();
-        bar.Hide();
+        controls.Hide();
         ring.Visibility = Visibility.Collapsed;
+        pointer.Visibility = Visibility.Collapsed;
         Caption = "";
         Paused = false;
     }
 
-    /// While Capsay clicks for the task, a click under the bar must reach the app.
+    /// While Capsay clicks for the task, a click under the buttons must reach the app.
     public void SetBarClickThrough(bool on)
     {
-        var handle = new WindowInteropHelper(bar).Handle;
+        var handle = new WindowInteropHelper(controls).Handle;
         if (handle != IntPtr.Zero) Native.MakeToolWindow(handle, clickThrough: on);
+    }
+
+    /// Glides Capsay's cursor to a point (physical pixels) and ripples there. The real pointer
+    /// is not touched. Does nothing when no task is on screen.
+    public async Task MoveCursor(int x, int y)
+    {
+        if (!glow.IsVisible) return;
+        var scale = Scale(glow);
+        var to = new Point((x - screen.X) / scale, (y - screen.Y) / scale);
+        var from = cursorAt ?? new Point(screen.Width / scale / 2, screen.Height / scale / 2);
+        cursorAt = to;
+        pointer.Visibility = Visibility.Visible;
+
+        var (pause, perStep, least, most) = PointerSpeeds.Pace(Settings.Shared.PointerSpeed);
+        var distance = (to - from).Length;
+        var time = TimeSpan.FromMilliseconds(pause == 0 || distance < 4 ? 0 : pause * Math.Min(most, Math.Max(least, (int)(distance / perStep))));
+        var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        pointer.BeginAnimation(Canvas.LeftProperty, new DoubleAnimation(from.X, to.X, time) { EasingFunction = ease });
+        pointer.BeginAnimation(Canvas.TopProperty, new DoubleAnimation(from.Y, to.Y, time) { EasingFunction = ease });
+        await Task.Delay(time);
+
+        Canvas.SetLeft(ripple, to.X - ripple.Width / 2);
+        Canvas.SetTop(ripple, to.Y - ripple.Height / 2);
+        var grow = new ScaleTransform();
+        ripple.RenderTransform = grow;
+        var spread = new DoubleAnimation(0.3, 1.2, TimeSpan.FromMilliseconds(320)) { EasingFunction = new QuadraticEase() };
+        grow.BeginAnimation(ScaleTransform.ScaleXProperty, spread);
+        grow.BeginAnimation(ScaleTransform.ScaleYProperty, spread);
+        ripple.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.95, 0, TimeSpan.FromMilliseconds(380)));
     }
 
     /// `target` is in physical screen pixels.

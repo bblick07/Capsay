@@ -187,7 +187,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
   - `scripts/build-app.sh` builds and signs the app; each build bumps the build number.
   - `scripts/make-dmg.sh` makes the 200 MB DMG with Ollama included.
 - **Signing:** with a local certificate, so permissions survive rebuilds. Selling it would need an Apple Developer account ($99 a year) and notarization, so people don't have to click "Open Anyway". Apps that control the Mac this way can't go in the Mac App Store.
-- **Windows:** a separate port exists in `Windows/` for Windows 10 and 11: Caps Lock dictation, Ask AI, hands-free, wake word and PC Control. It uses ONNX speech, llama.cpp and UI Automation. **Windows 2.0.0** matches Mac 2.2.1 except the Skills (8B) choice: screen tasks with the overlay, takeover and steering; screen questions with pictures; tap Caps Lock for capitals; look-ups that close their tab; 12-message memory and app order; chunked cleanup of long dictations; corrections ("actually…"); Enter confirms. It uses Qwen3-VL 4B only, and Settings > Models takes a path for each model (speech folder, cleanup GGUF, AI GGUF or Ollama name, vision projector, downloads folder). It hasn't run on a Windows PC yet.
+- **Windows:** a separate port exists in `Windows/` for Windows 10 and 11: Caps Lock dictation, Ask AI, hands-free, wake word and PC Control. It uses ONNX speech, llama.cpp and UI Automation. **Windows 2.0.0** matches Mac 2.2.1 except the Skills (8B) choice: screen tasks with the overlay, takeover and steering; screen questions with pictures; tap Caps Lock for capitals; look-ups that close their tab; 12-message memory and app order; chunked cleanup of long dictations; corrections ("actually…"); Enter confirms. It uses Qwen3-VL 4B only, and Settings > Models takes a path for each model (speech folder, cleanup GGUF, AI GGUF or Ollama name, vision projector, downloads folder). **Windows 2.1.0** follows tester feedback: the chat is a thin column of bubbles with round icon buttons (no card, scroll bar or bottom bar); tasks draw their own cursor and a softer glow with round Pause and Stop buttons top right; moving your mouse no longer pauses a task; Capsay can't click its own windows; and **Check for updates** in the tray menu installs new versions (only when asked).
 
 ## 10. Licenses
 
@@ -233,5 +233,6 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 2.2.2 | "Go to my first tab" switches tabs (also when heard as "step"); "go to YouTube on Opera GX" opens the site; a stray word can no longer make it redo the last action; a lone "actually" waits for the rest |
 | 2.3.0 | "Go to my Gemini tab": picks the tab from the browser's real open tabs by title, address or sound; asks when two fit |
 | **2.3.1** | "Close the Canvas logout tab" and "switch to the syllabus" use the real open tabs; "go back to Messages" opens it instead of quitting it |
+| Windows 2.1.0 | Side-column chat bubbles, own task cursor, softer glow, no self-clicks, Check for updates |
 
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.

@@ -172,24 +172,3 @@ static class ScreenSettle
         return f.Width > 0 && f.Height > 0 ? new Rect(f.Left, f.Top, f.Width, f.Height) : null;
     }
 }
-
-/// How much of the person's own input it takes to pause a task: a deliberate hand on the mouse,
-/// not a bumped desk. Only movement in the last second counts, so a resting hand's drift over a
-/// long task never adds up to a false "you moved the mouse".
-sealed class TakeoverMeter
-{
-    /// Pixels of pointer travel.
-    public const double Threshold = 60;
-    const double WindowSeconds = 1.0;
-    readonly Queue<(DateTime At, double Amount)> moves = new();
-
-    /// Adds one event; true once the last second's input is a real takeover.
-    public bool Add(double amount, DateTime at)
-    {
-        moves.Enqueue((at, amount));
-        while (moves.Count > 0 && (at - moves.Peek().At).TotalSeconds > WindowSeconds) moves.Dequeue();
-        return moves.Sum(m => m.Amount) > Threshold;
-    }
-
-    public void Reset() => moves.Clear();
-}

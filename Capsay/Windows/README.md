@@ -45,3 +45,7 @@ Settings live in `%APPDATA%\Capsay\settings.json`, memory in `%APPDATA%\Capsay\m
 ## Not tested on Windows yet
 
 This was written and cross-compiled on a Mac. Every part builds, but none of it has run on a Windows PC yet.
+
+## Updates
+
+The tray menu's **Check for updates** reads this repository's releases, downloads the newest `windows-v*` zip, checks GitHub's SHA-256 for it, and swaps the files in place. It runs only when asked. Releases must be tagged `windows-vX.Y.Z` and attach `Capsay-Windows.zip`.

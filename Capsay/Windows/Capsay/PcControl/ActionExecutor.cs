@@ -242,10 +242,14 @@ sealed class ActionExecutor
         if (target == null || target.Text != match.Text) throw new SayException("That moved, so I stopped.");
 
         var done = $"Clicked \"{Text.Brief(target.Display)}\"";
+        await ShowCursor(target.Box);
         if (!ActionPolicy.IsTextRole(target.Role) && await Task.Run(() => UiaScanner.Invoke(target.Element), token)) return done;
         await PointerClick(target, app, token);
         return done;
     }
+
+    static Task ShowCursor(System.Windows.Rect box) =>
+        box.Width >= 1 && box.Height >= 1 ? InputInjector.ShowCursorAt((int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2)) : Task.CompletedTask;
 
     // Task steps
 
@@ -256,8 +260,9 @@ sealed class ActionExecutor
         if (ActionPolicy.Decide(new PcAction.Click(label), new ActionContext { Process = app.Process }) is ActionPolicy.Verdict.Refuse refuse) throw new SayException(refuse.Why);
         await Approve(new PcAction.Click(label), string.Join(" | ", node.Labels), token);
         var done = $"Clicked \"{Text.Brief(label)}\"";
-        // Pressed directly where that works (no pointer travel; the overlay's ring shows where).
-        // Chromium pages often ignore it, so they get a real click.
+        // Pressed directly where that works (the real pointer never moves; Capsay's cursor shows where).
+        // Chromium pages often ignore it, so they get a real click, and the pointer is put back.
+        await ShowCursor(node.Box);
         if (node.Element != null && !app.IsChromium && !ActionPolicy.IsTextRole(node.Role) && await Task.Run(() => UiaScanner.Invoke(node.Element), token)) return done;
         await PointerClick(new UiaScanner.Match(node.Element!, node.Role, string.Join(" | ", node.Labels), label, 0, node.Box), app, token);
         return done;
