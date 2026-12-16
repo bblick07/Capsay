@@ -565,7 +565,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bypass.state = settings.bypassCleanup ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Check for Updates... (\(Updater.current))", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit Capsay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func checkForUpdates() {
+        Task { await Updater.check { [weak self] text in self?.statusItem.button?.toolTip = text.isEmpty ? "Capsay" : text } }
     }
 
     @objc private func menuToggleConversation() { toggleConversation() }

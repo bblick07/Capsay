@@ -15,6 +15,11 @@ INSTALL
   4. In the Capsay window, click Grant Access for Microphone and Accessibility.
   5. Wait until Settings shows Ready (about 820 MB downloads the first time).
 
+UPDATING
+  Click the Capsay icon in the menu bar and choose Check for Updates. It downloads
+  the new version and restarts itself. Your settings and models stay. It only
+  checks when you ask.
+
 USE IT
   Hold Caps Lock, talk, release ......... your words are typed where the cursor is.
   Tap Caps Lock .......................... normal Caps Lock (capitals on or off).
@@ -55,3 +60,7 @@ GOOD TO KNOW
     apps) the first time a feature needs them.
 
 License texts for the parts Capsay uses are in the Licenses folder.
+
+USE AT YOUR OWN RISK. Capsay controls your computer and AI makes mistakes. It is
+provided "as is", without warranty, and the author is not liable for any problem
+that comes from using it. All rights reserved.
