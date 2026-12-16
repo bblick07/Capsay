@@ -72,9 +72,49 @@ enum TabSwitcher {
 
     /// The front browser's tabs, if it is one AppleScript can read.
     static func frontTabs() async -> (browser: String, tabs: [Tab])? {
-        guard let app = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication }), let id = app.bundleIdentifier,
-              chromium.contains(id) || id == "com.apple.Safari" else { return nil }
-        let name = app.localizedName ?? "Safari"
+        guard let app = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication }), let id = app.bundleIdentifier else { return nil }
+        guard let tabs = await tabs(id) else { return nil }
+        return (app.localizedName ?? "Safari", tabs)
+    }
+
+    /// Opens the page in a tab that is already on that site, instead of a new one: the tab in front
+    /// ("search XQ C" while on YouTube), or for a site's home page any tab on it ("go to YouTube").
+    /// False when the browser isn't running, can't be asked, or has no such tab.
+    static func reuse(_ url: URL, in id: String) async -> Bool {
+        guard chromium.contains(id) || id == "com.apple.Safari", let host = url.host.map(bare),
+              await MainActor.run(body: { !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }),
+              let tabs = await tabs(id), let front = await activeIndex(id), front < tabs.count else { return false }
+        let safari = id == "com.apple.Safari"
+        let target = url.absoluteString.replacingOccurrences(of: "\"", with: "%22")
+        let onSite = { (t: Tab) in URL(string: t.url)?.host.map(bare) == host }
+        let home = url.path.isEmpty || url.path == "/"
+        let set = safari ? "set URL of current tab of front window to \"\(target)\"" : "set URL of active tab of front window to \"\(target)\""
+        if home, let i = tabs.firstIndex(where: { onSite($0) && (URL(string: $0.url)?.path ?? "/").count <= 1 }) {
+            // A tab already on the home page.
+            if i != front, !(await select(i, in: id)) { return false }
+        } else if onSite(tabs[front]) {
+            // Searching YouTube from YouTube: the same tab.
+            if await run("tell application id \"\(id)\" to \(set)", list: false) == nil { return false }
+        } else if home, let i = tabs.firstIndex(where: onSite) {
+            if !(await select(i, in: id)) { return false }
+        } else {
+            return false
+        }
+        _ = await run("tell application id \"\(id)\" to activate", list: false)
+        return true
+    }
+
+    private static func bare(_ host: String) -> String { host.lowercased().replacingOccurrences(of: #"^www\."#, with: "", options: .regularExpression) }
+
+    private static func activeIndex(_ id: String) async -> Int? {
+        let script = id == "com.apple.Safari"
+            ? "tell application id \"\(id)\" to get index of current tab of front window"
+            : "tell application id \"\(id)\" to get active tab index of front window"
+        return await run(script, list: true)?.first.flatMap { Int($0) }.map { $0 - 1 }
+    }
+
+    private static func tabs(_ id: String) async -> [Tab]? {
+        guard chromium.contains(id) || id == "com.apple.Safari" else { return nil }
         let fields = id == "com.apple.Safari" ? "{name, URL}" : "{title, URL}"
         let script = """
         set AppleScript's text item delimiters to linefeed
@@ -88,11 +128,15 @@ enum TabSwitcher {
         guard let out = await run(script, list: true) else { return nil }
         let half = out.count / 2
         guard half > 0 else { return nil }
-        return (name, (0..<half).map { Tab(title: out[$0], url: out[half + $0]) })
+        return (0..<half).map { Tab(title: out[$0], url: out[half + $0]) }
     }
 
     static func select(_ index: Int) async -> Bool {
-        guard let app = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication }), let id = app.bundleIdentifier else { return false }
+        guard let id = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) else { return false }
+        return await select(index, in: id)
+    }
+
+    private static func select(_ index: Int, in id: String) async -> Bool {
         let script = id == "com.apple.Safari"
             ? "tell application id \"\(id)\" to set current tab of front window to tab \(index + 1) of front window"
             : "tell application id \"\(id)\" to set active tab index of front window to \(index + 1)"

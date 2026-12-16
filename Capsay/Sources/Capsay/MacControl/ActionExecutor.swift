@@ -80,12 +80,17 @@ final class ActionExecutor {
     private func browse(_ url: URL, label: String) async throws -> String {
         guard let browser = NSWorkspace.shared.urlForApplication(toOpen: url) else { throw Failure.noBrowser }
         let bundle = Bundle(url: browser)
+        let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? browser.deletingPathExtension().lastPathComponent
+        // Already on that site: use that tab rather than piling up new ones.
+        if let id = bundle?.bundleIdentifier, await TabSwitcher.reuse(url, in: id) {
+            try await waitUntilInFront(id)
+            return "Opened \(label) in \(name)"
+        }
         let options = NSWorkspace.OpenConfiguration()
         options.activates = true
         try await NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: options)
         try await waitUntilInFront(bundle?.bundleIdentifier)
-        let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? browser.deletingPathExtension().lastPathComponent
         return "Opened \(label) in \(name)"
     }
 
