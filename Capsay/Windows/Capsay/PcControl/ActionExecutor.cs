@@ -91,8 +91,15 @@ sealed class ActionExecutor
     }
 
     /// Opens in the default browser, so it works whichever browser a person uses.
-    async Task<string> Browse(Uri url, string label, CancellationToken token)
+    async Task<string> Browse(Uri url, string label, CancellationToken token, bool reuse = true)
     {
+        // Already on that site in the browser the person was in: use that tab.
+        if (reuse && AppWatcher.ForReading is { IsBrowser: true } open)
+        {
+            BringToFront(open.Window);
+            await ForegroundApp.WaitUntilInFront(f => f.Window == open.Window, token);
+            if (await Task.Run(() => TabReuse.Try(open.Window, url, label), token)) return $"Opened {label} in {open.Name}";
+        }
         var before = Native.GetForegroundWindow();
         try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
         catch { throw new SayException("No web browser is set up on this PC."); }
@@ -128,7 +135,7 @@ sealed class ActionExecutor
         if (PcAction.Browsing(null, words, "google") is not PcAction.Browse search) throw new SayException("No web browser is set up on this PC.");
         // Where the person was, to go back there once the answer is read.
         var before = AppWatcher.ForReading;
-        await Browse(search.Url, search.Label, token);
+        await Browse(search.Url, search.Label, token, reuse: false); // closed again afterwards, so never the person's tab
         var app = Front();
         try
         {
