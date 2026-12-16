@@ -752,7 +752,7 @@ sealed class ConversationModel
     public void Takeover(string how)
     {
         if (!TaskRunning || Pending != null || DateTime.Now < takeoverQuietUntil) return;
-        PauseTask(how == "keys" ? "You started typing, so I paused." : "You moved the mouse, so I paused.");
+        PauseTask(how == "keys" ? "You started typing, so I paused." : "You clicked, so I paused.");
     }
 
     /// Holds the task before its next step. `why` goes in the chat.

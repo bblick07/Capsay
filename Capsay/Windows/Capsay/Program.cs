@@ -9,6 +9,9 @@ static class Program
     {
         // One Capsay at a time: two would fight over Caps Lock.
         using var single = new Mutex(true, @"Local\Capsay.SingleInstance", out var first);
+        // Started by an update: give the old Capsay a moment to close.
+        if (!first && args.Contains("--updated"))
+            try { first = single.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { first = true; }
         if (!first)
         {
             MessageBox.Show("Capsay is already running. Look for its keycap icon in the system tray (click ^ next to the clock).", "Capsay",
@@ -31,6 +34,7 @@ static class Program
             {
                 capsay = new CapsayApp();
                 capsay.Start();
+                Updater.CleanUp();
                 Log.Info("started");
             }
             catch (Exception e)

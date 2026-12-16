@@ -126,43 +126,59 @@ static class InputInjector
         Send(input);
     }
 
-    /// Moves the pointer there smoothly, so the person can follow what is happening.
-    public static async Task Glide(int x, int y)
-    {
-        Native.GetCursorPos(out var start);
-        var distance = Math.Sqrt(Math.Pow(x - start.X, 2) + Math.Pow(y - start.Y, 2));
-        var (pause, perStep, least, most) = PointerSpeeds.Pace(Settings.Shared.PointerSpeed);
-        var steps = distance < 4 || pause == 0 ? 1 : Math.Min(most, Math.Max(least, (int)(distance / perStep)));
-        for (int i = 1; i <= steps; i++)
-        {
-            var t = (double)i / steps;
-            var eased = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
-            MoveTo((int)Math.Round(start.X + (x - start.X) * eased), (int)Math.Round(start.Y + (y - start.Y) * eased));
-            if (steps > 1) await Task.Delay(pause);
-        }
-        Native.SetCursorPos(x, y); // exactly there, whatever rounding did
-    }
+    /// Capsay draws this cursor itself: it shows where it is working while the real pointer stays yours.
+    public static Func<int, int, Task> ShowCursorAt = (_, _) => Task.CompletedTask;
 
-    /// Scrolls whatever is under the point by about a screenful.
+    /// Scrolls whatever is under the point by about a screenful, then puts the pointer back.
     public static async Task Scroll(int x, int y, bool down)
     {
-        await Glide(x, y);
-        for (int i = 0; i < 5; i++)
+        await ShowCursorAt(x, y);
+        await Borrowed(x, y, async () =>
         {
-            LastPosted = DateTime.UtcNow;
-            Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = 0x0800, mouseData = unchecked((uint)(down ? -120 * 3 : 120 * 3)), dwExtraInfo = Tag } } });
-            await Task.Delay(30);
-        }
+            for (int i = 0; i < 5; i++)
+            {
+                LastPosted = DateTime.UtcNow;
+                Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = 0x0800, mouseData = unchecked((uint)(down ? -120 * 3 : 120 * 3)), dwExtraInfo = Tag } } });
+                await Task.Delay(30);
+            }
+        });
     }
 
-    /// Moves the pointer there and clicks, in physical screen pixels.
+    /// Clicks at a point in physical screen pixels, for what can't be pressed directly.
     public static async Task Click(int x, int y)
     {
-        await Glide(x, y);
-        LastPosted = DateTime.UtcNow;
-        await Task.Delay(40);
-        Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_LEFTDOWN, dwExtraInfo = Tag } } });
-        await Task.Delay(30);
-        Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_LEFTUP, dwExtraInfo = Tag } } });
+        await ShowCursorAt(x, y);
+        await Borrowed(x, y, async () =>
+        {
+            Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_LEFTDOWN, dwExtraInfo = Tag } } });
+            await Task.Delay(30);
+            Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_LEFTUP, dwExtraInfo = Tag } } });
+        });
+    }
+
+    /// Windows has one pointer, so Capsay borrows it for a moment: it waits for the person to let go
+    /// of the buttons, lets the action pass through Capsay's own windows so it can never land on them,
+    /// and puts the pointer back where it was.
+    static async Task Borrowed(int x, int y, Func<Task> act)
+    {
+        for (int i = 0; i < 100 && ((Native.GetAsyncKeyState(0x01) | Native.GetAsyncKeyState(0x02)) & 0x8000) != 0; i++) await Task.Delay(50);
+        using var passing = OwnWindows.PassThrough();
+        await Task.Delay(20);
+        Native.GetCursorPos(out var home);
+        try
+        {
+            MoveTo(x, y);
+            Native.SetCursorPos(x, y); // exactly there, whatever rounding did
+            await Task.Delay(20);
+            if (Native.ProcessOf(Native.GetAncestor(Native.WindowFromPoint(new Native.POINT { X = x, Y = y }), Native.GA_ROOT)) == Environment.ProcessId)
+                throw new SayException("That's under Capsay's own window, so I didn't click it.");
+            await act();
+            await Task.Delay(20);
+        }
+        finally
+        {
+            LastPosted = DateTime.UtcNow;
+            Native.SetCursorPos(home.X, home.Y);
+        }
     }
 }

@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -16,18 +15,19 @@ sealed class ConversationPanel
     readonly ConversationModel model;
     readonly Action onClose;
     readonly Window window;
-    readonly Border card;
-    readonly StackPanel list = new();
+    readonly StackPanel list = new(), buttons;
     readonly ScrollViewer scroll;
-    readonly TextBlock modelName, statusText, emptyHint;
+    readonly TextBlock statusText, emptyHint;
     readonly Ellipse statusDot;
     readonly Rectangle[] bars = new Rectangle[4];
-    readonly Border confirmation;
+    readonly Border confirmation, statusPill, hintBubble;
     readonly TextBlock confirmQuestion, confirmHeard;
-    readonly ToggleButton pcToggle, speakToggle, handsFreeToggle;
+    readonly Action<bool> pcLit, speakLit, handsFreeLit;
     readonly Dictionary<Guid, (TextBlock text, ChatMessage message)> bubbles = [];
     readonly DispatcherTimer meter = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    bool renderQueued, updatingToggles;
+    const double ColumnWidth = 320;
+    bool renderQueued;
+    bool taskRunning;
     IntPtr handle;
     double phase;
 
@@ -39,34 +39,24 @@ sealed class ConversationPanel
         this.onClose = onClose;
         var settings = Settings.Shared;
 
-        // Header
-        var title = Theme.Label("Ask AI", 14, weight: FontWeights.SemiBold);
-        modelName = Theme.Label("", 11, Theme.Muted);
-        modelName.Margin = new Thickness(8, 2, 0, 0);
-        var titles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { title, modelName } };
-        var actions = new StackPanel
+        var (pc, pcOn) = Theme.Circle("\uE7F4", "PC Control", () => settings.PcControl = !settings.PcControl);
+        var (speak, speakOn) = Theme.Circle("\uE767", "Speak replies", () => model.SpeakReplies = !model.SpeakReplies);
+        var (hands, handsOn) = Theme.Circle("\uE720", "Hands-free", () => ToggleHandsFree(!model.HandsFree));
+        (pcLit, speakLit, handsFreeLit) = (pcOn, speakOn, handsOn);
+        buttons = new StackPanel
         {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { Theme.IconButton("", "Clear conversation", () => model.Clear()), Theme.IconButton("", "Close", onClose) },
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 12, 12, 0),
+            Children = { pc, speak, hands, Theme.Circle("\uE74D", "Clear conversation", () => model.Clear()).Button, Theme.Circle("\uE8BB", "Close", onClose).Button },
         };
-        var header = new Grid { Margin = new Thickness(16, 12, 10, 6), Background = Brushes.Transparent };
-        header.Children.Add(titles);
-        header.Children.Add(actions);
-        header.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { window!.DragMove(); } catch { } };
-
-        pcToggle = Theme.Toggle("", "PC Control", settings.PcControl, on => { if (!updatingToggles) settings.PcControl = on; });
-        speakToggle = Theme.Toggle("", "Speak replies", model.SpeakReplies, on => { if (!updatingToggles) model.SpeakReplies = on; });
-        handsFreeToggle = Theme.Toggle("", "Hands-free", model.HandsFree, on => { if (!updatingToggles) ToggleHandsFree(on); });
-        var toggles = new WrapPanel { Margin = new Thickness(14, 0, 14, 8), Children = { pcToggle, speakToggle, handsFreeToggle } };
-        foreach (FrameworkElement t in toggles.Children) t.Margin = new Thickness(2, 0, 6, 0);
 
         // Messages
-        emptyHint = Theme.Label("Hold Caps Lock and ask anything, or tell me to do something: \"open Spotify\", \"turn the volume down\", \"what's the weather tomorrow?\"", 13, Theme.Muted);
-        emptyHint.Margin = new Thickness(4, 12, 4, 12);
-        list.Children.Add(emptyHint);
+        emptyHint = Theme.Label("Hold Caps Lock and ask anything, or tell me to do something.", 13, Theme.Muted);
+        hintBubble = Floating(emptyHint, Theme.Raised, HorizontalAlignment.Right);
+        list.Children.Add(hintBubble);
         scroll = new ScrollViewer
         {
-            Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(14, 4, 14, 4), MaxHeight = 420, Focusable = false,
+            Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Padding = new Thickness(8, 0, 12, 0), Focusable = false,
         };
 
         // Confirmation card
@@ -82,12 +72,14 @@ sealed class ConversationPanel
         hint.Margin = new Thickness(0, 4, 0, 0);
         confirmation = new Border
         {
-            Margin = new Thickness(14, 6, 14, 6), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(12),
-            Background = Theme.Brush(Theme.Accent, 0.12), BorderBrush = Theme.Brush(Theme.Accent, 0.6), BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 6, 0, 4), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(16),
+            Background = Theme.Brush(Theme.Glass, 0.97), BorderBrush = Theme.Brush(Theme.Blue, 0.8), BorderThickness = new Thickness(1.5),
             Child = new StackPanel { Children = { confirmQuestion, hint, confirmHeard, confirmButtons } }, Visibility = Visibility.Collapsed,
+            Effect = Theme.Shadow,
         };
+        list.Children.Add(confirmation);
 
-        // Status
+        // What Capsay is doing, shown only while it is doing something.
         statusDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         statusText = Theme.Label("", 12, Theme.Muted);
         statusText.VerticalAlignment = VerticalAlignment.Center;
@@ -97,18 +89,22 @@ sealed class ConversationPanel
             bars[i] = new Rectangle { Width = 3, Height = 3, RadiusX = 1.5, RadiusY = 1.5, Fill = Theme.Brush(Theme.Listening), Margin = new Thickness(1, 0, 1, 0), VerticalAlignment = VerticalAlignment.Center };
             meterPanel.Children.Add(bars[i]);
         }
-        var status = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 6, 16, 12), Children = { statusDot, statusText, meterPanel } };
+        statusPill = Floating(new StackPanel { Orientation = Orientation.Horizontal, Children = { statusDot, statusText, meterPanel } }, Theme.Glass, HorizontalAlignment.Right);
 
-        var stack = new StackPanel { Children = { header, toggles, new Border { Height = 1, Background = Theme.Brush(Theme.Line), Margin = new Thickness(14, 0, 14, 4) }, scroll, confirmation, status } };
-        card = new Border
-        {
-            CornerRadius = new CornerRadius(16), BorderBrush = Theme.Brush(Theme.Line), BorderThickness = new Thickness(1), Child = stack,
-            Effect = Theme.Shadow, Margin = new Thickness(18), Width = 430,
-        };
+        // A thin, see-through column down the right of the screen. The bubbles rise from the bottom
+        // and slide off the top; empty space lets clicks through to what is underneath.
+        var column = new DockPanel { LastChildFill = true };
+        var foot = new StackPanel { Margin = new Thickness(8, 0, 12, 8), Children = { statusPill } };
+        DockPanel.SetDock(buttons, Dock.Top);
+        DockPanel.SetDock(foot, Dock.Bottom);
+        column.Children.Add(buttons);
+        column.Children.Add(foot);
+        scroll.VerticalAlignment = VerticalAlignment.Bottom;
+        column.Children.Add(scroll);
         window = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false,
-            ShowActivated = false, SizeToContent = SizeToContent.Height, Width = 466, ResizeMode = ResizeMode.NoResize, Content = card, Title = "Capsay Ask AI",
+            ShowActivated = false, Width = ColumnWidth, ResizeMode = ResizeMode.NoResize, Content = column, Title = "Capsay Ask AI", FontFamily = Theme.Font,
         };
         ScreenGrab.Exclude(window); // never in the pictures the model sees
         window.SourceInitialized += (_, _) =>
@@ -123,34 +119,39 @@ sealed class ConversationPanel
         Paint();
     }
 
-    void Paint() => card.Background = Theme.Brush(Theme.Surface, 0.55 + 0.43 * Settings.Shared.PanelBacking);
+    /// Settings > panel backing sets how solid the bubbles are.
+    void Paint() => list.Opacity = 0.85 + 0.15 * Settings.Shared.PanelBacking;
 
     public bool IsVisible => window.IsVisible;
+
+    /// While a task runs, the task's own buttons take this corner.
+    public bool TaskRunning
+    {
+        set
+        {
+            taskRunning = value;
+            buttons.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
 
     public void Show()
     {
         if (!window.IsVisible)
         {
-            window.Show();
             var area = FloatingHud.WorkArea();
-            window.Left = area.Right - window.ActualWidth - 8;
-            window.Top = area.Bottom - window.ActualHeight - 8;
-            window.SizeChanged += KeepBottom;
+            window.Left = area.Right - ColumnWidth;
+            window.Top = area.Top;
+            window.Height = area.Height;
+            window.Show();
+            scroll.ScrollToEnd();
         }
         meter.Start();
         Render();
     }
 
-    /// Grows upwards, so the status line stays where it was.
-    void KeepBottom(object sender, SizeChangedEventArgs e)
-    {
-        if (e.HeightChanged && e.PreviousSize.Height > 0) window.Top -= e.NewSize.Height - e.PreviousSize.Height;
-    }
-
     public void Hide()
     {
         meter.Stop();
-        window.SizeChanged -= KeepBottom;
         window.Hide();
     }
 
@@ -170,14 +171,11 @@ sealed class ConversationPanel
     void Render()
     {
         var settings = Settings.Shared;
-        updatingToggles = true;
-        pcToggle.IsChecked = settings.PcControl;
-        speakToggle.IsChecked = model.SpeakReplies;
-        handsFreeToggle.IsChecked = model.HandsFree;
-        updatingToggles = false;
-        modelName.Text = model.ModelName;
+        pcLit(settings.PcControl);
+        speakLit(model.SpeakReplies);
+        handsFreeLit(model.HandsFree);
 
-        emptyHint.Visibility = model.Messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        hintBubble.Visibility = model.Messages.Count == 0 && !taskRunning ? Visibility.Visible : Visibility.Collapsed;
         var live = model.Messages.Select(m => m.Id).ToHashSet();
         foreach (var gone in bubbles.Keys.Where(id => !live.Contains(id)).ToList())
         {
@@ -189,10 +187,10 @@ sealed class ConversationPanel
         {
             if (bubbles.TryGetValue(m.Id, out var existing)) { if (existing.text.Text != m.Text) existing.text.Text = m.Text; continue; }
             var (box, text) = Bubble(m);
-            list.Children.Add(box);
+            list.Children.Insert(list.Children.IndexOf(confirmation), box);
             bubbles[m.Id] = (text, m);
         }
-        if (atBottom) scroll.ScrollToEnd();
+        if (atBottom || model.Pending != null) scroll.ScrollToEnd();
 
         if (model.Pending is { } pending)
         {
@@ -204,6 +202,7 @@ sealed class ConversationPanel
         else confirmation.Visibility = Visibility.Collapsed;
 
         var status = model.Current;
+        statusPill.Visibility = status is ConversationModel.Status.Ready && !model.HandsFree ? Visibility.Collapsed : Visibility.Visible;
         statusText.Text = model.HandsFree && status is ConversationModel.Status.Ready ? "Hands-free: just talk" : status.Label;
         statusDot.Fill = Theme.Brush(status switch
         {
@@ -214,6 +213,12 @@ sealed class ConversationPanel
         });
         foreach (var b in bars) b.Visibility = status is ConversationModel.Status.Listening ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    static Border Floating(UIElement child, Color color, HorizontalAlignment side) => new()
+    {
+        Background = Theme.Brush(color, 0.95), CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 7, 12, 7),
+        HorizontalAlignment = side, MaxWidth = 280, Child = child, Margin = new Thickness(0, 4, 0, 4), Effect = Theme.Shadow,
+    };
 
     (FrameworkElement, TextBlock) Bubble(ChatMessage m)
     {
@@ -228,27 +233,27 @@ sealed class ConversationPanel
             case ChatMessage.Roles.User:
                 border = new Border
                 {
-                    Background = Theme.Brush(Theme.Accent, 0.22), CornerRadius = new CornerRadius(14, 14, 4, 14), Padding = new Thickness(12, 8, 12, 8),
-                    HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 330, Child = text, Margin = new Thickness(40, 4, 0, 4),
+                    Background = Theme.Brush(Color.FromRgb(0x14, 0x5C, 0x8C), 0.97), CornerRadius = new CornerRadius(16, 16, 4, 16), Effect = Theme.Shadow, Padding = new Thickness(12, 8, 12, 8),
+                    HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 260, Child = text, Margin = new Thickness(36, 4, 0, 4),
                 };
                 break;
             case ChatMessage.Roles.Action:
                 text.FontSize = 12;
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { Theme.Glyph(m.IsError ? "" : "", 11, m.IsError ? Theme.Bad : Theme.Good), text } };
                 text.Margin = new Thickness(7, 0, 0, 0);
-                text.MaxWidth = 330;
+                text.MaxWidth = 225;
                 border = new Border
                 {
-                    Background = Theme.Brush(Theme.Raised), CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 5, 12, 5),
-                    HorizontalAlignment = HorizontalAlignment.Left, Child = row, Margin = new Thickness(0, 3, 40, 3),
+                    Background = Theme.Brush(Theme.Glass, 0.95), CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 5, 12, 5), Effect = Theme.Shadow,
+                    HorizontalAlignment = HorizontalAlignment.Right, Child = row, Margin = new Thickness(0, 3, 0, 3),
                     BorderBrush = Theme.Brush(m.IsError ? Theme.Bad : Theme.Line, m.IsError ? 0.5 : 1), BorderThickness = new Thickness(1),
                 };
                 break;
             default:
                 border = new Border
                 {
-                    Background = Theme.Brush(Theme.Raised, 0.9), CornerRadius = new CornerRadius(14, 14, 14, 4), Padding = new Thickness(12, 8, 12, 8),
-                    HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 360, Child = text, Margin = new Thickness(0, 4, 30, 4),
+                    Background = Theme.Brush(Theme.Glass, 0.97), CornerRadius = new CornerRadius(16, 16, 16, 4), Padding = new Thickness(12, 8, 12, 8), Effect = Theme.Shadow,
+                    HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 280, Child = text, Margin = new Thickness(0, 4, 20, 4),
                 };
                 if (m.FromPage) border.ToolTip = "From the page, not from Capsay";
                 break;

@@ -182,7 +182,7 @@ sealed class SettingsWindow : Window
             Section("Screen tasks",
                 Note("Ask for a job that takes many steps (\"go to Amazon and add AA batteries to my cart\", \"fill in this form\", \"take over\") and Capsay works the screen step by step. It reads each window's buttons and text, and looks at a picture only when it needs to."),
                 Field("Pointer speed", Combo(Enum.GetValues<PointerSpeed>().Select(v => (v.ToString(), (object)v)), s.PointerSpeed, v => s.PointerSpeed = (PointerSpeed)v)),
-                Note("While a task runs: move the mouse or type to pause it, hold Caps Lock to steer it (\"actually make it AAA\"), press Esc twice to stop. It never buys, sends or deletes without asking, and stops for \"I am human\" checks.")));
+                Note("While a task runs: click, scroll or type to pause it, hold Caps Lock to steer it (\"actually make it AAA\"), press Esc twice to stop. It never buys, sends or deletes without asking, and stops for \"I am human\" checks.")));
     }
 
     UIElement Assistant()

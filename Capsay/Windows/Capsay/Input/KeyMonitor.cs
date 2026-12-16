@@ -28,9 +28,6 @@ sealed class KeyMonitor
     public Action<string>? OnTakeover;
     /// Set from the UI thread while a task runs; read on the hook thread.
     public volatile bool WatchInput;
-    readonly TakeoverMeter takeover = new();
-    Native.POINT lastPoint;
-    bool havePoint;
     /// Read from the hook thread; set from the UI thread.
     public volatile bool ConversationOpen;
 
@@ -182,7 +179,6 @@ sealed class KeyMonitor
     IntPtr MouseHook(int code, IntPtr wParam, IntPtr lParam)
     {
         if (code >= 0 && WatchInput) WatchMouse((int)wParam, Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam));
-        else havePoint = false;
         if (code >= 0 && (int)wParam is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
         {
             clickedAt = clock.Elapsed.TotalSeconds;
@@ -192,26 +188,17 @@ sealed class KeyMonitor
         return Native.CallNextHookEx(mouseHook, code, wParam, lParam);
     }
 
-    /// Clicks and scrolls count as a takeover at once; moves count by distance.
+    /// A click or scroll takes over. Moving the mouse doesn't: Capsay has its own cursor, so the
+    /// person can keep pointing around. Clicks on Capsay's own buttons don't count either.
     void WatchMouse(int message, Native.MSLLHOOKSTRUCT info)
     {
-        var point = info.pt;
+        if (message is not (Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN or Native.WM_MOUSEWHEEL)) return;
         var ours = (info.flags & Native.LLMHF_INJECTED) != 0 || info.dwExtraInfo == InputInjector.Tag
             || (DateTime.UtcNow - InputInjector.LastPosted).TotalSeconds < 0.4;
-        double amount = message == Native.WM_MOUSEMOVE
-            ? (havePoint ? Math.Sqrt(Math.Pow(point.X - lastPoint.X, 2) + Math.Pow(point.Y - lastPoint.Y, 2)) : 0)
-            : message is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN or Native.WM_MOUSEWHEEL ? TakeoverMeter.Threshold + 1 : 0;
-        lastPoint = point;
-        havePoint = true;
-        if (ours || amount <= 0) return;
-        if (takeover.Add(amount, DateTime.UtcNow))
-        {
-            takeover.Reset();
-            Post(() => OnTakeover?.Invoke("mouse"));
-        }
+        if (ours || Native.ProcessOf(Native.GetAncestor(Native.WindowFromPoint(info.pt), Native.GA_ROOT)) == Environment.ProcessId) return;
+        Post(() => OnTakeover?.Invoke("mouse"));
     }
 
-    public void ResetTakeover() { takeover.Reset(); havePoint = false; }
 
     void Post(Action? action)
     {

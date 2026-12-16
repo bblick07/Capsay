@@ -22,6 +22,8 @@ static class Theme
     public static readonly Color Listening = Color.FromRgb(0xFF, 0x6B, 0x5A);
     public static readonly Color Good = Color.FromRgb(0x7B, 0xC9, 0x8A);
     public static readonly Color Bad = Color.FromRgb(0xFF, 0x8A, 0x7A);
+    public static readonly Color Blue = Color.FromRgb(0x3D, 0xB8, 0xF5);      // the logo's sound waves
+    public static readonly Color Glass = Color.FromRgb(0x14, 0x19, 0x22);
 
     public static SolidColorBrush Brush(Color c, double opacity = 1) => new(Color.FromArgb((byte)(opacity * 255), c.R, c.G, c.B));
 
@@ -68,6 +70,29 @@ static class Theme
         button.MouseLeave += (_, _) => border.Background = Brushes.Transparent;
         button.Click += (_, _) => click();
         return button;
+    }
+
+    /// A round icon button. `lit` paints it as switched on.
+    public static (Button Button, Action<bool> Lit) Circle(string glyph, string title, Action click)
+    {
+        var icon = Glyph(glyph, 14, Ink);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        var border = new Border { CornerRadius = new CornerRadius(19), Width = 38, Height = 38, Child = icon, BorderThickness = new Thickness(1), Effect = Shadow };
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };
+        var button = new Button { Content = border, Template = template, Cursor = Cursors.Hand, Focusable = false, ToolTip = title, Margin = new Thickness(8, 0, 0, 0) };
+        AutomationPropertiesName(button, title);
+        bool on = false;
+        void Paint(bool hover)
+        {
+            border.Background = on ? Brush(Blue, hover ? 1 : 0.92) : Brush(hover ? Line : Glass, 0.94);
+            border.BorderBrush = Brush(Colors.White, on ? 0.45 : 0.16);
+            icon.Foreground = Brush(on ? Glass : Ink);
+        }
+        button.MouseEnter += (_, _) => Paint(true);
+        button.MouseLeave += (_, _) => Paint(false);
+        button.Click += (_, _) => click();
+        Paint(false);
+        return (button, value => { on = value; Paint(button.IsMouseOver); });
     }
 
     /// A pill that switches on and off.
