@@ -333,11 +333,21 @@ enum AXScanner {
             var seen = Set<String>()
             // Listed videos have a title heading; an ad's "Watch" button links to a video but has none.
             let titles = Set(nodes.filter { $0.inWeb && $0.inHeading }.compactMap { ClickTarget.videoKey($0.url ?? "") })
-            let items = nodes.filter { $0.inWeb && $0.role == "AXLink" && !isHidden($0) && $0.box.width > 20 }
+            var items = nodes.filter { $0.inWeb && $0.role == "AXLink" && !isHidden($0) && $0.box.width > 20 }
                 .filter { target.kind == .video
                     ? ClickTarget.videoKey($0.url ?? "").map { titles.isEmpty || titles.contains($0) } ?? false : $0.inHeading }
                 .sorted { abs($0.box.minY - $1.box.minY) > 12 ? $0.box.minY < $1.box.minY : $0.box.minX < $1.box.minX }
                 .filter { seen.insert(target.kind == .video ? ClickTarget.videoKey($0.url!)! : $0.url ?? $0.labels[0]).inserted }
+            if !target.topic.isEmpty {
+                // Videos whose title mentions it come first; if none say so, the first video will do.
+                func about(_ n: Node) -> Bool {
+                    let key = ClickTarget.videoKey(n.url ?? "")
+                    let title = ClickTarget.normalize(nodes.filter { ClickTarget.videoKey($0.url ?? "") == key }.flatMap(\.labels).joined(separator: " "))
+                    return target.topic.allSatisfy { title.contains($0) }
+                }
+                let matching = items.filter(about)
+                if !matching.isEmpty { items = matching }
+            }
             let i = target.index < 0 ? items.count - 1 : target.index
             guard items.indices.contains(i) else { return nil }
             // A thumbnail's own label can be just its length; its title link says more.

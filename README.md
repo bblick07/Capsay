@@ -42,14 +42,14 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 2.4.1 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v2.4.1) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
-| **Windows** | 2.1.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v2.1.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Mac** | 2.4.2 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v2.4.2) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Windows** | 2.1.1 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v2.1.1) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v2.4.1) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v2.4.2) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
@@ -62,7 +62,7 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 ## Install on Windows
 
-1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v2.1.0).
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v2.1.1).
 2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
 3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
 4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.

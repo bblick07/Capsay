@@ -65,7 +65,10 @@ enum QuickCommand {
             if text.hasSuffix("?") { text.removeLast() }
         }
         // "Go to YouTube on Opera GX": the page opens in the browser either way.
-        text = text.replacingOccurrences(of: #"(?i)\s+(?:on|in|using)\s+(?:opera(?: gx)?|safari|(?:google )?chrome|firefox|arc|edge|(?:the|my) browser)$"#, with: "", options: .regularExpression)
+        // A click keeps it: the browser has to come forward before anything can be clicked.
+        if text.range(of: #"(?i)^(?:please\s+)?(?:click|tap|press|select|choose)\b"#, options: .regularExpression) == nil {
+            text = text.replacingOccurrences(of: #"(?i)\s+(?:on|in|using)\s+(?:opera(?: gx)?|safari|(?:google )?chrome|firefox|arc|edge|(?:the|my) browser)$"#, with: "", options: .regularExpression)
+        }
         let lower = text.lowercased()
         func capture(_ pattern: String) -> String? {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),

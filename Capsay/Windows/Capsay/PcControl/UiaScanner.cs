@@ -133,6 +133,17 @@ static class UiaScanner
             // Rows are compared within a few pixels, so side-by-side tiles count left to right.
             items.Sort((a, b) => Math.Abs(a.Box.Y - b.Box.Y) > 12 ? a.Box.Y.CompareTo(b.Box.Y) : a.Box.X.CompareTo(b.Box.X));
             items = items.Where(n => seen.Add(target.Kind == ClickTarget.Kinds.Video ? ClickTarget.VideoKey(n.Url!)! : n.Url!)).ToList();
+            if (target.Topic.Length > 0)
+            {
+                // Videos whose title mentions it come first; if none say so, the first video will do.
+                var matching = items.Where(n =>
+                {
+                    var key = ClickTarget.VideoKey(n.Url!);
+                    var title = Text.Normalize(string.Join(" ", nodes.Where(m => m.Url != null && ClickTarget.VideoKey(m.Url) == key).SelectMany(m => m.Labels)));
+                    return target.Topic.All(title.Contains);
+                }).ToList();
+                if (matching.Count > 0) items = matching;
+            }
             var i = target.Index < 0 ? items.Count - 1 : target.Index;
             if (i < 0 || i >= items.Count) return null;
             // A thumbnail's own label can be just its length; its title link says more.

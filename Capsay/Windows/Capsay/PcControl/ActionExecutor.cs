@@ -221,8 +221,36 @@ sealed class ActionExecutor
 
     // Clicking
 
-    async Task<string> Click(string label, CancellationToken token)
+    /// Brings that site's tab, or that browser, to the front before a click.
+    async Task Show(string place, CancellationToken token)
     {
+        var browser = ForegroundApp.Current() is { IsBrowser: true } now ? now : AppWatcher.ForReading is { IsBrowser: true } last ? last : null;
+        if (Sites.TryGetValue(Text.Key(place), out var site))
+        {
+            if (browser != null)
+            {
+                BringToFront(browser.Window);
+                await ForegroundApp.WaitUntilInFront(f => f.Window == browser.Window, token);
+                if (await Task.Run(() => TabReuse.Show(browser.Window, new Uri(site), place), token)) return;
+            }
+            await Browse(new Uri(site), place, token);
+            return;
+        }
+        if (!place.EndsWith("browser")) await OpenApp(place, token);
+        else if (browser != null) BringToFront(browser.Window);
+    }
+
+    async Task<string> Click(string spoken, CancellationToken token)
+    {
+        var label = spoken;
+        // "A Minecraft video on YouTube", "Sign in on Edge": where to look first, and what's left to click.
+        var other = System.Text.RegularExpressions.Regex.Match(spoken,
+            @"^(?i)(.+?)\s+(?:on|in)\s+(youtube|gmail|google|amazon|netflix|reddit|github|twitch|wikipedia|opera gx|opera|edge|firefox|google chrome|chrome|the browser|my browser)$");
+        if (other.Success)
+        {
+            await Show(other.Groups[2].Value.ToLowerInvariant(), token);
+            label = other.Groups[1].Value;
+        }
         var app = Front();
         // Refuse off-limits apps before reading anything from them.
         if (ActionPolicy.Decide(new PcAction.Click(label), new ActionContext { Process = app.Process }) is ActionPolicy.Verdict.Refuse refuse) throw new SayException(refuse.Why);

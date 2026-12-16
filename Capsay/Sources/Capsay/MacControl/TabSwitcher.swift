@@ -104,6 +104,17 @@ enum TabSwitcher {
         return true
     }
 
+    /// Puts a tab on that site in front: the current one if it is on it, else the last one that is.
+    /// False when the browser isn't running, can't be asked, or has none.
+    static func show(_ url: URL, in id: String) async -> Bool {
+        guard let host = url.host.map(bare), await MainActor.run(body: { !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }),
+              let tabs = await tabs(id), let front = await activeIndex(id), front < tabs.count else { return false }
+        let onSite = { (t: Tab) in URL(string: t.url)?.host.map(bare) == host }
+        if onSite(tabs[front]) { return true }
+        guard let i = tabs.lastIndex(where: onSite) else { return false }
+        return await select(i, in: id)
+    }
+
     private static func bare(_ host: String) -> String { host.lowercased().replacingOccurrences(of: #"^www\."#, with: "", options: .regularExpression) }
 
     private static func activeIndex(_ id: String) async -> Int? {

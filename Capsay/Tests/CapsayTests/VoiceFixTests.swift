@@ -137,3 +137,15 @@ final class MessageBodyTests: XCTestCase {
         XCTAssertTrue(CommandRouter.isCommand("open Spotify"))
     }
 }
+
+final class ClickElsewhereTests: XCTestCase {
+    @MainActor func testClickNamesWhereToLook() {
+        XCTAssertEqual(ActionExecutor.elsewhere("a Minecraft video on YouTube")?.what, "a Minecraft video")
+        XCTAssertEqual(ActionExecutor.elsewhere("a Minecraft video on YouTube")?.place, "youtube")
+        XCTAssertEqual(ActionExecutor.elsewhere("Sign in in Opera GX")?.what, "Sign in")
+        XCTAssertNil(ActionExecutor.elsewhere("turn on notifications"))
+        XCTAssertEqual(ClickTarget("a Minecraft video").kind, .video)
+        XCTAssertEqual(ClickTarget("a Minecraft video").topic, ["minecraft"])
+        XCTAssertEqual(QuickCommand.parse("click Sign in on Opera GX", appExists: { _ in false }), .click("Sign in on Opera GX"))
+    }
+}

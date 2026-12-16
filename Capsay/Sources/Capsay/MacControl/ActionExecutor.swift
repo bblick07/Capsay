@@ -94,7 +94,7 @@ final class ActionExecutor {
         return "Opened \(label) in \(name)"
     }
 
-    static let sites = [
+    nonisolated static let sites = [
         "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
         "github": "https://github.com", "netflix": "https://www.netflix.com", "reddit": "https://www.reddit.com",
         "twitter": "https://x.com", "x": "https://x.com", "instagram": "https://www.instagram.com", "facebook": "https://www.facebook.com",
@@ -294,7 +294,36 @@ final class ActionExecutor {
 
     // MARK: Clicking
 
-    private func click(_ label: String) async throws -> String {
+    /// "A Minecraft video on YouTube", "Sign in in Opera GX": where to look first, and what's left to click.
+    static func elsewhere(_ label: String) -> (what: String, place: String)? {
+        let pattern = #"^(?i)(.+?)\s+(?:on|in)\s+(youtube|gmail|google|amazon|netflix|reddit|github|twitch|wikipedia|opera gx|opera|safari|google chrome|chrome|the browser|my browser)$"#
+        guard let r = try? NSRegularExpression(pattern: pattern), let m = r.firstMatch(in: label, range: NSRange(label.startIndex..., in: label)),
+              let what = Range(m.range(at: 1), in: label), let place = Range(m.range(at: 2), in: label) else { return nil }
+        return (String(label[what]), String(label[place]).lowercased())
+    }
+
+    /// Brings that site's tab, or that browser, to the front before the click.
+    private func show(_ place: String) async throws {
+        let site = Self.sites[place.replacingOccurrences(of: " ", with: "")].flatMap(URL.init)
+        guard let page = URL(string: "https://www.google.com"), var browser = NSWorkspace.shared.urlForApplication(toOpen: page) else { throw Failure.noBrowser }
+        if site == nil, !place.hasSuffix("browser"), let named = AppFinder.running(place)?.bundleURL ?? AppFinder.installed(place) { browser = named }
+        let id = Bundle(url: browser)?.bundleIdentifier
+        if let site, let id, await !TabSwitcher.show(site, in: id) {
+            _ = try await self.browse(site, label: place)
+            return
+        }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = true
+        try await NSWorkspace.shared.openApplication(at: browser, configuration: options)
+        try await waitUntilInFront(id)
+    }
+
+    private func click(_ spoken: String) async throws -> String {
+        var label = spoken
+        if let other = Self.elsewhere(spoken) {
+            try await show(other.place)
+            label = other.what
+        }
         let app = try front()
         let pid = app.processIdentifier
         let chromium = AXScanner.isChromium(app)

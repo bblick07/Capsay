@@ -33,6 +33,21 @@ static class TabReuse
         catch { return false; }
     }
 
+    /// Puts a tab on that site in front, judged by the address bar and then the titles. False when there is none.
+    public static bool Show(IntPtr hWnd, Uri url, string label)
+    {
+        try
+        {
+            var window = UiaScanner.Window(hWnd);
+            if (window == null) return false;
+            if (AddressBar(window) is { } address && Host(Value(address)) == Host(url.AbsoluteUri)) return true;
+            var tab = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem))
+                .Cast<AutomationElement>().LastOrDefault(t => t.Current.Name.Contains(label, StringComparison.OrdinalIgnoreCase));
+            return tab != null && Select(tab);
+        }
+        catch { return false; }
+    }
+
     static bool Select(AutomationElement tab)
     {
         if (tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var select)) ((SelectionItemPattern)select).Select();

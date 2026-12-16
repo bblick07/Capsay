@@ -6,6 +6,7 @@ struct ClickTarget: Equatable {
     var kind = Kind.label
     var index = 0          // for "second video"; -1 is the last
     var wanted: [String] = [] // ways to say it, best first
+    var topic: [String] = [] // "a Minecraft video": the first video about that
 
     private static let ordinals = ["first": 0, "1st": 0, "top": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4,
                                    "sixth": 5, "seventh": 6, "eighth": 7, "ninth": 8, "tenth": 9, "last": -1]
@@ -14,6 +15,9 @@ struct ClickTarget: Equatable {
     init(_ label: String) {
         let text = Self.normalize(label).replacingOccurrences(of: #"^the\s+"#, with: "", options: .regularExpression)
         let words = text.split(separator: " ").map(String.init)
+        if words.count >= 2, ["a", "an", "any", "some"].contains(words[0]), ["video", "videos"].contains(words[words.count - 1]) {
+            self.kind = .video; topic = Array(words.dropFirst().dropLast()); return
+        }
         func kind(_ noun: String) -> Kind? {
             switch noun {
             case "video", "videos", "clip", "short": return .video

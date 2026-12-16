@@ -9,6 +9,7 @@ sealed class ClickTarget
     public Kinds Kind { get; private set; } = Kinds.Label;
     public int Index { get; private set; }          // for "second video"; -1 is the last
     public List<string> Wanted { get; } = [];       // ways to say it, best first
+    public string[] Topic { get; private set; } = []; // "a Minecraft video": the first video about that
 
     static readonly Dictionary<string, int> Ordinals = new()
     {
@@ -24,6 +25,12 @@ sealed class ClickTarget
     {
         var text = Regex.Replace(Text.Normalize(label), @"^the\s+", "");
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length >= 2 && words[0] is "a" or "an" or "any" or "some" && words[^1] is "video" or "videos")
+        {
+            Kind = Kinds.Video;
+            Topic = words[1..^1];
+            return;
+        }
         static Kinds? KindOf(string noun) => noun switch
         {
             "video" or "videos" or "clip" or "short" => Kinds.Video,
