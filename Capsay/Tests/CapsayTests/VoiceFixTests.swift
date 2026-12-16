@@ -127,3 +127,13 @@ final class QuestionNotCommandTests: XCTestCase {
         XCTAssertFalse(ConversationModel.isQuestion("open Spotify"))
     }
 }
+
+final class MessageBodyTests: XCTestCase {
+    @MainActor func testWordsAfterTextSomeoneAreTheMessage() {
+        for said in ["this is a test", "I'm on my way", "running late, be there at 6"] {
+            XCTAssertFalse(CommandRouter.isCommand(said), said)
+            XCTAssertFalse(ConversationModel.isQuestion(said), said)
+        }
+        XCTAssertTrue(CommandRouter.isCommand("open Spotify"))
+    }
+}

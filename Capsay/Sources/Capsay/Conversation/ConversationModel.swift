@@ -313,6 +313,14 @@ final class ConversationModel: ObservableObject {
     /// Picks what handles this: nothing but code, the action model, or the question model.
     private func respond(to said: String) async throws {
         var text = said
+        if let waiting = waitingForText {
+            waitingForText = nil
+            // The message itself, unless it is plainly something else: a command or a question.
+            if Date().timeIntervalSince(waiting.at) < 60, !CommandRouter.isCommand(said), !Self.isQuestion(said),
+               QuickCommand.parse(said, appExists: { _ in false }) == nil {
+                return try await perform([.message(to: waiting.to, text: MacAction.unquote(said))])
+            }
+        }
         if let rest = Correction.strip(said) {
             // A change of mind: act on what it asks for, never on the "no" or "actually" in front.
             text = rest
@@ -797,6 +805,8 @@ final class ConversationModel: ObservableObject {
     }
 
     private var lastSteps: (steps: [MacAction], at: Date)?
+    /// Who "text Ethan" (with no message) opened, for the next minute.
+    private var waitingForText: (to: String, at: Date)?
 
     /// Whether the words ask for these steps themselves, rather than being taken as a repeat.
     nonisolated static func isQuestion(_ text: String) -> Bool {
@@ -821,6 +831,8 @@ final class ConversationModel: ObservableObject {
             do {
                 let done = try await executor.run(step)
                 try Task.checkCancellation()
+                // "Text Ethan" with no words: the next thing said is the message.
+                if case .message(let to, let words) = step, words.isEmpty { waitingForText = (to, Date()) } else { waitingForText = nil }
                 messages.append(ChatMessage(role: .action, text: done))
                 if speakReplies { speaker.add(polite(done) + ".\n") }
             } catch is CancellationError {
