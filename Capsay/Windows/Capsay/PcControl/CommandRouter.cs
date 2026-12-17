@@ -128,6 +128,19 @@ static class QuickCommand
         return null;
     }
 
+    /// "Search X on YouTube and click the first video" (both steps) and "play a Minecraft video".
+    public static List<PcAction>? Video(string utterance)
+    {
+        const string Ask = @"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*";
+        var both = Regex.Match(utterance.Trim(), Ask + @"(?:search(?: up)?|look up)\s+(?:youtube\s+for\s+(.{2,120}?)|(?:for\s+)?(.{2,120}?)\s+on\s+youtube)[,]?\s+(?:and\s+(?:then\s+)?|then\s+)(?:click|play|open|watch|select|tap)(?:\s+on)?\s+(?:the\s+)?((?:first|second|third|fourth|fifth|top|last)\s+(?:video|one|result)|(?:a|any)\s+video)[.!?]?$");
+        var play = Regex.Match(utterance.Trim(), Ask + @"(?:play|watch|put on|show)(?:\s+me)?\s+(?:a|an|some|any)\s+(?:(.{2,80}?)\s+videos?|videos?\s+(?:about|of|on)\s+(.{2,80}?))(?:\s+on\s+youtube)?(?:\s+please)?[.!?]?$");
+        var match = both.Success ? both : play;
+        if (!match.Success) return null;
+        var query = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+        var item = both.Success ? Regex.Replace(both.Groups[3].Value.ToLowerInvariant(), @"\s(?:one|result)$", " video") : "first video";
+        try { return [PcAction.Browsing(null, query, "youtube"), new PcAction.Click(item)]; } catch { return null; }
+    }
+
     static bool HasSecondStep(string text) =>
         Regex.IsMatch(text, @"(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b", RegexOptions.IgnoreCase);
 }

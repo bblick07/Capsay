@@ -243,5 +243,6 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 2.4.2 | A click that names a place goes there first: "click a Minecraft video on YouTube" works from any app, and picks a video about that |
 | Windows 2.1.1 | Reuses the tab already on a site; clicks that name a site or browser go there first |
 | **2.5.0** | "Play a ___ video" searches YouTube and plays the first result; "search ... and click the first video" does both steps |
+| Windows 2.2.0 | "Play a ___ video", and "search ... and click the first video" does both steps |
 
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.

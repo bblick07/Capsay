@@ -350,6 +350,8 @@ sealed class ConversationModel
             Say(last == null ? "I haven't done anything on your PC in this conversation." : last.IsError ? $"No. {last.Text}" : $"Yes: {last.Text}");
             return;
         }
+        // Before the music and Siri-style rules, which also start with "play".
+        if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
         var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
         if (assistant != null && !assistant.IsSiri && await Handle(assistant, token)) return;
         // Windows itself first; what only Siri could do on a Mac is left.
@@ -642,7 +644,8 @@ sealed class ConversationModel
         {
             token.ThrowIfCancellationRequested();
             SetStatus(new Status.Acting());
-            if (i > 0) await Task.Delay(300, token); // let the previous step take effect
+            // A click right after opening a page must not land on the page that was there before.
+            if (i > 0) await Task.Delay(steps[i - 1] is PcAction.Browse && steps[i] is PcAction.Click ? 2500 : 300, token);
             try
             {
                 var done = await Executor.Run(steps[i], token);
