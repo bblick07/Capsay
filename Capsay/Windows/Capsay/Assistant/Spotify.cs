@@ -30,13 +30,19 @@ static class Spotify
 
     static bool IsFront => ForegroundApp.Current()?.Process == "spotify";
 
+#if LINUX
+    static Process? Running => Process.GetProcessesByName("spotify").FirstOrDefault(p => WindowOf(p) != IntPtr.Zero);
+    static IntPtr WindowOf(Process p) => AppFinder.WindowOf(p.Id);
+#else
     static Process? Running => Process.GetProcessesByName("Spotify").FirstOrDefault(p => p.MainWindowHandle != IntPtr.Zero);
+    static IntPtr WindowOf(Process p) => p.MainWindowHandle;
+#endif
 
     public static async Task<string> Play(string query, bool shuffle, bool mine, CancellationToken token)
     {
         var match = PlaylistMatch.Find(query, S.SpotifyLinks.Keys);
         var wasRunning = Running != null;
-        if (Running is { } p) ActionExecutor.BringToFront(p.MainWindowHandle);
+        if (Running is { } p) ActionExecutor.BringToFront(WindowOf(p));
         else if (AppFinder.Installed("Spotify") is { } app) AppFinder.Launch(app);
         else throw new SayException("Spotify isn't installed.");
         if (!wasRunning) await Task.Delay(4000, token); // it signs in and loads first
@@ -51,7 +57,7 @@ static class Spotify
             // Opening a link shows it; its big Play button starts it.
             Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
             await Task.Delay(1800, token);
-            var window = Running?.MainWindowHandle ?? IntPtr.Zero;
+            var window = Running is { } running ? WindowOf(running) : IntPtr.Zero;
             var play = await Task.Run(() => UiaScanner.Find("play", window).match, token);
             if (play == null || !await Task.Run(() => UiaScanner.Invoke(play.Element), token)) InputInjector.Tap(Native.VK_MEDIA_PLAY_PAUSE);
         }

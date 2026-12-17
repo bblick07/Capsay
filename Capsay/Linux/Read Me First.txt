@@ -1,0 +1,85 @@
+CAPSAY FOR LINUX: voice typing and a voice assistant. Everything runs on your computer.
+
+NEEDS
+  - A 64-bit (x86-64) Linux desktop: Ubuntu 22.04 or later is what Capsay is made for.
+    Fedora, Debian, Mint, Pop!_OS and Arch work too.
+  - 16 GB of memory is best for the AI features. 8 GB works but is slower.
+  - About 6 GB of free space, and internet the first time each part is used.
+
+INSTALL
+  1. Extract the archive somewhere permanent, such as your home folder:
+       tar -xzf Capsay-Linux.tar.gz
+     Keep everything in the Capsay folder together.
+  2. In a terminal, run the installer once (it asks for your password):
+       cd Capsay && ./install.sh
+     It installs the few packages Capsay uses, lets it read the keyboard,
+     turns on accessibility, offers to install Ollama, and adds Capsay to your apps.
+  3. Log out and back in once, so the keyboard permission applies.
+  4. Open Capsay from your apps. Its keycap icon appears in the top bar, and
+     Settings opens the first time to show download progress.
+  5. Wait until Settings shows "Speech model: Ready" (about 1.2 GB downloads the first time).
+
+USE IT
+  Hold Caps Lock, talk, release ......... your words are typed where the cursor is.
+  Shift + Caps Lock ...................... opens the AI chat. Hold Caps Lock to talk to it.
+  Ctrl + Shift + Caps Lock ............... hands-free: it keeps listening between turns.
+  Double-tap Ctrl (chat open) ............ turns hands-free on or off.
+  Esc .................................... closes the chat.
+  Tap Caps Lock (quickly) ................ the normal Caps Lock, for typing capitals.
+                                           Alt + Caps Lock also works.
+
+  Ask it questions, or tell it to do things: "open Firefox", "turn the volume down",
+  "search YouTube for cats", "set a timer for 10 minutes", "put this on the left",
+  "dark mode on". It always asks before closing, sending, buying or deleting anything,
+  and you can answer out loud with "yes" or "no".
+
+  The first time you use the AI chat it downloads Qwen3-VL 4B (about 3.3 GB) through
+  Ollama. That one model answers questions, does PC Control and can see the screen.
+  After that it's offline.
+
+X11 AND WAYLAND
+  Dictation, the AI chat, voice commands and screen tasks work on both.
+  Two things need an X11 session ("Ubuntu on Xorg" at the login screen, from the gear
+  button under your name): clicking at a spot on the screen, and showing the AI a
+  picture of the screen. On Wayland, Capsay presses buttons through accessibility
+  instead, which works in most apps (Firefox, Chrome, GNOME and KDE apps).
+
+SCREEN TASKS
+  Ask for a job that takes many steps and Capsay works the screen for you:
+  "go to Amazon and add AA batteries to my cart", "fill in this form with my
+  name Alex Kim", "take over", "do it for me". It reads the window's buttons
+  and text, does one step, checks the screen, and keeps going until it's done.
+  - A glowing edge shows it's working. Capsay has its own blue cursor, and a
+    ring marks what it's about to press.
+  - The top right corner shows each step, with round Pause, Resume and Stop buttons.
+  - You can keep moving your mouse. Clicking, scrolling or typing pauses it.
+    Hold Caps Lock to steer it ("actually make it AAA"). Press Esc twice to stop.
+  - It never buys, pays, sends or deletes unless you asked, and asks first.
+    It stops for "I am human" checks so you can tick them.
+
+UPDATING
+  Click the Capsay icon in the top bar and choose Check for Updates. It downloads
+  the new version and restarts itself. Your settings, memory and models stay.
+
+DIFFERENT FROM THE MAC AND WINDOWS VERSIONS
+  - Texting, calling, calendar and mail aren't available on Linux yet.
+  - Timers, alarms and reminders ring only while Capsay is running.
+  - Notes go to "Capsay Notes.txt" in your Documents folder.
+  - Spoken replies use speech-dispatcher's voices, which sound more robotic.
+
+GOOD TO KNOW
+  - Capsay reads keyboards directly so Caps Lock works everywhere. That's why it needs
+    the 'input' group. Any program you run could then read your keyboard too, so only
+    run programs you trust (the same is true of many keyboard tools on Linux).
+  - If Capsay ever gets stuck, the keyboard works again the moment it quits:
+    run  pkill capsay  from another computer or a text console (Ctrl + Alt + F3).
+  - Your voice isn't uploaded. Live questions are looked up in your browser.
+  - Settings and memory are in ~/.config/Capsay, models and the log in ~/.local/share/Capsay.
+    Delete those folders and the Capsay folder to remove Capsay completely.
+
+USE AT YOUR OWN RISK. Capsay controls your computer and AI makes mistakes. It is
+provided "as is", without warranty, and the author is not liable for any problem
+that comes from using it. All rights reserved.
+
+License texts for the parts Capsay uses are in the Licenses folder.
+S1-mini by Superwhisper is used under its license, which requires that name.
