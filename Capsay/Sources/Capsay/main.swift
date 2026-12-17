@@ -10,7 +10,7 @@ if arguments.first == "--strip-gguf", arguments.count == 3 {
     catch { print(error.localizedDescription); exit(1) }
 }
 // Capsay --try-ai "question" ...: what Ask AI's model replies, with timings.
-// Add -modelTier gemmaE4B for the larger size, or -actionModel <name> for one model.
+// Add -actionModel <name> for one model.
 if arguments.first == "--try-ai" {
     Task.detached {
         do {

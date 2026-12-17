@@ -94,7 +94,6 @@ final class Settings: ObservableObject {
     /// Empty means automatic.
     @Published var actionModel: String { didSet { d.set(actionModel, forKey: "actionModel") } }
     /// Standard keeps Ask AI and Mac Control under about 4.5 GB; Gemma E4B uses one larger model.
-    @Published var modelTier: ModelTier { didSet { d.set(modelTier.rawValue, forKey: "modelTier") } }
     /// How Capsay moves the pointer during tasks and clicks.
     @Published var pointerSpeed: String { didSet { d.set(pointerSpeed, forKey: "pointerSpeed") } }
 
@@ -117,7 +116,6 @@ final class Settings: ObservableObject {
         panelBacking = d.object(forKey: "panelBacking") as? Double ?? 0.6
         macControl = d.object(forKey: "macControlAllowed") as? Bool ?? true
         actionModel = d.string(forKey: "actionModel") ?? ""
-        modelTier = ModelTier.stored(d.string(forKey: "modelTier"))
         pointerSpeed = d.string(forKey: "pointerSpeed") ?? PointerSpeed.normal.rawValue
         speakRepliesByDefault = d.bool(forKey: "speakRepliesByDefault")
     }
@@ -134,47 +132,18 @@ final class Settings: ObservableObject {
 /// Speed or skills. Each is one Qwen3-VL model that answers, runs commands and works the
 /// screen, so nothing is ever swapped in or out.
 enum ModelTier: String, CaseIterable, Identifiable, Sendable {
-    case speed, skills
+    case speed
     var id: String { rawValue }
 
-    /// The saved choice. Older sizes move to the nearest one.
-    static func stored(_ value: String?) -> ModelTier {
-        switch value {
-        case "skills", "gemmaE4B", "balanced", "max": return .skills
-        default: return .speed
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .speed: return "Speed"
-        case .skills: return "Skills"
-        }
-    }
-
-    var model: String {
-        switch self {
-        case .speed: return "qwen3-vl:4b-instruct"
-        case .skills: return "qwen3-vl:8b-instruct"
-        }
-    }
+    var model: String { "qwen3-vl:4b-instruct" }
 
     /// Every choice now uses one model for questions and commands.
     var oneModel: Bool { true }
     /// Both models can look at the screen.
     var seesScreen: Bool { true }
-    /// Both work from the screen's text; Skills also looks at a picture after any failed step.
-    var picturesEveryStep: Bool { self == .skills }
 
-    /// Skills needs room left for macOS and other apps.
-    static var maxAllowed: Bool { ProcessInfo.processInfo.physicalMemory >= 15_000_000_000 }
-
-    /// Models Capsay itself loads; others in Ollama are left alone.
+    /// Models Capsay itself loads (or once did); others in Ollama are left alone.
     static let capsayModels: Set<String> = ["gemma3:1b", "capsay-action:4b", "qwen3.5:4b", "gemma4:e4b", "qwen3-vl:4b-instruct", "qwen3-vl:8b-instruct"]
 
-    /// Readable from any thread; Settings writes the same key.
-    static var current: ModelTier {
-        let chosen = stored(UserDefaults.standard.string(forKey: "modelTier"))
-        return chosen == .skills && !maxAllowed ? .speed : chosen
-    }
+    static var current: ModelTier { .speed }
 }

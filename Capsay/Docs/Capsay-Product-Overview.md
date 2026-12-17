@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 3.1.0** (build 43), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 3.2.0** (build 44), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -24,7 +24,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 
 - **Mac:** Apple Silicon (M1 or newer), macOS 15 or later.
 - **Memory:** 16 GB is recommended. 8 GB works for dictation and Speed, more slowly.
-- **Disk:** about 1 GB for dictation, plus 3.3 GB (Speed) or 6.2 GB (Skills) for the AI.
+- **Disk:** about 1 GB for dictation, plus 3.3 GB for the AI.
 - **Download:** `Capsay.dmg`, about 200 MB, containing Capsay, Ollama (which runs the AI models), a Read Me and the license texts. Models download on first use.
 - **Install steps:**
   1. Drag Capsay and Ollama to Applications.
@@ -122,7 +122,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 |---|---|
 | Speech to text | Parakeet v3 (default) · Whisper Base · Whisper Small |
 | Cleanup | S1-mini (default), or skip cleanup |
-| **AI Power › Priority** | **Speed:** Qwen3-VL 4B, about 4.4 GB, fastest and best at tasks · **Skills:** Qwen3-VL 8B, about 6.7 GB, best answers, 16 GB Macs |
+| **AI Power** | Qwen3-VL 4B, about 4.4 GB |
 | Ask AI | Speak replies, voice, speed, pitch, Butler style and form of address, panel background |
 | Mac Control | On or off, action model override, pointer speed |
 | Assistant | "Hey Jarvis" wake word and its name, interrupting |
@@ -147,12 +147,12 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | Task action (simulated tests) | 0.7 s | 1.0 s |
 | Task action (real Amazon, estimated from a recorded run) | about 2.5 s | |
 | First step of a task (full prompt read) | about 3 s | |
-| Task step with an AI picture (only when the model asks) | 6 s (Speed), 10 s (Skills) | |
+| Task step with an AI picture (only when the model asks) | 6 s | |
 | 3-app, 15-step task (simulated) | 12 s | |
 
 **Memory:**
 - Capsay itself uses about 360–430 MB.
-- The AI model takes another 4.4 GB (Speed) or 6.7 GB (Skills) while Ask AI is in use, and is freed after 5 idle minutes.
+- The AI model takes another 4.4 GB while Ask AI is in use, and is freed after 5 idle minutes.
 
 ## 8. How it's built
 
@@ -162,7 +162,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | Audio | AVAudioEngine, 16 kHz mono |
 | Speech | FluidAudio (Parakeet, Core ML) · WhisperKit |
 | Cleanup | llama.cpp running inside Capsay on Metal (S1-mini GGUF) |
-| AI | Ollama on localhost: Qwen3-VL 4B or 8B Instruct |
+| AI | Ollama on localhost: Qwen3-VL 4B Instruct |
 | Screen | Accessibility (AXUIElement) for reading and clicking · ScreenCaptureKit for pictures and change detection |
 | Voice | AVSpeechSynthesizer (Apple voices) |
 | Apps | EventKit, Contacts, AppleScript, Shortcuts, UserNotifications |
@@ -188,7 +188,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
   - `scripts/build-app.sh` builds and signs the app; each build bumps the build number.
   - `scripts/make-dmg.sh` makes the 200 MB DMG with Ollama included.
 - **Signing:** with a local certificate, so permissions survive rebuilds. Selling it would need an Apple Developer account ($99 a year) and notarization, so people don't have to click "Open Anyway". Apps that control the Mac this way can't go in the Mac App Store.
-- **Windows:** a separate port exists in `Windows/` for Windows 10 and 11: Caps Lock dictation, Ask AI, hands-free, wake word and PC Control. It uses ONNX speech, llama.cpp and UI Automation. From 3.0.0 all three apps share one version number. Windows matches the Mac except the Skills (8B) choice: screen tasks with the overlay, takeover and steering; screen questions with pictures; tap Caps Lock for capitals; look-ups that close their tab; 12-message memory and app order; chunked cleanup of long dictations; corrections ("actually…"); Enter confirms. It uses Qwen3-VL 4B only, and Settings > Models takes a path for each model (speech folder, cleanup GGUF, AI GGUF or Ollama name, vision projector, downloads folder). **Windows 2.1.0** follows tester feedback: the chat is a thin column of bubbles with round icon buttons (no card, scroll bar or bottom bar); tasks draw their own cursor and a softer glow with round Pause and Stop buttons top right; moving your mouse no longer pauses a task; Capsay can't click its own windows; and **Check for updates** in the tray menu installs new versions (only when asked).
+- **Windows:** a separate port exists in `Windows/` for Windows 10 and 11: Caps Lock dictation, Ask AI, hands-free, wake word and PC Control. It uses ONNX speech, llama.cpp and UI Automation. From 3.0.0 all three apps share one version number. Windows matches the Mac: screen tasks with the overlay, takeover and steering; screen questions with pictures; tap Caps Lock for capitals; look-ups that close their tab; 12-message memory and app order; chunked cleanup of long dictations; corrections ("actually…"); Enter confirms. It uses Qwen3-VL 4B only, and Settings > Models takes a path for each model (speech folder, cleanup GGUF, AI GGUF or Ollama name, vision projector, downloads folder). **Windows 2.1.0** follows tester feedback: the chat is a thin column of bubbles with round icon buttons (no card, scroll bar or bottom bar); tasks draw their own cursor and a softer glow with round Pause and Stop buttons top right; moving your mouse no longer pauses a task; Capsay can't click its own windows; and **Check for updates** in the tray menu installs new versions (only when asked).
 - **Linux:** **Linux** in `Linux/` matches Windows on 64-bit Linux desktops (Ubuntu 22.04+, Fedora, Debian, Arch). It shares the Windows code file for file; the Linux parts read keyboards through evdev and type through a uinput virtual keyboard (so Caps Lock works on X11 and Wayland), read and press controls through AT-SPI, draw its windows with Avalonia, and record through PipeWire or PulseAudio. Clicking at a point and screen pictures need an X11 session. `install.sh` sets up packages, keyboard access and accessibility. It hasn't run on a Linux PC yet.
 
 ## 10. Licenses
@@ -196,7 +196,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | Part | License | Notes |
 |---|---|---|
 | S1-mini (Superwhisper) | Apache 2.0 + naming clause | Must be called "S1-mini by Superwhisper"; commercial use OK |
-| Qwen3-VL 4B/8B (Alibaba Qwen) | Apache 2.0 | Commercial use OK |
+| Qwen3-VL 4B (Alibaba Qwen) | Apache 2.0 | Commercial use OK |
 | Parakeet TDT 0.6B v3 (NVIDIA) | CC BY 4.0 | Credit required (in `AI-Model-Credits.txt`) |
 | Whisper (OpenAI) | MIT | |
 | Ollama, llama.cpp, FluidAudio, WhisperKit | MIT / Apache 2.0 | License texts in the download |
@@ -206,10 +206,9 @@ Capsay is a voice layer for the whole Mac, with four parts:
 
 - **Pictures:** looking at the screen costs 6–10 s per picture, so tasks work from the page's text unless the model asks.
 - **Live sites:** Amazon-style tasks are still being tuned on real pages; the simulated tests pass, and real runs are logged step by step.
-- **Long exact reasoning:** a 4B or 8B model can't reliably do puzzles like Sudoku, or very long logic.
+- **Long exact reasoning:** a 4B model can't reliably do puzzles like Sudoku, or very long logic.
 - **Vague references:** something like "close the one we're not using anymore" can be misread.
 - **Misheard words:** rare names and dotted product versions ("Node 20.11.0") may need Vocabulary entries.
-- **Skills on tasks:** Skills can claim success it didn't achieve. Speed is the better task runner.
 - **The real world:** pop-ups, sign-in walls and lazy-loading pages haven't been stress-tested yet. The "Boss Fight" tests in `scripts/stress/REPORT.md` cover these.
 
 ## 12. Version history (short)
@@ -251,4 +250,5 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | Linux 1.0.0 | First Linux port, matching Windows 2.2.0: evdev keys, AT-SPI controls, Avalonia windows, install.sh, Check for Updates |
 | 3.0.0 | One version number for all three: Mac, Windows and Linux are each 3.0.0 and match feature for feature (bar what each system allows) |
 | 3.0.1 | Mac, Windows and Linux: "watch ... on YouTube" plays it; a long "click ... on YouTube" that matches no title searches and plays the first result |
-| **3.1.0** | "Jarvis" works with or without "hey"; each call takes one request, so it no longer keeps listening afterwards |
+| 3.1.0 | "Jarvis" works with or without "hey"; each call takes one request, so it no longer keeps listening afterwards |
+| **3.2.0** | The 8B "Skills" choice is gone: every Mac uses Qwen3-VL 4B, as Windows and Linux do |

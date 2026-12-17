@@ -708,7 +708,7 @@ final class ConversationModel: ObservableObject {
         let canSee = model.canSee
         let sees = canSee && ScreenGrab.allowed
         if canSee && !ScreenGrab.allowed { ScreenGrab.ask() } // works without it, by reading the window
-        let agent = TaskAgent(executor: executor, model: model, sees: sees, everyStep: ModelTier.current.picturesEveryStep)
+        let agent = TaskAgent(executor: executor, model: model, sees: sees)
         let overlay = TaskOverlay.shared
         self.agent = agent
         overlay.onPause = { [weak self] in self?.pauseTask(nil) }

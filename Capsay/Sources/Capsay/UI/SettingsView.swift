@@ -50,23 +50,8 @@ struct SettingsView: View {
             }
 
             Section {
-                Picker("Priority", selection: $settings.modelTier) {
-                    ForEach(ModelTier.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!ModelTier.maxAllowed)
-                .onChange(of: settings.modelTier) { _, tier in
-                    Task {
-                        // Free the other size's model now rather than after five idle minutes.
-                        for name in await OllamaClient.running() where ModelTier.capsayModels.contains(name) { await OllamaClient.unload(name) }
-                        await refreshOllama()
-                    }
-                }
-                Text(tierDescription)
+                Text("Qwen3-VL 4B answers, runs commands and works the screen, all as one model, so nothing ever reloads. Tasks work from the text on screen and look at a picture only when they need to. About 4.5 GB while Ask AI is open; downloads 3.3 GB the first time.")
                     .font(.caption).foregroundStyle(.secondary)
-                if !ModelTier.maxAllowed {
-                    Text("Skills needs a Mac with 16 GB of memory.").font(.caption).foregroundStyle(.secondary)
-                }
             } header: {
                 Text("AI Power")
             } footer: {
@@ -77,7 +62,7 @@ struct SettingsView: View {
 
             Section {
                 Picker("Ask AI model", selection: $settings.askModel) {
-                    Text("Automatic (\(ConversationEngine.automatic(from: ollamaModels)?.name ?? (settings.modelTier.oneModel ? ActionEngine.preferred[0] : ConversationEngine.defaultModel)))").tag("")
+                    Text("Automatic (\(ConversationEngine.automatic(from: ollamaModels)?.name ?? ActionEngine.preferred[0]))").tag("")
                     ForEach(ollamaModels.filter(\.canChat)) { Text("\($0.name) (\($0.sizeLabel))").tag($0.name) }
                     if !settings.askModel.isEmpty, !ollamaModels.contains(where: { $0.name == settings.askModel }) {
                         Text("\(settings.askModel) (not installed)").tag(settings.askModel)
@@ -162,7 +147,7 @@ struct SettingsView: View {
                 if let model = settings.actionModel.isEmpty
                     ? ActionEngine.automatic(from: ollamaModels) : ollamaModels.first(where: { $0.name == settings.actionModel }),
                    model.size > ActionEngine.maxSize {
-                    Text("\(model.name) goes over the \(["speed": "5.5 GB", "skills": "9 GB"][settings.modelTier.rawValue] ?? "") memory budget. Choose Automatic for a smaller copy.")
+                    Text("\(model.name) goes over the 5.5 GB memory budget. Choose Automatic for a smaller copy.")
                         .font(.caption).foregroundStyle(.orange)
                 }
                 Picker("Pointer speed", selection: $settings.pointerSpeed) {
@@ -295,13 +280,6 @@ struct SettingsView: View {
             }
             Text("Cloud-hosted Ollama models are hidden so dictation never leaves this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var tierDescription: String {
-        switch settings.modelTier {
-        case .speed: return "Qwen3-VL 4B answers, runs commands and works the screen, all as one model, so nothing ever reloads. Tasks work from the text on screen and look at a picture only when they need to. About 4.5 GB while Ask AI is open; downloads 3.3 GB the first time."
-        case .skills: return "Qwen3-VL 8B: smarter answers and more careful clicking. Tasks look at a picture of the screen after any step that fails. About 7 GB while Ask AI is open; downloads 6.1 GB the first time."
         }
     }
 

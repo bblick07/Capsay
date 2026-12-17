@@ -8,12 +8,7 @@ enum ActionEngine {
     /// A text-only copy to make on first use, for a list of two; Qwen3-VL is used as downloaded.
     static var copyName: String? { preferred.count > 1 ? preferred[0] : nil }
     /// Above this, the model plus Capsay goes past the tier's budget.
-    static var maxSize: Int64 {
-        switch ModelTier.current {
-        case .speed: return 5_500_000_000
-        case .skills: return 9_000_000_000
-        }
-    }
+    static var maxSize: Int64 { 5_500_000_000 }
     /// Questions, commands and tasks all ask for this, so the model never reloads between them.
     static var contextTokens: Int { 8192 }
 

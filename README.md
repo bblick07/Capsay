@@ -44,7 +44,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 3.1.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v3.1.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Mac** | 3.2.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v3.2.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
 | **Windows** | 3.1.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v3.1.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
 | **Linux** | 3.1.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v3.1.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
@@ -52,7 +52,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v3.1.0) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v3.2.0) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
