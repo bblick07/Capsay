@@ -219,3 +219,12 @@ final class GraphThatTests: XCTestCase {
         XCTAssertNil(SpokenMath.request("graph the absolute value of that"))
     }
 }
+
+final class PauseVideoTests: XCTestCase {
+    func testPauseYouTube() {
+        for said in ["pause the YouTube video", "pause YouTube", "stop this video", "pause the video on YouTube"] {
+            XCTAssertEqual(QuickCommand.parse(said, appExists: { _ in false }), .system(.pauseVideo), said)
+        }
+        XCTAssertEqual(QuickCommand.parse("resume the YouTube video", appExists: { _ in false }), .system(.playVideo))
+    }
+}

@@ -113,6 +113,10 @@ static class QuickCommand
         if (Text.Capture(text, @"^(?:(?:set|turn|put)\s+)?(?:the\s+|my\s+)?volume\s+(?:up\s+|down\s+)?(?:to\s+|at\s+)?(\d{1,3})\s*(?:%|percent)?$") is string n
             && int.TryParse(n, out var value) && value <= 100) return new PcAction.System(new SystemCommand.Volume(value));
         if (Phrases.TryGetValue(lower, out var command)) return new PcAction.System(command);
+        // "Pause the YouTube video", "stop YouTube", "resume this video on YouTube".
+        const string Video = @"(?:(?:the|this|that|my) )?(?:youtube(?: video)?|video(?: (?:on|in) youtube)?)";
+        if (Regex.IsMatch(lower, $"^(?:pause|stop) {Video}$")) return new PcAction.System(new SystemCommand.PauseVideo());
+        if (Regex.IsMatch(lower, $"^(?:play|resume|unpause|continue) {Video}$")) return new PcAction.System(new SystemCommand.PlayVideo());
         if (Keys.TryGetValue(lower, out var k) && Shortcut.Parse(k) is { } shortcut) return new PcAction.Press(shortcut);
         if (Text.Capture(text, @"^(?:go to|open|visit|pull up)\s+((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$") is string host)
             try { return PcAction.Browsing(host.ToLowerInvariant(), null, null); } catch { return null; }

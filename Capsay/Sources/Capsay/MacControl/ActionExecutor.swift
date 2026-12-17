@@ -67,7 +67,10 @@ final class ActionExecutor {
                 guard await confirm(question, action.topic(frontApp: "")) else { throw Failure.cancelled }
                 try Task.checkCancellation()
             }
-            return try await SystemControl.run(command, frontPID: front?.processIdentifier)
+            var target = front?.processIdentifier
+            // From another app, the pause key may go to music instead: bring the YouTube tab forward first.
+            if command == .pauseVideo || command == .playVideo, let pid = await showYouTube() { target = pid }
+            return try await SystemControl.run(command, frontPID: target)
         }
     }
 
@@ -303,6 +306,17 @@ final class ActionExecutor {
     }
 
     // MARK: Clicking
+
+    /// Puts the YouTube tab in front if the browser has one; nil leaves things as they are.
+    private func showYouTube() async -> pid_t? {
+        guard let page = URL(string: "https://www.youtube.com"), let browser = NSWorkspace.shared.urlForApplication(toOpen: page),
+              let id = Bundle(url: browser)?.bundleIdentifier, await TabSwitcher.show(page, in: id) else { return nil }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = true
+        _ = try? await NSWorkspace.shared.openApplication(at: browser, configuration: options)
+        try? await waitUntilInFront(id)
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier
+    }
 
     /// "A Minecraft video on YouTube", "Sign in in Opera GX": where to look first, and what's left to click.
     static func elsewhere(_ label: String) -> (what: String, place: String)? {

@@ -92,6 +92,10 @@ enum QuickCommand {
             "switch to light mode": .system(.darkMode(false)), "switch to dark mode": .system(.darkMode(true)), "tile left": .system(.tileLeft), "tile right": .system(.tileRight),
             "put this on the left": .system(.tileLeft), "put this on the right": .system(.tileRight), "put this window on the left": .system(.tileLeft), "put this window on the right": .system(.tileRight)]
         if let action = phrases[lower] { return action }
+        // "Pause the YouTube video", "stop YouTube", "resume this video on YouTube".
+        let video = #"(?:(?:the|this|that|my) )?(?:youtube(?: video)?|video(?: (?:on|in) youtube)?)"#
+        if lower.range(of: "^(?:pause|stop) \(video)$", options: .regularExpression) != nil { return .system(.pauseVideo) }
+        if lower.range(of: "^(?:play|resume|unpause|continue) \(video)$", options: .regularExpression) != nil { return .system(.playVideo) }
         let keys: [String: [String]] = [
             "new tab": ["cmd", "t"], "open a new tab": ["cmd", "t"], "open new tab": ["cmd", "t"], "close this tab": ["cmd", "w"], "close the tab": ["cmd", "w"], "close tab": ["cmd", "w"],
             "reopen the last tab": ["cmd", "shift", "t"], "reopen that tab": ["cmd", "shift", "t"], "new window": ["cmd", "n"], "open a new window": ["cmd", "n"],
