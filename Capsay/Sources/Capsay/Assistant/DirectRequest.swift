@@ -62,6 +62,8 @@ enum DirectRequest: Equatable {
             if !body.isEmpty { return .reminder(capital(body), when) }
         }
 
+        if let g = match(#"add (.+?) to (?:my )?reminders(?: list)?"#) { return .reminder(capital(g[1]), nil) }
+
         // Calendar
         if has(#"(?:what(?:'s| is)|when(?:'s| is)) (?:my )?next (?:meeting|event|class|appointment|thing)(?: on my calendar)?"#) { return .agenda(.next) }
         if has(#"(?:what(?:'s| is| does) |how(?:'s| is| does) |show (?:me )?|read (?:me )?|check |do i have |what do i have |am i (?:free|busy)|any (?:meetings|events|classes|plans)).*"#),

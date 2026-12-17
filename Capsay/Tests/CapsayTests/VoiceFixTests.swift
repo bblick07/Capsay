@@ -168,7 +168,7 @@ final class PlayVideoTests: XCTestCase {
             XCTAssertEqual(QuickCommand.playVideo(said)?.last, .click("first video"), said)
         }
         XCTAssertNil(QuickCommand.playVideo("play the video"))
-        XCTAssertNil(QuickCommand.playVideo("play a video"))
+        XCTAssertEqual(QuickCommand.playVideo("play a video")?.last, .click("first video"))
         XCTAssertNil(QuickCommand.playVideo("play Stick Season"))
     }
 }

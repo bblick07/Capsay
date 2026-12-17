@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 3.3.5** (build 50), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 3.3.6** (build 51), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -259,4 +259,5 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | Windows and Linux 3.3.2 | Saved settings load at startup; before, every restart reset them. Includes the 3.3.1 "that" graphing |
 | 3.3.3 | "Pause the YouTube video" (and stop, resume) works, also from another app |
 | 3.3.4 | "Go back", "go forward" and "hit the back arrow" work on all three; "clay a video" is read as "play a video", and "play a YouTube video" plays one |
-| **3.3.5** | "Closed tab" closes the tab instead of asking to quit the browser |
+| 3.3.5 | "Closed tab" closes the tab instead of asking to quit the browser |
+| **3.3.6** | Polish: about 60 more everyday wordings work without the AI guessing ("open up", "take me back", "scroll to the top", "louder", "skip the ad", "go to the next tab") |

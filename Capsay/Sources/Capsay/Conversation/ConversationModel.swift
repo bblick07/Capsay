@@ -336,6 +336,8 @@ final class ConversationModel: ObservableObject {
                 }
             }
         }
+        // "Never mind" asks for nothing; a model would make something of it.
+        if PhraseBook.tidy(text).range(of: #"^(?:never ?mind|forget it|nothing)$"#, options: .regularExpression) != nil { return say("Okay.") }
         if CommandRouter.asksWhatHappened(text) {
             // The record, not a model's opinion of it.
             guard let last = messages.last(where: { $0.role == .action }) else { return say("I haven't done anything on your Mac in this conversation.") }
@@ -350,6 +352,7 @@ final class ConversationModel: ObservableObject {
                 return report("I couldn't turn that into a formula, so I didn't type anything.")
             }
         }
+        if settings.macControl, let step = PhraseBook.match(text) { return try await perform([step]) }
         if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
         if let assistant, !assistant.isSiri, try await handle(assistant) { return }

@@ -39,7 +39,7 @@ enum QuestionKind: Equatable {
         if has(#"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))"#),
            !has(#"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b"#) { return .ordinary }
         let live = [
-            #"\b(?:weather|forecast)\b"#, #"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))"#,
+            #"\b(?:weather|forecast|do i need (?:an umbrella|a jacket|a coat))\b"#, #"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))"#,
             #"\b(?:is it|will it|is it going to|gonna) (?:rain|snow|be (?:sunny|cold|hot|warm|windy))\b|\b(?:raining|snowing) (?:in|today|outside|right now)\b"#,
             #"\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b"#,
             #"\b(?:the |what(?:'s| is) the )?score (?:of|in|for)\b|\bwho (?:won|is winning|'s winning|plays|is playing)\b|\b(?:game|match) (?:tonight|today|score)\b|\bstandings\b"#,

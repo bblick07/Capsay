@@ -104,6 +104,7 @@ static class QuickCommand
         if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go forward(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?forward (?:arrow|button)|(?:hit|press) forward)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$") && Shortcut.Parse(["alt", "right"]) is { } forward) return new PcAction.Press(forward);
         // "Closed tab", "close the tap": still the tab. Left to the model, it asks to quit the browser.
         if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:ok|okay|now|please|and|can you|could you)[, ]+)*(?:close[ds]?|clothes|exit|x out(?: of)?) (?:(?:this|the|that|my) )?(?:current )?(?:tab|tap|tabs)(?: please)?[.!]?$") && Shortcut.Parse(["ctrl", "w"]) is { } close) return new PcAction.Press(close);
+        if (PhraseBook.Match(utterance) is { } listed) return listed;
         if (PcAction.Direct(utterance) is { } direct) return direct;
         var text = Regex.Replace(utterance.Trim(), @"[.!]+$", "");
         text = Regex.Replace(text, @"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+", "");
@@ -125,13 +126,17 @@ static class QuickCommand
         if (Keys.TryGetValue(lower, out var k) && Shortcut.Parse(k) is { } shortcut) return new PcAction.Press(shortcut);
         if (Text.Capture(text, @"^(?:go to|open|visit|pull up)\s+((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$") is string host)
             try { return PcAction.Browsing(host.ToLowerInvariant(), null, null); } catch { return null; }
+        if (Text.Capture(text, @"^search(?: up)?\s+(.{2,120}?)\s+on youtube$") is string onYt && !HasSecondStep(onYt))
+            try { return PcAction.Browsing(null, PcAction.Unquote(onYt), "youtube"); } catch { return null; }
+        if (Text.Capture(text, @"^search up\s+(.{2,120})$") is string up && !HasSecondStep(up))
+            try { return PcAction.Browsing(null, PcAction.Unquote(up), "google"); } catch { return null; }
         if (Text.Capture(text, @"^search youtube for\s+(.{2,120})$") is string yt && !HasSecondStep(yt))
             try { return PcAction.Browsing(null, PcAction.Unquote(yt), "youtube"); } catch { return null; }
         if (Text.Capture(text, @"^(?:google|search google for|search for)\s+(.{2,120})$") is string q && !HasSecondStep(q))
             try { return PcAction.Browsing(null, PcAction.Unquote(q), "google"); } catch { return null; }
-        if (Text.Capture(text, @"^(?:open|launch|start|switch to|go to|bring up)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?$") is string app && !HasSecondStep(app) && appExists(app))
+        if (Text.Capture(text, @"^(?:open up|open|launch|start|switch to|go to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$") is string app && !HasSecondStep(app) && appExists(app))
             return new PcAction.OpenApp(app);
-        if (Text.Capture(text, @"^(?:quit|exit|close)\s+(?:out of\s+)?(.{2,40}?)(?:\s+app)?$") is string quit && !HasSecondStep(quit) && appExists(quit)
+        if (Text.Capture(text, @"^(?:quit|exit|close|shut down)\s+(?:out of\s+)?(.{2,40}?)(?:\s+app)?$") is string quit && !HasSecondStep(quit) && appExists(quit)
             && !Regex.IsMatch(quit, @"(?i)^(?:this|the|that)\s+(?:tab|window)$|^(?:tab|window)$"))
             return new PcAction.System(new SystemCommand.Quit(quit));
         return null;
@@ -198,7 +203,7 @@ abstract record QuestionKind
             && !Has(@"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b")) return new Ordinary();
         string[] live =
         [
-            @"\b(?:weather|forecast)\b", @"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))",
+            @"\b(?:weather|forecast|do i need (?:an umbrella|a jacket|a coat))\b", @"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))",
             @"\b(?:is it|will it|is it going to|gonna) (?:rain|snow|be (?:sunny|cold|hot|warm|windy))\b|\b(?:raining|snowing) (?:in|today|outside|right now)\b",
             @"\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b",
             @"\b(?:the |what(?:'s| is) the )?score (?:of|in|for)\b|\bwho (?:won|is winning|'s winning|plays|is playing)\b|\b(?:game|match) (?:tonight|today|score)\b|\bstandings\b",

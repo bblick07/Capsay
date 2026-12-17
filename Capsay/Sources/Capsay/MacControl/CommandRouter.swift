@@ -62,10 +62,11 @@ enum QuickCommand {
         if utterance.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:(?:ok|okay|now|please|and|can you|could you)[, ]+)*(?:close[ds]?|clothes|exit|x out(?: of)?) (?:(?:this|the|that|my) )?(?:current )?(?:tab|tap|tabs)(?: please)?[.!]?$"#, options: .regularExpression) != nil,
            let close = Shortcut(["cmd", "w"]) { return .shortcut(close) }
         if let direct = MacAction.direct(utterance) { return direct }
+        if let listed = PhraseBook.match(utterance) { return listed }
         var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[.!]+$"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i),?\s+please$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)(?:,?\s+(?:please|for me|real quick))+$"#, with: "", options: .regularExpression)
         if let range = text.range(of: #"^(?i)(?:can|could|would|will) you (?:please )?"#, options: .regularExpression) {
             text.removeSubrange(range)
             if text.hasSuffix("?") { text.removeLast() }
@@ -120,11 +121,15 @@ enum QuickCommand {
         if let host = capture(#"^(?:go to|open|visit|pull up)\s+((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$"#) {
             return try? MacAction.browse(url: host.lowercased(), query: nil, site: nil)
         }
+        if let query = capture(#"^search(?: up)?\s+(.{2,120}?)\s+on youtube$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
+        if let words = capture(#"^(?:make|take|create|add) a note(?: saying| that says|:)?\s+(.{2,500})$"#) { return .system(.note(words)) }
+        if let query = capture(#"^search up\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
+        if lower == "open my email" || lower == "check my email" { return .openApp("Mail") }
         if let query = capture(#"^search youtube for\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
         if let query = capture(#"^(?:google|search google for|search for)\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
-        if let app = capture(#"^(?:open|launch|start|switch(?: back)? to|go (?:back )?to|bring up)\s+(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
+        if let app = capture(#"^(?:open up|open|launch|start|switch(?: back)? to|go (?:back )?to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
            appExists(app) || ActionExecutor.sites[app.lowercased().filter { $0.isLetter || $0.isNumber }] != nil { return .openApp(AppFinder.correctedName(app) ?? app) }
-        if let app = capture(#"^(?:quit|exit|close)\s+(?:out of\s+)?(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
+        if let app = capture(#"^(?:quit|exit|close|shut down)\s+(?:out of\s+)?(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
            app.range(of: #"(?i)^(?:this|that|it|tab|window|page|everything|all)\b"#, options: .regularExpression) == nil, appExists(app) {
             return .system(.quit(AppFinder.correctedName(app) ?? app))
         }
@@ -152,6 +157,9 @@ enum QuickCommand {
 
     /// "Play a Minecraft video": search YouTube for it and click the first one.
     static func playVideo(_ utterance: String) -> [MacAction]? {
+        if PhraseBook.tidy(utterance).range(of: #"^(?:play|watch|put on) (?:a|some|any) videos?$"#, options: .regularExpression) != nil {
+            return playVideo("play a YouTube video")
+        }
         let pattern = #"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*(?:play|watch|put on|show)(?:\s+me)?\s+(?:a|an|some|any)\s+(?:(.{2,80}?)\s+videos?|videos?\s+(?:about|of|on)\s+(.{2,80}?))(?:\s+on\s+youtube)?(?:\s+please)?[.!?]?$"#
         guard let r = try? NSRegularExpression(pattern: pattern),
               let m = r.firstMatch(in: utterance, range: NSRange(utterance.startIndex..., in: utterance)),

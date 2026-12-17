@@ -344,6 +344,8 @@ sealed class ConversationModel
         var said = Correction.Misheard(heard);
         // A change of mind: act on what it asks for, never on the "no" or "actually" in front.
         var text = Correction.Strip(said) ?? said;
+        // "Never mind" asks for nothing; a model would make something of it.
+        if (System.Text.RegularExpressions.Regex.IsMatch(PhraseBook.Tidy(text), @"^(?:never ?mind|forget it|nothing)$")) { Say("Okay."); return; }
         if (CommandRouter.AsksWhatHappened(text))
         {
             // The record, not a model's opinion of it.
@@ -353,6 +355,7 @@ sealed class ConversationModel
         }
         // Before the music and Siri-style rules, which also start with "play".
         if (settings.PcControl && SpokenMath.Request(text, OnDesmos(), lastFormula) is { } formula) { await Graph(formula, token); return; }
+        if (settings.PcControl && PhraseBook.Match(text) is { } listed) { await Perform([listed], token); return; }
         if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
         var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
         if (assistant != null && !assistant.IsSiri && await Handle(assistant, token)) return;

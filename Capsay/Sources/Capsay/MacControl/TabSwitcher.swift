@@ -37,7 +37,7 @@ enum TabSwitcher {
               let m = r.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let g = Range(m.range(at: 1), in: text) else { return nil }
         let name = String(text[g])
         // Ordinals are Command-1 to 9 (QuickCommand).
-        if name.range(of: #"(?i)^(?:first|second|third|fourth|fifth|sixth|seventh|eighth|last|\d+(?:st|nd|rd|th))$"#, options: .regularExpression) != nil { return nil }
+        if name.range(of: #"(?i)^(?:next|previous|first|second|third|fourth|fifth|sixth|seventh|eighth|last|\d+(?:st|nd|rd|th))$"#, options: .regularExpression) != nil { return nil }
         return name
     }
 
