@@ -27,6 +27,7 @@ enum QuestionKind: Equatable {
             || has(#"^what(?:'s| is) (?:on|this on) (?:my|the|this) (?:screen|page)|^what am i looking at|^what(?:'s| is) (?:this|the) (?:page|article|site|website) about"#)
             || has(#"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$"#)
             || has(#"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b"#)
+            || aboutScreen(text)
             || has(#"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b"#)
             || has(#"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b"#)
             // Messages and email on screen: "what did my dad send me?", "read my last text".
@@ -48,6 +49,17 @@ enum QuestionKind: Equatable {
             #"\b(?:open|closed) (?:right now|now|today)\b|\bwhat time (?:does|do|is) .+ (?:open|close|start|play|game|on)\b|\bhours (?:of|for)\b|\btraffic\b|\bflight status\b|\bshowtimes?\b"#,
             #"\bwhat time is it in\b|\btime in [a-z]+$"#, #"\b(?:right now|tonight|this weekend)\b"#, #"\b(?:when does|when is) .+ (?:come out|release|released|on sale|next)\b|\brelease date\b"#]
         return live.contains(where: has) ? .live : .ordinary
+    }
+
+    /// "What are the definitions I need, based on my screen?": the screen is named after the question.
+    static func aboutScreen(_ utterance: String) -> Bool {
+        utterance.replacingOccurrences(of: #"(?i)^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please|(?:can|could|would) you|tell me)[,.]?\s+)+"#, with: "", options: .regularExpression)
+            .range(of: #"(?i)^(?!how (?:do|can|to)\b)(?:what|which|who|where|when|why|how|is|are|does|do|define|explain|summari[sz]e|list|give|help|read|describe|answer|solve)\b.*\b(?:(?:based on|according to|from|on|in|using|off(?: of)?) (?:my|this) (?:screen|page|pdf|document|article|site|website|guide|slide|slides|assignment)|(?:based on|according to|from|on) the (?:screen|page|pdf|document|article|guide))\b"#, options: .regularExpression) != nil
+    }
+
+    /// Asks for things on screen to be defined or worked out: a longer answer, partly from what the model knows.
+    static func wantsDetail(_ utterance: String) -> Bool {
+        utterance.range(of: #"(?i)\b(?:define|definitions?|explain|meaning|mean|solve|answers?)\b"#, options: .regularExpression) != nil
     }
 
     /// A screen question a picture answers better than the window's text.

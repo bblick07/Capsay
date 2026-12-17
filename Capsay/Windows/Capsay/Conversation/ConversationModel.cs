@@ -532,6 +532,14 @@ sealed class ConversationModel
             return;
         }
         var loaded = await model;
+        // A PDF or drawing often gives UI Automation nothing but the page around it. Asked about "the screen",
+        // read what is visibly there.
+        if (QuestionKind.AboutScreen(text) && AppWatcher.ForReading is { } seeing && Native.FrameOf(seeing.Window) is { Width: > 0 } shown)
+        {
+            var words = await ScreenGrab.RecognizeText(new Rect(shown.Left, shown.Top, shown.Width, shown.Height));
+            var seen = string.Join("\n", words.Select(w => w.Text));
+            if (seen.Length > 200) page = new PageReader.Page(seen.Length > 5200 ? seen[..5200] : seen, page.Url);
+        }
         string? picture = null;
         if (look && loaded.CanSee)
         {

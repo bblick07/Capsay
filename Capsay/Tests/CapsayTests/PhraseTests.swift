@@ -55,3 +55,17 @@ final class PhraseBookTests: XCTestCase {
         }
     }
 }
+
+final class ScreenQuestionTests: XCTestCase {
+    func testScreenNamedAfterTheQuestion() {
+        for text in ["what are the definitions of the stuff I need to know for the exam, based on my screen?",
+                     "Can you define the terms on this page?", "explain the second bullet in this pdf",
+                     "when is it due according to the page"] {
+            XCTAssertEqual(QuestionKind.of(text), .page, text)
+        }
+        for text in ["how do I take a screenshot of my screen", "what is a bipartite graph", "share my screen",
+                     "how to add a table in this document"] {
+            XCTAssertNotEqual(QuestionKind.of(text), .page, text)
+        }
+    }
+}

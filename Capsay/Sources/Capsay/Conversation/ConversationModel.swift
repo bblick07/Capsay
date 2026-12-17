@@ -551,6 +551,14 @@ final class ConversationModel: ObservableObject {
             return
         }
         let loaded = try await model
+        // A PDF or drawing often gives Accessibility nothing but the page around it. Asked about "the screen",
+        // read what is visibly there.
+        var shown = page
+        if QuestionKind.aboutScreen(text), ScreenGrab.allowed, let front = AppWatcher.forReading,
+           let window = AXScanner.window(front.processIdentifier) {
+            let seen = await ScreenGrab.recognizeText(in: AXScanner.frame(window)).map(\.text).joined(separator: "\n")
+            if seen.count > 200 { shown = PageReader.Page(text: String(seen.prefix(5200)), url: page.url) }
+        }
         var picture: String?
         if look, loaded.canSee {
             if ScreenGrab.allowed {
@@ -561,8 +569,8 @@ final class ConversationModel: ObservableObject {
             }
         }
         // "What does it say?" means about the thing just searched for, if that page is still in front.
-        let about = lastSearch.flatMap { ActionExecutor.isResults(page.url, for: $0) ? $0 : nil } ?? Self.searched(page.url)
-        try await answer(from: page, question: text, about: about, app: app, picture: picture, model: loaded)
+        let about = lastSearch.flatMap { ActionExecutor.isResults(shown.url, for: $0) ? $0 : nil } ?? Self.searched(shown.url)
+        try await answer(from: shown, question: text, about: about, app: app, picture: picture, model: loaded)
     }
 
     /// The person in "what did my dad send me?" or "did Raina text me?".
