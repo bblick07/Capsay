@@ -638,6 +638,15 @@ sealed class ConversationModel
     string Polite(string done) => Manner.Done(done, settings.Butler, settings.AddressAs, Messages.Count);
 
     /// Stops at the first step that fails or is declined.
+    /// "Click Captain Sparklez Hunger Games on YouTube" when no one title says all that: search for it
+    /// and take the first video. Short labels are buttons, and stay an error.
+    static List<PcAction>? SearchFor(string label)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(label, @"^(?i)(.+?)\s+on\s+youtube$");
+        return m.Success && m.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3
+            ? QuickCommand.Video($"watch {m.Groups[1].Value} on YouTube") : null;
+    }
+
     async Task Perform(List<PcAction> steps, CancellationToken token)
     {
         for (int i = 0; i < steps.Count; i++)
@@ -654,6 +663,10 @@ sealed class ConversationModel
                 if (SpeakReplies) speaker.Add(Polite(done) + ".\n");
             }
             catch (OperationCanceledException) { throw; }
+            catch (NotFoundException) when (steps[i] is PcAction.Click missed && SearchFor(missed.Label) is { } instead)
+            {
+                await Perform(instead, token);
+            }
             catch (Exception e)
             {
                 token.ThrowIfCancellationRequested();
