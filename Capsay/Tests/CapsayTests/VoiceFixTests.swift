@@ -181,3 +181,15 @@ final class WatchOnYouTubeTests: XCTestCase {
         XCTAssertNil(QuickCommand.watchOnYouTube("search cats on YouTube"))
     }
 }
+
+final class WakeNameTests: XCTestCase {
+    func testNameAloneCalls() {
+        for said in ["Jarvis, open Spotify", "Jervis open Spotify", "hey Jarvis open Spotify"] {
+            XCTAssertEqual(WakePhrase.match(said, name: "Jarvis"), "open Spotify", said)
+        }
+        XCTAssertEqual(WakePhrase.match("Jarvis.", name: "Jarvis"), "")
+        XCTAssertNil(WakePhrase.match("I told Jarvis to stop", name: "Jarvis"))
+        XCTAssertNil(WakePhrase.match("service open today", name: "Jarvis"))
+        XCTAssertNil(WakePhrase.match("just open Spotify", name: "Jarvis"))
+    }
+}

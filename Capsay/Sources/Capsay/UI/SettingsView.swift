@@ -180,8 +180,8 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: $settings.wakeWord) {
-                    Text("Listen for \"Hey \(settings.assistantName)\"")
-                    Text("Keeps the microphone open. Speech is checked on this Mac and dropped unless it starts with the name.")
+                    Text("Listen for \"\(settings.assistantName)\" or \"Hey \(settings.assistantName)\"")
+                    Text("Keeps the microphone open. Speech is checked on this Mac and dropped unless it starts with the name. Say the name before each request.")
                 }
                 TextField("Name", text: $settings.assistantName)
                 Toggle(isOn: $settings.interrupting) {

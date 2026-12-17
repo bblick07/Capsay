@@ -191,7 +191,7 @@ sealed class SettingsWindow : Window
         name.LostFocus += (_, _) => { if (name.Text.Trim().Length > 0) s.AssistantName = name.Text.Trim(); };
         return Page(
             Section("Wake word",
-                Check("Listen for \"Hey\" plus the name. Keeps the microphone open; speech is checked on this PC and dropped unless it starts with the name.", s.WakeWord, v => s.WakeWord = v),
+                Check("Listen for the name, with or without \"Hey\". Say it before each request. Keeps the microphone open; speech is checked on this PC and dropped unless it starts with the name.", s.WakeWord, v => s.WakeWord = v),
                 Field("Name", name),
                 Check("Interrupt by voice: in hands-free, say \"stop\", \"wait\" or the name while it talks. With headphones, anything you say works.", s.Interrupting, v => s.Interrupting = v)),
             Section($"Memory",

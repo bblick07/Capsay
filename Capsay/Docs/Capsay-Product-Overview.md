@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 3.0.1** (build 42), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 3.1.0** (build 43), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -46,7 +46,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | **Hold Caps Lock** (during a task) | Steer it ("actually make it AAA"); it keeps its progress |
 | **Return** (a confirmation is showing) | Confirms it, same as clicking Confirm |
 | Say **"actually …"** or **"no, …"** at a confirmation or after an answer | Cancels what was waiting and does the new request instead ("no, Thursday December 17" re-asks for that day) |
-| Say **"Hey Jarvis"** (optional) | Wake word; the name can be changed |
+| Say **"Jarvis"** or **"Hey Jarvis"** (optional) | One request. Say the name again before each follow-up; the name can be changed |
 
 ## 4. Features in detail
 
@@ -250,4 +250,5 @@ Capsay is a voice layer for the whole Mac, with four parts:
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | Linux 1.0.0 | First Linux port, matching Windows 2.2.0: evdev keys, AT-SPI controls, Avalonia windows, install.sh, Check for Updates |
 | 3.0.0 | One version number for all three: Mac, Windows and Linux are each 3.0.0 and match feature for feature (bar what each system allows) |
-| **3.0.1** | Mac, Windows and Linux: "watch ... on YouTube" plays it; a long "click ... on YouTube" that matches no title searches and plays the first result |
+| 3.0.1 | Mac, Windows and Linux: "watch ... on YouTube" plays it; a long "click ... on YouTube" that matches no title searches and plays the first result |
+| **3.1.0** | "Jarvis" works with or without "hey"; each call takes one request, so it no longer keeps listening afterwards |

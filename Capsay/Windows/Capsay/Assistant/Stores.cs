@@ -202,9 +202,9 @@ static class WakePhrase
         {
             if (!Alike(HardWords.Sounds(HardWords.Letters(words[i])), wanted)) continue;
             var before = words.Take(i).Select(Clean).ToList();
-            // Either called by name with "hey", or the name alone opens the sentence exactly.
+            // The name opens the sentence on its own, or comes after "hey".
             var called = (before.Count == 1 && Calls.Contains(before[0])) || (before.Count == 2 && before.All(Calls.Contains));
-            if (!called && !(i == 0 && Clean(words[0]) == Clean(name))) continue;
+            if (!called && i != 0) continue;
             return string.Join(' ', words.Skip(i + 1)).Trim(' ', ',', '.', '!', '?', '-');
         }
         return null;

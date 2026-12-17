@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let interrupter = InterruptListener()
     /// This conversation was started by name, so it closes itself when nobody speaks.
     private var startedByName = false
+    /// The name was said on its own: listen for one request, then stop.
+    private var oneTurn = false
+    private var closeAfterName: Task<Void, Never>?
 
     private enum Phase { case idle, recording, processing }
     private var phase = Phase.idle
@@ -45,7 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isAnswering: { [weak self] in self?.conversation.confirmation != nil },
         isRecording: { [weak self] in self?.autoRecording == true },
         begin: { [weak self] in self?.beginHandsFreeTurn() },
-        finish: { [weak self] in self?.endDictation() },
+        finish: { [weak self] in
+            self?.endDictation()
+            if self?.oneTurn == true { self?.stopHandsFree(notice: nil) }
+        },
         abandon: { [weak self] in self?.abandonHandsFreeTurn() },
         speechBegan: { [weak self] in self?.conversation.speechBegan() },
         trim: { [weak self] in self?.recorder.keepLast(seconds: 1.2) },
@@ -375,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wake.mayListen = { [weak self] in
             guard let self else { return false }
             return self.speechReady && self.permissions.microphoneGranted && self.phase == .idle && !self.handsFree.isOn
-                && !self.conversation.isSpeaking && self.conversation.status == .ready && Date() > self.conversation.quietUntil && !self.screenAsleep
+                && !self.conversation.isSpeaking && (self.conversation.status == .ready || self.conversation.status == .confirming) && Date() > self.conversation.quietUntil && !self.screenAsleep
         }
         wake.transcribe = { [pipeline] samples in await pipeline.listen(samples, vocabulary: vocabulary()) }
         wake.onWake = { [weak self] rest in self?.called(rest) }
@@ -397,20 +403,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Someone said the name.
+    /// Someone said the name. It buys one request: the next one needs the name again.
     private func called(_ rest: String) {
         guard phase == .idle, !handsFree.isOn else { return }
-        startedByName = !conversation.isOpen
+        if !conversation.isOpen { startedByName = true }
         NSSound(named: "Tink")?.play()
         enterConversation()
-        conversation.handsFree = true
-        handsFree.idleLimit = 12
-        handsFree.start()
-        guard !rest.isEmpty else { return }
+        closeWhenQuiet()
+        guard !rest.isEmpty else {
+            oneTurn = true
+            conversation.handsFree = true
+            handsFree.idleLimit = 8
+            handsFree.start()
+            return
+        }
         Task {
             let text = settings.bypassCleanup ? rest : await pipeline.polish(rest)
             guard conversation.isOpen else { return }
             conversation.hear(text, raw: rest)
+        }
+    }
+
+    /// A panel the name opened closes by itself after a quiet minute, so follow-ups still have the context.
+    private func closeWhenQuiet() {
+        closeAfterName?.cancel()
+        closeAfterName = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard let self, !Task.isCancelled, self.startedByName, self.conversation.isOpen else { return }
+            if self.phase == .idle, !self.handsFree.isOn, self.conversation.status == .ready, !self.conversation.isSpeaking { self.exitConversation() }
+            else { self.closeWhenQuiet() }
         }
     }
 
@@ -441,13 +462,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func stopHandsFree(notice: String?) {
         guard handsFree.isOn else { return }
         handsFree.stop()
+        oneTurn = false
         conversation.handsFree = false
         if let notice { hud.showNotice(notice) }
         refreshStatus()
     }
 
     private func handsFreeWentQuiet() {
-        if startedByName { return exitConversation() } // back to waiting for the name
+        if oneTurn { return stopHandsFree(notice: nil) } // back to waiting for the name
         stopHandsFree(notice: handsFree.idleLimit > 60 ? "Hands-free off: nothing heard for 2 minutes" : nil)
     }
 

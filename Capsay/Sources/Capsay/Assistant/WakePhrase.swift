@@ -13,9 +13,9 @@ enum WakePhrase {
         for i in words.indices.prefix(3) {
             guard alike(sound(words[i]), wanted) else { continue }
             let before = words[..<i].map(clean)
-            // Either called by name with "hey", or the name alone opens the sentence exactly.
+            // The name opens the sentence on its own, or comes after "hey".
             let called = before.count == 1 && calls.contains(before[0]) || before.count == 2 && before.allSatisfy(calls.contains)
-            guard called || i == 0 && clean(words[0]) == clean(name) else { continue }
+            guard called || i == 0 else { continue }
             let rest = words[(i + 1)...].joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?-"))
             return rest
         }

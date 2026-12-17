@@ -29,6 +29,8 @@ sealed class CapsayApp
 
     /// This conversation was started by name, so it closes itself when nobody speaks.
     bool startedByName;
+    bool oneTurn; // the name was said on its own: listen for one request, then stop
+    int nameCalls;
     enum Phase { Idle, Recording, Processing }
     Phase phase = Phase.Idle;
     /// Where the current recording goes. Fixed when the key goes down.
@@ -90,7 +92,7 @@ sealed class CapsayApp
         handsFree.IsAnswering = () => conversation.Pending != null;
         handsFree.IsRecording = () => autoRecording;
         handsFree.Begin = BeginHandsFreeTurn;
-        handsFree.Finish = EndDictation;
+        handsFree.Finish = () => { EndDictation(); if (oneTurn) StopHandsFree(null); };
         handsFree.Abandon = AbandonHandsFreeTurn;
         handsFree.SpeechBegan = conversation.SpeechBegan;
         handsFree.Trim = () => recorder.KeepLast(1.2);
@@ -373,7 +375,7 @@ sealed class CapsayApp
         List<string> Vocabulary() => [.. settings.VocabularyTerms, settings.AssistantName];
         wake.Name = () => settings.AssistantName;
         wake.MayListen = () => speechReady && phase == Phase.Idle && !handsFree.IsOn && !conversation.IsSpeaking
-            && conversation.Current is ConversationModel.Status.Ready && DateTime.Now > conversation.QuietUntil && !screenAsleep;
+            && conversation.Current is ConversationModel.Status.Ready or ConversationModel.Status.Confirming && DateTime.Now > conversation.QuietUntil && !screenAsleep;
         wake.Transcribe = samples => pipeline.Listen(samples, Vocabulary());
         wake.OnWake = Called;
         interrupter.IsSpeaking = () => conversation.IsSpeaking && handsFree.IsOn;
@@ -389,19 +391,39 @@ sealed class CapsayApp
         Interrupt();
     }
 
-    /// Someone said the name.
+    /// Someone said the name. It buys one request: the next one needs the name again.
     async void Called(string rest)
     {
         if (phase != Phase.Idle || handsFree.IsOn) return;
-        startedByName = !conversation.IsOpen;
+        if (!conversation.IsOpen) startedByName = true;
         System.Media.SystemSounds.Asterisk.Play();
         EnterConversation();
-        conversation.HandsFree = true;
-        handsFree.IdleLimit = 12;
-        handsFree.Start();
-        if (rest.Length == 0) return;
+        CloseWhenQuiet(++nameCalls);
+        if (rest.Length == 0)
+        {
+            oneTurn = true;
+            conversation.HandsFree = true;
+            handsFree.IdleLimit = 8;
+            handsFree.Start();
+            return;
+        }
         var text = settings.BypassCleanup ? rest : await pipeline.Polish(rest);
         if (conversation.IsOpen) conversation.Hear(text, rest);
+    }
+
+    /// A panel the name opened closes by itself after a quiet minute, so follow-ups still have the context.
+    async void CloseWhenQuiet(int call)
+    {
+        while (call == nameCalls)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(60));
+            if (call != nameCalls || !startedByName || !conversation.IsOpen) return;
+            if (phase == Phase.Idle && !handsFree.IsOn && conversation.Current is ConversationModel.Status.Ready && !conversation.IsSpeaking)
+            {
+                ExitConversation();
+                return;
+            }
+        }
     }
 
     // Hands-free
@@ -430,6 +452,7 @@ sealed class CapsayApp
     {
         if (!handsFree.IsOn) return;
         handsFree.Stop();
+        oneTurn = false;
         conversation.HandsFree = false;
         if (notice != null) hud.ShowNotice(notice);
         RefreshStatus();
@@ -437,7 +460,7 @@ sealed class CapsayApp
 
     void HandsFreeWentQuiet()
     {
-        if (startedByName) { ExitConversation(); return; } // back to waiting for the name
+        if (oneTurn) { StopHandsFree(null); return; } // back to waiting for the name
         StopHandsFree(handsFree.IdleLimit > 60 ? "Hands-free off: nothing heard for 2 minutes" : null);
     }
 
