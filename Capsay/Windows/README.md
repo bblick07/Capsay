@@ -37,7 +37,7 @@ Ask AI, PC Control and screen reading use one model, Qwen3-VL 4B (the Mac's Spee
 
 Settings live in `%APPDATA%\Capsay\settings.json`, memory in `%APPDATA%\Capsay\memory.txt`, models in `%LOCALAPPDATA%\Capsay\Models`, the log in `%LOCALAPPDATA%\Capsay\capsay.log`.
 
-## Matches Mac 2.2.1, except
+## Matches the Mac version, except
 
 - Speed only (Qwen3-VL 4B); the Mac's Skills choice (8B) isn't ported.
 - Calendar and mail use classic Outlook; Siri, Messages and Siri Suggestions events have no Windows equivalent.

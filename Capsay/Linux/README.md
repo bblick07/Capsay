@@ -37,7 +37,7 @@ This makes `../build/Capsay-Linux.tar.gz`: the `capsay` program (self-contained,
 
 Settings live in `~/.config/Capsay/settings.json`, memory in `~/.config/Capsay/memory.txt`, models in `~/.local/share/Capsay/Models`, the log in `~/.local/share/Capsay/capsay.log`.
 
-## Matches Windows 2.2.0, except
+## Matches Windows, except
 
 - Clicking at a point and screen pictures need an X11 session. On Wayland, controls are pressed through AT-SPI instead.
 - Texting, calling, calendar and mail aren't available.
