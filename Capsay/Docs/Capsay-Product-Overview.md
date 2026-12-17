@@ -188,6 +188,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
   - `scripts/make-dmg.sh` makes the 200 MB DMG with Ollama included.
 - **Signing:** with a local certificate, so permissions survive rebuilds. Selling it would need an Apple Developer account ($99 a year) and notarization, so people don't have to click "Open Anyway". Apps that control the Mac this way can't go in the Mac App Store.
 - **Windows:** a separate port exists in `Windows/` for Windows 10 and 11: Caps Lock dictation, Ask AI, hands-free, wake word and PC Control. It uses ONNX speech, llama.cpp and UI Automation. **Windows 2.0.0** matches Mac 2.2.1 except the Skills (8B) choice: screen tasks with the overlay, takeover and steering; screen questions with pictures; tap Caps Lock for capitals; look-ups that close their tab; 12-message memory and app order; chunked cleanup of long dictations; corrections ("actually…"); Enter confirms. It uses Qwen3-VL 4B only, and Settings > Models takes a path for each model (speech folder, cleanup GGUF, AI GGUF or Ollama name, vision projector, downloads folder). **Windows 2.1.0** follows tester feedback: the chat is a thin column of bubbles with round icon buttons (no card, scroll bar or bottom bar); tasks draw their own cursor and a softer glow with round Pause and Stop buttons top right; moving your mouse no longer pauses a task; Capsay can't click its own windows; and **Check for updates** in the tray menu installs new versions (only when asked).
+- **Linux:** **Linux 1.0.0** in `Linux/` matches Windows 2.1.0 on 64-bit Linux desktops (Ubuntu 22.04+, Fedora, Debian, Arch). It shares the Windows code file for file; the Linux parts read keyboards through evdev and type through a uinput virtual keyboard (so Caps Lock works on X11 and Wayland), read and press controls through AT-SPI, draw its windows with Avalonia, and record through PipeWire or PulseAudio. Clicking at a point and screen pictures need an X11 session. `install.sh` sets up packages, keyboard access and accessibility. It hasn't run on a Linux PC yet.
 
 ## 10. Licenses
 
@@ -240,3 +241,4 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 2.4.0 | **Check for Updates** in the menu: downloads the new version from GitHub and restarts, only when asked |
 
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
+| Linux 1.0.0 | First Linux port, matching Windows 2.1.0: evdev keys, AT-SPI controls, Avalonia windows, install.sh, Check for Updates |

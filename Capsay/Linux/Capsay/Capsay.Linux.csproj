@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <AssemblyName>capsay</AssemblyName>
+    <RootNamespace>Capsay</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DebugType>none</DebugType>
+    <Version>1.0.0</Version>
+    <Product>Capsay</Product>
+    <NoWarn>CA1416</NoWarn>
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
+  </ItemGroup>
+  <!-- Everything that isn't tied to Windows is shared with the Windows port, file for file. -->
+  <ItemGroup>
+    <Compile Include="../../Windows/Capsay/**/*.cs" Exclude="../../Windows/Capsay/bin/**;../../Windows/Capsay/obj/**" LinkBase="Shared" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Resources/capsay-atspi.py" Link="helper/capsay-atspi.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Resources/capsay.png" Link="capsay.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../Windows/Capsay/Resources/words.txt" Link="Resources/words.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- The Windows versions of these are replaced by the files in this folder. -->
+  <ItemGroup>
+    <Compile Remove="../../Windows/Capsay/GlobalUsings.cs" />
+    <Compile Remove="../../Windows/Capsay/Program.cs" />
+    <Compile Remove="../../Windows/Capsay/App/CapsayApp.cs" />
+    <Compile Remove="../../Windows/Capsay/Support/Native.cs" />
+    <Compile Remove="../../Windows/Capsay/Support/Updater.cs" />
+    <Compile Remove="../../Windows/Capsay/Input/InputInjector.cs" />
+    <Compile Remove="../../Windows/Capsay/Input/KeyMonitor.cs" />
+    <Compile Remove="../../Windows/Capsay/Input/PasteManager.cs" />
+    <Compile Remove="../../Windows/Capsay/Input/SmartSpace.cs" />
+    <Compile Remove="../../Windows/Capsay/Audio/AudioRecorder.cs" />
+    <Compile Remove="../../Windows/Capsay/Conversation/ReplySpeaker.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/UiaScanner.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/ScreenGrab.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/ForegroundApp.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/AppWatcher.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/PageReader.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/SystemControl.cs" />
+    <Compile Remove="../../Windows/Capsay/PcControl/ActionExecutor.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/Theme.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/ConversationPanel.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/FloatingHud.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/TaskOverlay.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/SettingsWindow.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/OwnWindows.cs" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,8 @@
 using System.Diagnostics;
+#if !LINUX
 using System.Management;
 using Windows.Devices.Radios;
+#endif
 
 namespace Capsay;
 
@@ -81,8 +83,13 @@ sealed class DirectControls
                     return new Reply($"Opened {Path.GetFileName(path)}");
                 }
                 // Anything that might run something is only shown.
+#if LINUX
+                LinuxDevices.ShowInFolder(path);
+                return new Reply($"Showing {Path.GetFileName(path)} in Files");
+#else
                 Process.Start("explorer.exe", $"/select,\"{path}\"");
                 return new Reply($"Showing {Path.GetFileName(path)} in File Explorer");
+#endif
             }
 
             case DirectRequest.Mail m:
@@ -90,11 +97,16 @@ sealed class DirectControls
 
             case DirectRequest.Call c:
             {
+#if LINUX
+                await Task.CompletedTask;
+                throw new SayException("Calling isn't available on Linux.");
+#else
                 var person = await Task.Run(() => Outlook.FindNumber(c.Name), token);
                 if (!await Confirm($"Call {person.name} ({Tail(person.number)})?", new(["call", "dial"], c.Name))) throw new SayException("Not called.");
                 try { Process.Start(new ProcessStartInfo("tel:" + person.number) { UseShellExecute = true }); }
                 catch { throw new SayException("This PC can't place calls. Set up Phone Link first."); }
                 return new Reply($"Calling {person.name}. Phone Link may ask you to click Call.");
+#endif
             }
             case DirectRequest.Directions d:
                 Process.Start(new ProcessStartInfo("https://www.google.com/maps/dir/?api=1&destination=" + Uri.EscapeDataString(d.Place)) { UseShellExecute = true });
@@ -114,8 +126,13 @@ sealed class DirectControls
                 return new Reply(Battery(), IsAction: false);
             case DirectRequest.Storage:
             {
+#if LINUX
+                var drive = new DriveInfo(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+                return new Reply($"{drive.AvailableFreeSpace / 1_000_000_000} GB free of {drive.TotalSize / 1_000_000_000} GB on your home drive.", IsAction: false);
+#else
                 var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!);
                 return new Reply($"{drive.AvailableFreeSpace / 1_000_000_000} GB free of {drive.TotalSize / 1_000_000_000} GB on {drive.Name.TrimEnd('\\')}.", IsAction: false);
+#endif
             }
             case DirectRequest.Wifi w:
                 if (!w.On && !await Confirm("Turn off Wi-Fi? Calls and downloads will stop.", new(["turn it off", "turn off"], "wifi"))) throw new SayException("Wi-Fi is still on.");
@@ -137,6 +154,11 @@ sealed class DirectControls
 
     static string Tail(string number) => number.Length > 4 ? "…" + number[^4..] : number;
 
+#if LINUX
+    static string Battery() => LinuxDevices.Battery();
+    static Task SetRadio(RadioKind kind, bool on, string name) => LinuxDevices.SetRadio(kind == RadioKind.WiFi, on, name);
+    static string SetBrightness(int? value, int step) => LinuxDevices.SetBrightness(value, step);
+#else
     static string Battery()
     {
         var status = System.Windows.Forms.SystemInformation.PowerStatus;
@@ -179,6 +201,7 @@ sealed class DirectControls
         catch { }
         throw new SayException("This screen's brightness can't be set from Windows. Use the monitor's own buttons.");
     }
+#endif
 }
 
 /// Finds files by name in the user's own folders, most recently changed first.
@@ -192,6 +215,9 @@ static class FileSearch
             Environment.GetFolderPath(Environment.SpecialFolder.Desktop), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
             Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), Path.Combine(home, "OneDrive"),
+#if LINUX
+            LinuxPaths.Documents,
+#endif
         ];
         var options = new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System, MaxRecursionDepth = 6 };
         var clock = Stopwatch.StartNew();
@@ -204,7 +230,7 @@ static class FileSearch
                 foreach (var path in Directory.EnumerateFileSystemEntries(root, "*", options))
                 {
                     if (clock.Elapsed > TimeSpan.FromSeconds(6) || hits.Count > 400) break;
-                    if (path.Contains("\\node_modules\\") || path.Contains("\\.") || path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (path.Contains("\\node_modules\\") || path.Contains("\\.") || path.Contains("/node_modules/") || path.Contains("/.") || path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
                     var name = Text.Normalize(Path.GetFileName(path));
                     if (!words.All(w => name.Contains(w)) || !seen.Add(path)) continue;
                     DateTime used;
@@ -218,6 +244,17 @@ static class FileSearch
     }
 }
 
+#if LINUX
+/// Calendar, mail and contacts have no one interface on Linux yet.
+static class Outlook
+{
+    static SayException None => new("Calendar, mail and contacts aren't available on Linux yet.");
+    public static string Agenda(DirectRequest.Span span) => throw None;
+    public static void AddEvent(string title, DateTime start, int minutes) => throw None;
+    public static string Unread(string? from) => throw None;
+    public static (string name, string number) FindNumber(string spoken) => throw None;
+}
+#else
 /// Classic Outlook's calendar, mail and contacts, through its COM interface. New Outlook and
 /// Windows Mail have no interface other apps can use.
 static class Outlook
@@ -328,3 +365,4 @@ static class Outlook
         return (matches[0].name, clean);
     }
 }
+#endif

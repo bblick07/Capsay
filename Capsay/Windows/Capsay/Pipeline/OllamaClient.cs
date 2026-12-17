@@ -27,10 +27,14 @@ static class OllamaClient
     {
         get
         {
+#if LINUX
+            return Sh.Which("ollama") ?? (File.Exists("/usr/local/bin/ollama") ? "/usr/local/bin/ollama" : null);
+#else
             var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama");
             foreach (var path in new[] { Path.Combine(local, "ollama.exe"), @"C:\Program Files\Ollama\ollama.exe" })
                 if (File.Exists(path)) return path;
             return null;
+#endif
         }
     }
 
@@ -38,8 +42,12 @@ static class OllamaClient
     {
         get
         {
+#if LINUX
+            return null; // the installer runs Ollama as a service
+#else
             var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama app.exe");
             return File.Exists(local) ? local : null;
+#endif
         }
     }
 

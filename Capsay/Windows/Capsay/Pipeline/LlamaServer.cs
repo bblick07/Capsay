@@ -13,7 +13,11 @@ namespace Capsay;
 /// It is tied to Capsay with a job object, so it can never outlive it.
 sealed class LlamaServer : IDisposable
 {
+#if LINUX
+    static string Executable => Path.Combine(Paths.AppDir, "llama", "llama-server");
+#else
     static string Executable => Path.Combine(Paths.AppDir, "llama", "llama-server.exe");
+#endif
 
     readonly Process process;
     readonly HttpClient http;
@@ -28,7 +32,7 @@ sealed class LlamaServer : IDisposable
 
     public static async Task<LlamaServer> Start(string model, CancellationToken token)
     {
-        if (!File.Exists(Executable)) throw new SayException("llama-server.exe is missing from the Capsay folder. Reinstall Capsay.");
+        if (!File.Exists(Executable)) throw new SayException($"{Path.GetFileName(Executable)} is missing from the Capsay folder. Reinstall Capsay.");
         if (!HasCppRuntime) throw new SayException("Cleanup needs Microsoft's Visual C++ runtime. Run vc_redist.x64.exe from the Capsay folder (or get it from aka.ms/vs/17/release/vc_redist.x64.exe), then restart Capsay.");
         // The GPU first; plain CPU if this PC has no working Vulkan driver.
         foreach (var gpu in new[] { true, false })
@@ -39,6 +43,9 @@ sealed class LlamaServer : IDisposable
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 WorkingDirectory = Path.GetDirectoryName(Executable)!,
             };
+#if LINUX
+            start.Environment["LD_LIBRARY_PATH"] = Path.GetDirectoryName(Executable)!; // its own libraries, next to it
+#endif
             foreach (var arg in new[] { "-m", model, "--host", "127.0.0.1", "--port", port.ToString(), "-c", "2048", "-np", "1",
                          "-ngl", gpu ? "99" : "0", "--no-webui", "--log-disable" })
                 start.ArgumentList.Add(arg);
@@ -98,9 +105,13 @@ sealed class LlamaServer : IDisposable
     {
         get
         {
+#if LINUX
+            return true;
+#else
             var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
             return new[] { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" }
                 .All(f => File.Exists(Path.Combine(system, f)) || File.Exists(Path.Combine(Path.GetDirectoryName(Executable)!, f)));
+#endif
         }
     }
 
@@ -121,6 +132,22 @@ sealed class LlamaServer : IDisposable
     }
 }
 
+#if LINUX
+/// Closes every child process when Capsay exits. Each child also watches Capsay and stops if it vanishes.
+static class Job
+{
+    static readonly List<Process> Children = [];
+
+    static Job() => AppDomain.CurrentDomain.ProcessExit += (_, _) => { lock (Children) foreach (var p in Children) try { if (!p.HasExited) p.Kill(true); } catch { } };
+
+    public static void Add(Process process)
+    {
+        lock (Children) Children.Add(process);
+        // A watcher, so a crash (where ProcessExit never runs) doesn't leave the model running.
+        Sh.Launch("sh", "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 2; done; kill \"$2\" 2>/dev/null", "sh", Environment.ProcessId.ToString(), process.Id.ToString());
+    }
+}
+#else
 /// A Windows job object that closes every child process when Capsay exits, even if it crashes.
 static class Job
 {
@@ -148,3 +175,4 @@ static class Job
         try { AssignProcessToJobObject(Handle.Value, process.Handle); } catch { }
     }
 }
+#endif

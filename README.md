@@ -10,6 +10,7 @@
 <p align="center">
   <img alt="macOS 15+ on Apple Silicon" src="https://img.shields.io/badge/macOS-15%2B%20·%20Apple%20Silicon-000000?logo=apple&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20·%2011-0078D4?logo=windows&logoColor=white">
+  <img alt="Linux x86-64" src="https://img.shields.io/badge/Linux-Ubuntu%20·%20Fedora%20·%20Arch-E95420?logo=linux&logoColor=white">
   <img alt="Runs offline" src="https://img.shields.io/badge/runs-100%25%20offline-2ea44f">
   <img alt="No account or subscription" src="https://img.shields.io/badge/no%20account-no%20subscription-f5a623">
 </p>
@@ -19,6 +20,7 @@
   <a href="#features">Features</a> ·
   <a href="#install-on-mac">Mac</a> ·
   <a href="#install-on-windows">Windows</a> ·
+  <a href="#install-on-linux">Linux</a> ·
   <a href="#project-layout">Code</a> ·
   <a href="#credits">Credits</a> ·
   <a href="#license-and-disclaimer">License</a>
@@ -44,6 +46,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 |---|---|---|---|
 | **Mac** | 2.4.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v2.4.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
 | **Windows** | 2.1.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v2.1.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Linux** | 1.0.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v1.0.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
@@ -74,9 +77,24 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 If dictation says the microphone is blocked, go to Windows **Settings → Privacy & security → Microphone** and turn on **"Let desktop apps access your microphone"**.
 
+## Install on Linux
+
+1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v1.0.0) and extract it somewhere permanent, such as your home folder:
+   ```bash
+   tar -xzf Capsay-Linux.tar.gz
+   ```
+2. Run the installer once. It asks for your password, installs the few packages Capsay uses, lets it read the keyboard, turns on accessibility, offers to install Ollama, and adds Capsay to your apps:
+   ```bash
+   cd Capsay && ./install.sh
+   ```
+3. Log out and back in once, so the keyboard permission applies.
+4. Open **Capsay** from your apps. Its keycap icon appears in the top bar, and Settings opens the first time to show download progress.
+
+Everything works on X11. On a Wayland session, Capsay presses buttons through accessibility, but clicking at a spot and showing the AI a picture of the screen need X11 (choose **Ubuntu on Xorg** at the login screen). Updates: **Check for Updates** in the tray menu.
+
 ## Controls
 
-| Do this | Mac | Windows |
+| Do this | Mac | Windows and Linux |
 |---|---|---|
 | Type with your voice | Hold **Caps Lock**, talk, release | Hold **Caps Lock**, talk, release |
 | Open the AI chat | **Shift + Caps Lock** | **Shift + Caps Lock** |
@@ -113,6 +131,7 @@ The source is here to read. See [License and disclaimer](#license-and-disclaimer
 |---|---|
 | [`Capsay/Sources`](Capsay/Sources) | The Mac app (Swift) |
 | [`Capsay/Windows`](Capsay/Windows) | The Windows port (C# / .NET 9, WPF) |
+| [`Capsay/Linux`](Capsay/Linux) | The Linux port (shares the Windows code; Avalonia, AT-SPI, evdev) |
 | [`Capsay/scripts`](Capsay/scripts) | Build, packaging and test scripts |
 | [`Capsay/Docs`](Capsay/Docs) | [Full product overview](Capsay/Docs/Capsay-Product-Overview.md) and update notes |
 | [`Capsay/Resources/Licenses`](Capsay/Resources/Licenses) | License texts and model credits |
@@ -128,11 +147,11 @@ Capsay runs these models on your computer. None of them are included in this rep
 | S1-mini | Dictation cleanup | Superwhisper | Apache 2.0 + naming term |
 | Qwen3-VL 4B / 8B Instruct | AI chat, commands, screen tasks | Qwen team, Alibaba Cloud | Apache 2.0 |
 
-Built with [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://ollama.com), [FluidAudio](https://github.com/FluidInference/FluidAudio), [WhisperKit](https://github.com/argmaxinc/WhisperKit), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai) and [NAudio](https://github.com/naudio/NAudio). Full license texts are in [`Capsay/Resources/Licenses`](Capsay/Resources/Licenses) and [`Capsay/Windows/Licenses`](Capsay/Windows/Licenses).
+Built with [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://ollama.com), [Avalonia](https://avaloniaui.net), [SkiaSharp](https://github.com/mono/SkiaSharp), [FluidAudio](https://github.com/FluidInference/FluidAudio), [WhisperKit](https://github.com/argmaxinc/WhisperKit), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai) and [NAudio](https://github.com/naudio/NAudio). Full license texts are in [`Capsay/Resources/Licenses`](Capsay/Resources/Licenses) and [`Capsay/Windows/Licenses`](Capsay/Windows/Licenses).
 
 ## Reporting problems
 
-The Windows version is new and hasn't been widely tested yet. If something goes wrong, [open an issue](https://github.com/bblick07/Capsay/issues) with what you were doing. On Windows, attach the log at `%LOCALAPPDATA%\Capsay\capsay.log`.
+The Windows and Linux versions are new and haven't been widely tested yet. If something goes wrong, [open an issue](https://github.com/bblick07/Capsay/issues) with what you were doing. On Windows, attach the log at `%LOCALAPPDATA%\Capsay\capsay.log`.
 
 ## Contributors
 

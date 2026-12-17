@@ -17,3 +17,7 @@ Capsay/Windows/Capsay/obj/
 
 # Local notes for Claude Code
 CLAUDE.md
+Capsay/Linux/vendor/
+Capsay/Linux/publish/
+Capsay/Linux/Capsay/bin/
+Capsay/Linux/Capsay/obj/

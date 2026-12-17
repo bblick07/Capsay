@@ -1,0 +1,360 @@
+using System.Diagnostics;
+
+namespace Capsay;
+
+/// Runs validated steps one at a time, checking each against what is on screen at that moment.
+/// Lives on the UI thread; accessibility work is sent to the thread pool.
+sealed class ActionExecutor
+{
+    /// Shows the question in the panel; returns true only for Confirm or a spoken yes.
+    public Func<string, SpokenAnswer.Topic, Task<bool>> Confirm = (_, _) => Task.FromResult(false);
+    public Func<string, CancellationToken, Task<string>> Remind = (t, _) => Task.FromResult(t);
+    /// Lets clicks pass through the panel while the pointer is being driven.
+    public Action<bool> SetPanelClickThrough = _ => { };
+    /// Set while a task runs: the job the person asked for. Only clicks that spend money, delete,
+    /// sign out or send something not asked for then stop to ask.
+    public string? TaskGoal;
+
+    static readonly Dictionary<string, string> Sites = new()
+    {
+        ["youtube"] = "https://www.youtube.com", ["gmail"] = "https://mail.google.com", ["google"] = "https://www.google.com",
+        ["github"] = "https://github.com", ["netflix"] = "https://www.netflix.com", ["reddit"] = "https://www.reddit.com",
+        ["twitter"] = "https://x.com", ["x"] = "https://x.com", ["instagram"] = "https://www.instagram.com", ["facebook"] = "https://www.facebook.com",
+        ["amazon"] = "https://www.amazon.com", ["wikipedia"] = "https://www.wikipedia.org", ["linkedin"] = "https://www.linkedin.com",
+        ["tiktok"] = "https://www.tiktok.com", ["twitch"] = "https://www.twitch.tv", ["googledrive"] = "https://drive.google.com",
+        ["googledocs"] = "https://docs.google.com", ["googlemaps"] = "https://maps.google.com", ["chatgpt"] = "https://chatgpt.com",
+        ["outlookcom"] = "https://outlook.live.com", ["hotmail"] = "https://outlook.live.com",
+    };
+
+    public async Task<string> Run(PcAction action, CancellationToken token)
+    {
+        switch (action)
+        {
+            case PcAction.OpenApp open: return await OpenApp(open.Name, token);
+            case PcAction.Browse browse: return await Browse(browse.Url, browse.Label, token);
+            case PcAction.Click click: return await Click(click.Label, token);
+            case PcAction.TypeText type:
+                await Approve(action, "", token);
+                await InputInjector.Type(type.Text, token);
+                return $"Typed \"{Text.Brief(type.Text)}\"";
+            case PcAction.Press press:
+                await Approve(action, "", token);
+                if (!InputInjector.Press(press.Shortcut)) throw new SayException($"I couldn't press {press.Shortcut.Label}.");
+                return $"Pressed {press.Shortcut.Label}";
+            case PcAction.Message:
+                throw new SayException("Texting isn't available on Linux: there's no messages app I can check before sending.");
+            case PcAction.System system:
+                if (system.Command is SystemCommand.Reminder r) return await Remind(r.Text, token);
+                var front = ForegroundApp.Current();
+                if (ActionPolicy.Decide(action, new ActionContext()) is ActionPolicy.Verdict.Confirm ask)
+                {
+                    if (!await Confirm(ask.Question, action.TopicFor(""))) throw new SayException("Cancelled");
+                    token.ThrowIfCancellationRequested();
+                }
+                return await SystemControl.Run(system.Command, front, token);
+        }
+        throw new SayException("I can't do that.");
+    }
+
+    // Apps and pages
+
+    async Task<string> OpenApp(string name, CancellationToken token)
+    {
+        if (AppFinder.Running(name) is { } running && AppFinder.WindowOf(running.Id) is var hWnd && hWnd != IntPtr.Zero)
+        {
+            var shown = AppFinder.DisplayName(running);
+            BringToFront(hWnd);
+            await ForegroundApp.WaitUntilInFront(f => f.Pid == running.Id, token);
+            return $"Switched to {shown}";
+        }
+        var app = AppFinder.Installed(name);
+        if (app == null)
+        {
+            // "Open YouTube": the model sometimes takes a site for an app.
+            if (Sites.TryGetValue(Text.Key(name), out var site)) return await Browse(new Uri(site), name, token);
+            throw new SayException($"I couldn't find an app called {name}.");
+        }
+        var before = Native.GetForegroundWindow();
+        AppFinder.Launch(app);
+        await ForegroundApp.WaitUntilInFront(f => f.Window != before && !f.IsSelf && f.Process is not ("gnome-shell" or "plasmashell") || Text.Key(f.Name).Contains(Text.Key(app.Name)), token);
+        return $"Opened {app.Name}";
+    }
+
+    /// Asks the window manager to bring a window forward. Wayland doesn't let one app raise
+    /// another, so there it opens the app again, which brings its window up.
+    public static void BringToFront(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return;
+        if (X11.Available) { X11.Activate((nuint)hWnd); return; }
+        var process = ForegroundApp.ProcessName((int)hWnd);
+        if (AppFinder.Installed(ForegroundApp.Friendly(process)) is { } app) try { AppFinder.Launch(app); } catch { }
+    }
+
+    /// Opens in the default browser, so it works whichever browser a person uses.
+    async Task<string> Browse(Uri url, string label, CancellationToken token)
+    {
+        var before = Native.GetForegroundWindow();
+        try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+        catch { throw new SayException("No web browser is set up on this computer."); }
+        await ForegroundApp.WaitUntilInFront(f => f.IsBrowser && (f.Window != before || true), token);
+        var browser = ForegroundApp.Current();
+        return browser != null && browser.IsBrowser ? $"Opened {label} in {browser.Name}" : $"Opened {label}";
+    }
+
+    // Reading
+
+    /// Text of the front window. Refuses system prompts, password managers and Capsay itself.
+    public async Task<PageReader.Page> ReadFront(CancellationToken token)
+    {
+        // The app the person was in, even if Capsay's panel has just taken focus.
+        var app = AppWatcher.ForReading ?? throw new SayException("No app is in front.");
+        if (app.IsSelf) throw new SayException("Click the window you want me to read first.");
+        if (ActionPolicy.OffLimits.Contains(app.Process) || ActionPolicy.Sensitive.Contains(app.Process))
+            throw new SayException($"I don't read {app.Name}.");
+        PageReader.Page? page = null;
+        for (int i = 0; i < (app.IsChromium ? 10 : 2); i++)
+        {
+            token.ThrowIfCancellationRequested();
+            page = await Task.Run(() => PageReader.Read(app.Window), token);
+            if (page != null && (!app.IsBrowser || page.Text.Length > 200)) return page;
+            await Task.Delay(300, token);
+        }
+        return page ?? throw new SayException($"I couldn't read any text in {app.Name}.");
+    }
+
+    /// Searches Google and waits for that search's own results page to be readable.
+    public async Task<PageReader.Page> LookUp(string words, CancellationToken token)
+    {
+        if (PcAction.Browsing(null, words, "google") is not PcAction.Browse search) throw new SayException("No web browser is set up on this computer.");
+        // Where the person was, to go back there once the answer is read.
+        var before = AppWatcher.ForReading;
+        await Browse(search.Url, search.Label, token);
+        var app = Front();
+        try
+        {
+            int last = 0;
+            for (int i = 0; i < 26; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                await Task.Delay(350, token);
+                var page = await Task.Run(() => PageReader.Read(app.Window), token);
+                if (page == null || page.Text.Length <= 300) continue;
+                // The address bar may not be readable; the page title then has to do.
+                if (page.Url.Length > 0 && !IsResults(page.Url, words)) continue;
+                if (page.Text.Length == last) return page; // stopped growing: it has loaded
+                last = page.Text.Length;
+            }
+            throw new SayException("I opened a Google search but couldn't read the results.");
+        }
+        finally { _ = CloseSearch(words, app, before); } // the search tab is only for reading the answer
+    }
+
+    /// Closes the search tab Capsay opened, only if it is still the tab in front (the person may
+    /// have clicked a result or switched tabs; then it is theirs), and goes back to the app they were in.
+    static async Task CloseSearch(string words, ForegroundApp browser, ForegroundApp? before)
+    {
+        try
+        {
+            if (ForegroundApp.Current()?.Window != browser.Window) return;
+            var page = await Task.Run(() => PageReader.Read(browser.Window));
+            if (page == null || !IsResults(page.Url, words) || Shortcut.Parse(["ctrl", "w"]) is not { } close) return;
+            InputInjector.Press(close);
+            if (before != null && before.Pid != browser.Pid && Native.IsWindow(before.Window))
+            {
+                await Task.Delay(120);
+                BringToFront(before.Window);
+            }
+        }
+        catch (Exception e) { Log.Error("closing the search tab: " + e.Message); }
+    }
+
+    /// The tab in front is this search, not whatever was open before.
+    public static bool IsResults(string url, string words)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return false;
+        if (!(u.Host == "google.com" || u.Host.EndsWith(".google.com")) || u.AbsolutePath != "/search") return false;
+        var q = System.Web.HttpUtility.ParseQueryString(u.Query)["q"];
+        return q != null && Text.Normalize(q) == Text.Normalize(words);
+    }
+
+    // Checking
+
+    static ForegroundApp Front() => ForegroundApp.Current() ?? throw new SayException("No app is in front.");
+
+    async Task<ActionContext> Context(ForegroundApp app, string elementText)
+    {
+        var focus = await Task.Run(UiaScanner.FocusNow);
+        return new ActionContext
+        {
+            Process = app.Process, AppName = app.Name, IsBrowser = app.IsBrowser || app.IsChromium,
+            FocusedRole = focus.Role, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal,
+        };
+    }
+
+    /// Applies the policy now, and makes sure nothing changed while the question was up.
+    async Task<ActionContext> Approve(PcAction action, string elementText, CancellationToken token)
+    {
+        var app = Front();
+        if (app.IsSelf) throw new SayException("Click the app you want first: Capsay's panel is in front.");
+        var before = await Context(app, elementText);
+        switch (ActionPolicy.Decide(action, before))
+        {
+            case ActionPolicy.Verdict.Refuse refuse: throw new SayException(refuse.Why);
+            case ActionPolicy.Verdict.Confirm confirm:
+                if (!await Confirm(confirm.Question, action.TopicFor(before.AppName))) throw new SayException("Cancelled");
+                var after = await Context(Front(), elementText);
+                if (after.Process != before.Process || after.FocusedIsSecure != before.FocusedIsSecure
+                    || ActionPolicy.Decide(action, after) is ActionPolicy.Verdict.Refuse) throw new SayException("You switched apps, so I stopped.");
+                break;
+        }
+        token.ThrowIfCancellationRequested();
+        if (Front().Pid != app.Pid) throw new SayException("You switched apps, so I stopped.");
+        return before;
+    }
+
+    // Clicking
+
+    async Task<string> Click(string label, CancellationToken token)
+    {
+        var app = Front();
+        // Refuse off-limits apps before reading anything from them.
+        if (ActionPolicy.Decide(new PcAction.Click(label), new ActionContext { Process = app.Process }) is ActionPolicy.Verdict.Refuse refuse) throw new SayException(refuse.Why);
+        if (app.IsSelf) throw new SayException("Click the app you want first: Capsay's panel is in front.");
+
+        UiaScanner.Match? match = null;
+        var clock = Stopwatch.StartNew();
+        var limit = TimeSpan.FromSeconds(app.IsChromium ? 5 : 1.5); // pages and web trees take a moment to appear
+        int tries = 0;
+        while (match == null && (tries == 0 || clock.Elapsed < limit))
+        {
+            token.ThrowIfCancellationRequested();
+            var result = await Task.Run(() => UiaScanner.Find(label, app.Window), token);
+            // Until the page has appeared, a match can only be one of the browser's own buttons.
+            match = app.IsBrowser && !result.sawWeb && clock.Elapsed < limit ? null : result.match;
+            tries++;
+            if (match == null) await Task.Delay(250, token);
+        }
+        if (match == null) throw new NotFoundException(label, app.Name);
+
+        await Approve(new PcAction.Click(label), match.IsVideo ? "" : match.Text, token);
+        // The page may have shifted while a question was up: the element must still be there and still say the same.
+        var target = (await Task.Run(() => UiaScanner.Find(label, app.Window), token)).match;
+        if (target == null || target.Text != match.Text) throw new SayException("That moved, so I stopped.");
+
+        var done = $"Clicked \"{Text.Brief(target.Display)}\"";
+        await ShowCursor(target.Box);
+        if (!ActionPolicy.IsTextRole(target.Role) && await Task.Run(() => UiaScanner.Invoke(target.Element), token)) return done;
+        await PointerClick(target, app, token);
+        return done;
+    }
+
+    static Task ShowCursor(System.Windows.Rect box) =>
+        box.Width >= 1 && box.Height >= 1 ? InputInjector.ShowCursorAt((int)(box.X + box.Width / 2), (int)(box.Y + box.Height / 2)) : Task.CompletedTask;
+
+    // Task steps
+
+    /// Clicks a control the task loop picked from the screen, under the same rules as a spoken click.
+    public async Task<string> Press(UiaScanner.TaskNode node, ForegroundApp app, CancellationToken token)
+    {
+        var label = node.Labels.FirstOrDefault() ?? "";
+        if (ActionPolicy.Decide(new PcAction.Click(label), new ActionContext { Process = app.Process }) is ActionPolicy.Verdict.Refuse refuse) throw new SayException(refuse.Why);
+        await Approve(new PcAction.Click(label), string.Join(" | ", node.Labels), token);
+        var done = $"Clicked \"{Text.Brief(label)}\"";
+        // Pressed directly where that works (the real pointer never moves; Capsay's cursor shows where).
+        // Chromium pages often ignore it, so they get a real click, and the pointer is put back.
+        await ShowCursor(node.Box);
+        if (node.Element != null && !app.IsChromium && !ActionPolicy.IsTextRole(node.Role) && await Task.Run(() => UiaScanner.Invoke(node.Element), token)) return done;
+        await PointerClick(new UiaScanner.Match(node.Element!, node.Role, string.Join(" | ", node.Labels), label, 0, node.Box), app, token);
+        return done;
+    }
+
+    /// Puts text into a field the task loop picked: focused directly, a native field gets its value
+    /// set in one go and checked, a web field is typed into (pages often ignore a value set from outside).
+    public async Task<string> Fill(UiaScanner.TaskNode node, string text, ForegroundApp app, CancellationToken token)
+    {
+        var name = Text.Brief(node.Labels.FirstOrDefault() ?? "the field");
+        if (node.IsPassword) throw new SayException("I don't type into password fields.");
+        var focused = node.Element != null && await Task.Run(() => UiaScanner.SetFocus(node.Element), token);
+        if (!focused) await Press(node, app, token);
+        await Task.Delay(30, token);
+        await Approve(new PcAction.TypeText(text), "", token); // judged against the field now focused: never a password field
+        if (node.Element != null && !node.InWeb && ActionPolicy.IsTextRole(node.Role) && await Task.Run(() => UiaScanner.SetText(node.Element, text), token))
+            return $"Typed \"{Text.Brief(text)}\" into {name}";
+        // Replace what the field held rather than adding to it.
+        if (!string.IsNullOrEmpty(node.Value) && Shortcut.Parse(["ctrl", "a"]) is { } all) InputInjector.Press(all);
+        await InputInjector.Type(text, token);
+        return $"Typed \"{Text.Brief(text)}\" into {name}";
+    }
+
+    /// Clicks a spot: a word text recognition found, or a point the model picked in the screen
+    /// picture. `label` is what is there, so a "Send" or "Delete" under the point still asks first.
+    public async Task<string> ClickPoint(System.Windows.Point point, string label, ForegroundApp app, CancellationToken token)
+    {
+        await Approve(new PcAction.Click(label), label, token);
+        var p = new Native.POINT { X = (int)point.X, Y = (int)point.Y };
+        SetPanelClickThrough(true);
+        try
+        {
+            await Task.Delay(30, token);
+            if (X11.Available && X11.Pid(X11.At(p.X, p.Y, skipSelf: true)) != app.Pid) throw new SayException("Another window is covering that.");
+            await InputInjector.Click(p.X, p.Y);
+            await Task.Delay(120, token);
+        }
+        finally { SetPanelClickThrough(false); }
+        return label == "that spot" ? "Clicked there" : $"Clicked \"{Text.Brief(label)}\"";
+    }
+
+    public async Task<string> Scroll(bool down, ForegroundApp app, CancellationToken token)
+    {
+        var frame = Native.FrameOf(app.Window);
+        if (frame.Width <= 0) throw new SayException("No app is in front.");
+        SetPanelClickThrough(true);
+        try { await InputInjector.Scroll(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2, down); }
+        finally { SetPanelClickThrough(false); }
+        token.ThrowIfCancellationRequested();
+        return down ? "Scrolled down" : "Scrolled up";
+    }
+
+    async Task PointerClick(UiaScanner.Match target, ForegroundApp app, CancellationToken token)
+    {
+        var box = target.Box;
+        var frame = Native.FrameOf(app.Window);
+        bool Visible(System.Windows.Rect r) => r.Width >= 1 && r.Height >= 1
+            && r.X + r.Width / 2 >= frame.Left && r.X + r.Width / 2 <= frame.Right && r.Y + r.Height / 2 >= frame.Top && r.Y + r.Height / 2 <= frame.Bottom;
+        if (!Visible(box) && target.Element != null)
+        {
+            await Task.Run(() =>
+            {
+                UiaScanner.ScrollIntoView(target.Element);
+            }, token);
+            await Task.Delay(300, token);
+            box = await Task.Run(() => UiaScanner.Bounds(target.Element), token);
+            // Still out of view (web pages often ignore that request): scroll toward it, a screenful at a time.
+            for (int tries = 0; !Visible(box) && tries < 4 && box.Height >= 1; tries++)
+            {
+                SetPanelClickThrough(true);
+                try { await InputInjector.Scroll(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2, box.Y + box.Height / 2 > frame.Bottom); }
+                finally { SetPanelClickThrough(false); }
+                await Task.Delay(150, token);
+                box = await Task.Run(() => UiaScanner.Bounds(target.Element), token);
+                if (box.IsEmpty) break;
+            }
+        }
+        if (!Visible(box)) throw new SayException("That's off screen.");
+        var point = new Native.POINT { X = (int)(box.X + box.Width / 2), Y = (int)(box.Y + box.Height / 2) };
+        // Capsay's own panel may sit on top; let the click through it, never onto it.
+        SetPanelClickThrough(true);
+        try
+        {
+            await Task.Delay(30, token);
+            if (X11.Available && X11.Pid(X11.At(point.X, point.Y, skipSelf: true)) != app.Pid) throw new SayException("Another window is covering that.");
+            if (Front().Pid != app.Pid) throw new SayException("You switched apps, so I stopped.");
+            await InputInjector.Click(point.X, point.Y);
+            await Task.Delay(120, token);
+        }
+        finally { SetPanelClickThrough(false); }
+    }
+}
+
+/// A control named in a step isn't on screen (often it hasn't loaded yet).
+sealed class NotFoundException(string label, string app) : SayException($"I couldn't find \"{label}\" in {app}.");
