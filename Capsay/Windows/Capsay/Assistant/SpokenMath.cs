@@ -7,7 +7,7 @@ namespace Capsay;
 static class SpokenMath
 {
     /// The formula in "graph ... (in Desmos)" and the like, as LaTeX; null when the words aren't that.
-    public static string? Request(string utterance, bool onDesmos = false)
+    public static string? Request(string utterance, bool onDesmos = false, string? last = null)
     {
         var text = Regex.Replace(utterance.Trim(), @"[.!?]+$", "");
         text = Regex.Replace(text, @"(?i)^(?:(?:ok|okay|now|please|hey|and|can you|could you)[,]?\s+)+", "");
@@ -19,7 +19,7 @@ static class SpokenMath
         var lead = Regex.Match(text, $@"(?i)^(?:{verbs})\s+");
         if (!lead.Success) return null;
         var formula = Regex.Replace(text[lead.Length..], @"(?i)^(?:(?:the|a|an)\s+)?(?:(?:function|equation|graph|line|curve)\s+(?:of\s+)?)?", "");
-        return Latex(formula);
+        return Latex(formula, last);
     }
 
     static readonly (string Pattern, string Symbol)[] Words =
@@ -30,36 +30,39 @@ static class SpokenMath
         (@"\b(?:is )?equals?(?: to)?\b", " = "), (@"\bsquared\b|²", " ^ 2 "), (@"\bcubed\b|³", " ^ 3 "),
         (@"\bopen (?:parenthesis|parentheses|paren|bracket)\b", " ( "), (@"\bclosed? (?:parenthesis|parentheses|paren|bracket)\b", " ) "),
         (@"\bsine(?: of)?\b|\bsin of\b", " sin "), (@"\bcosine(?: of)?\b|\bcos of\b", " cos "), (@"\btangent(?: of)?\b|\btan of\b", " tan "),
-        (@"\bnatural log(?:arithm)?(?: of)?\b", " ln "), (@"\blog(?:arithm)?(?: of)?\b", " log "), (@"\babsolute value(?: of)?\b", " abs "),
+        (@"\bnatural log(?:arithm)?(?: of)?\b", " ln "), (@"\blog(?:arithm)?(?: of)?\b", " log "), (@"\babsolute value(?: of)?\b", " abs "), (@"\bderivative(?: of)?\b", " deriv "),
         (@"\bwhy\b", " y "), (@"\bex\b", " x "), (@"\bpie\b|π", " pi "),
         (@"\bzero\b", "0"), (@"\bone\b", "1"), (@"\btwo\b", "2"), (@"\bthree\b", "3"), (@"\b(?:four|fourth)\b", "4"), (@"\b(?:five|fifth)\b", "5"),
         (@"\bsix(?:th)?\b", "6"), (@"\bseven(?:th)?\b", "7"), (@"\beight(?:h)?\b", "8"), (@"\b(?:nine|ninth)\b", "9"), (@"\bten(?:th)?\b", "10"),
     ];
 
-    public static string? Latex(string spoken)
+    /// `last` is what "that" or "it" stands for: the formula graphed before.
+    public static string? Latex(string spoken, string? last = null)
     {
         var s = " " + spoken.ToLowerInvariant().Replace("’", "'") + " ";
         foreach (var (pattern, symbol) in Words) s = Regex.Replace(s, pattern, symbol);
+        var earlier = last == null ? null : Regex.Replace(last, "^y=", "");
+        if (earlier != null) s = Regex.Replace(s, @"\b(?:that|it|this)\b", " § ");
         var tokens = new List<string>();
         foreach (Match m in Regex.Matches(s, @"\d+(?:\.\d+)?|[a-z]+|[-+*/^=()]|\S"))
         {
             var t = m.Value;
-            if (char.IsDigit(t[0]) || "-+*/^=()".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
+            if (char.IsDigit(t[0]) || "-+*/^=()§".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
             // "xy" is x times y; any other word means this isn't a formula.
             else if (t.All(Letters.Contains) && (t.Length == 1 || t.All(c => c is 'x' or 'y'))) tokens.AddRange(t.Select(c => c.ToString()));
             else return null;
         }
         if (tokens.Count == 0) return null;
-        var parser = new Parser(tokens);
+        var parser = new Parser(tokens, earlier);
         var result = parser.Equation();
         // A lone number or letter is more likely a misheard word than something to graph.
         return result != null && parser.Done && result.Length > 1 ? result : null;
     }
 
-    static readonly HashSet<string> Functions = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs"];
+    static readonly HashSet<string> Functions = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs", "deriv"];
     const string Letters = "xyabcmntre";
 
-    sealed class Parser(List<string> tokens)
+    sealed class Parser(List<string> tokens, string? earlier)
     {
         int i;
         public bool Done => i == tokens.Count;
@@ -110,7 +113,7 @@ static class SpokenMath
                     if (Factor() is not { } f) return null;
                     output += "\\cdot " + f;
                 }
-                else if (t == "(" || t == "pi" || Functions.Contains(t) || char.IsLetter(t[0]))
+                else if (t == "(" || t == "§" || t == "pi" || Functions.Contains(t) || char.IsLetter(t[0]))
                 {
                     if (Factor() is not { } f) return null;
                     output += f;
@@ -138,6 +141,7 @@ static class SpokenMath
             i++;
             if (char.IsDigit(t[0])) return t;
             if (t == "pi") return "\\pi ";
+            if (t == "§") return earlier == null ? null : $"\\left({earlier}\\right)";
             if (t == "(")
             {
                 var inside = Expression();
@@ -147,6 +151,7 @@ static class SpokenMath
             {
                 if (Factor() is not { } argument) return null;
                 if (argument.StartsWith("\\left(") && argument.EndsWith("\\right)")) argument = argument[6..^7];
+                if (t == "deriv") return $"\\frac{{d}}{{dx}}\\left({argument}\\right)";
                 if (t == "sqrt") return $"\\sqrt{{{argument}}}";
                 if (t == "abs") return $"\\left|{argument}\\right|";
                 return $"\\{t}\\left({argument}\\right)";

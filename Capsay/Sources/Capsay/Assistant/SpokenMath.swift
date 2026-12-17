@@ -4,7 +4,7 @@ import Foundation
 /// Anything it doesn't fully understand is refused, so words are never graphed as letters.
 enum SpokenMath {
     /// The formula in "graph ... (in Desmos)" and the like, as LaTeX; nil when the words aren't that.
-    static func request(_ utterance: String, onDesmos: Bool = false) -> String? {
+    static func request(_ utterance: String, onDesmos: Bool = false, last: String? = nil) -> String? {
         var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: #"[.!?]+$"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"(?i)^(?:(?:ok|okay|now|please|hey|and|can you|could you)[,]?\s+)+"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"(?i),?\s+please$"#, with: "", options: .regularExpression)
@@ -15,13 +15,16 @@ enum SpokenMath {
         guard let lead = text.range(of: "(?i)^(?:\(verbs))\\s+", options: .regularExpression) else { return nil }
         let formula = String(text[lead.upperBound...])
             .replacingOccurrences(of: #"(?i)^(?:(?:the|a|an)\s+)?(?:(?:function|equation|graph|line|curve)\s+(?:of\s+)?)?"#, with: "", options: .regularExpression)
-        return latex(formula)
+        return latex(formula, last: last)
     }
 
-    static func latex(_ spoken: String) -> String? {
+    /// `last` is what "that" or "it" stands for: the formula graphed before.
+    static func latex(_ spoken: String, last: String? = nil) -> String? {
         var s = " " + spoken.lowercased().replacingOccurrences(of: "’", with: "'") + " "
         for (pattern, symbol) in words { s = s.replacingOccurrences(of: pattern, with: symbol, options: .regularExpression) }
-        guard var parser = Parser(s), let result = parser.equation(), parser.done else { return nil }
+        let earlier = last.map { $0.replacingOccurrences(of: #"^y="#, with: "", options: .regularExpression) }
+        if earlier != nil { s = s.replacingOccurrences(of: #"\b(?:that|it|this)\b"#, with: " § ", options: .regularExpression) }
+        guard var parser = Parser(s, earlier: earlier), let result = parser.equation(), parser.done else { return nil }
         // A lone number or letter is more likely a misheard word than something to graph.
         return result.count > 1 ? result : nil
     }
@@ -33,7 +36,7 @@ enum SpokenMath {
         (#"\b(?:is )?equals?(?: to)?\b"#, " = "), (#"\bsquared\b|²"#, " ^ 2 "), (#"\bcubed\b|³"#, " ^ 3 "),
         (#"\bopen (?:parenthesis|parentheses|paren|bracket)\b"#, " ( "), (#"\bclosed? (?:parenthesis|parentheses|paren|bracket)\b"#, " ) "),
         (#"\bsine(?: of)?\b|\bsin of\b"#, " sin "), (#"\bcosine(?: of)?\b|\bcos of\b"#, " cos "), (#"\btangent(?: of)?\b|\btan of\b"#, " tan "),
-        (#"\bnatural log(?:arithm)?(?: of)?\b"#, " ln "), (#"\blog(?:arithm)?(?: of)?\b"#, " log "), (#"\babsolute value(?: of)?\b"#, " abs "),
+        (#"\bnatural log(?:arithm)?(?: of)?\b"#, " ln "), (#"\blog(?:arithm)?(?: of)?\b"#, " log "), (#"\babsolute value(?: of)?\b"#, " abs "), (#"\bderivative(?: of)?\b"#, " deriv "),
         (#"\bwhy\b"#, " y "), (#"\bex\b"#, " x "), (#"\bpie\b|π"#, " pi "),
         (#"\bzero\b"#, "0"), (#"\bone\b"#, "1"), (#"\btwo\b"#, "2"), (#"\bthree\b"#, "3"), (#"\b(?:four|fourth)\b"#, "4"), (#"\b(?:five|fifth)\b"#, "5"),
         (#"\bsix(?:th)?\b"#, "6"), (#"\bseven(?:th)?\b"#, "7"), (#"\beight(?:h)?\b"#, "8"), (#"\b(?:nine|ninth)\b"#, "9"), (#"\bten(?:th)?\b"#, "10"),
@@ -42,15 +45,17 @@ enum SpokenMath {
     private struct Parser {
         private var tokens: [String] = []
         private var i = 0
-        private static let functions: Set<String> = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs"]
+        private let earlier: String?
+        private static let functions: Set<String> = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs", "deriv"]
         private static let letters: Set<Character> = ["x", "y", "a", "b", "c", "m", "n", "t", "r", "e"]
 
-        init?(_ text: String) {
+        init?(_ text: String, earlier: String?) {
+            self.earlier = earlier
             guard let regex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?|[a-z]+|[-+*/^=()]|\S"#) else { return nil }
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text) else { continue }
                 let token = String(text[range])
-                if token.first!.isNumber || "-+*/^=()".contains(token) || Self.functions.contains(token) || token == "pi" { tokens.append(token) }
+                if token.first!.isNumber || "-+*/^=()§".contains(token) || Self.functions.contains(token) || token == "pi" { tokens.append(token) }
                 // "xy" is x times y; any other word means this isn't a formula.
                 else if token.allSatisfy(Self.letters.contains), token.count == 1 || token.allSatisfy({ $0 == "x" || $0 == "y" }) { tokens += token.map(String.init) }
                 else { return nil }
@@ -96,7 +101,7 @@ enum SpokenMath {
                     i += 1
                     guard let f = factor() else { return nil }
                     out += "\\cdot " + f
-                } else if t == "(" || t == "pi" || Self.functions.contains(t) || t.first!.isLetter {
+                } else if t == "(" || t == "§" || t == "pi" || Self.functions.contains(t) || t.first!.isLetter {
                     guard let f = factor() else { return nil }
                     out += f
                 } else {
@@ -121,6 +126,7 @@ enum SpokenMath {
             i += 1
             if t.first!.isNumber { return t }
             if t == "pi" { return "\\pi " }
+            if t == "§" { return earlier.map { "\\left(\($0)\\right)" } }
             if t == "(" {
                 guard let inside = expression(), take(")") else { return nil }
                 return "\\left(\(inside)\\right)"
@@ -128,6 +134,7 @@ enum SpokenMath {
             if Self.functions.contains(t) {
                 guard var argument = factor() else { return nil }
                 if argument.hasPrefix("\\left("), argument.hasSuffix("\\right)") { argument = String(argument.dropFirst(6).dropLast(7)) }
+                if t == "deriv" { return "\\frac{d}{dx}\\left(\(argument)\\right)" }
                 if t == "sqrt" { return "\\sqrt{\(argument)}" }
                 if t == "abs" { return "\\left|\(argument)\\right|" }
                 return "\\\(t)\\left(\(argument)\\right)"

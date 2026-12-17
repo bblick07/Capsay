@@ -351,7 +351,7 @@ sealed class ConversationModel
             return;
         }
         // Before the music and Siri-style rules, which also start with "play".
-        if (settings.PcControl && SpokenMath.Request(text, OnDesmos()) is { } formula) { await Graph(formula, token); return; }
+        if (settings.PcControl && SpokenMath.Request(text, OnDesmos(), lastFormula) is { } formula) { await Graph(formula, token); return; }
         if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
         var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
         if (assistant != null && !assistant.IsSiri && await Handle(assistant, token)) return;
@@ -648,6 +648,8 @@ sealed class ConversationModel
             ? QuickCommand.Video($"watch {m.Groups[1].Value} on YouTube") : null;
     }
 
+    string? lastFormula; // what "that" means in the next graph
+
     static bool OnDesmos() => AppWatcher.ForReading is { IsBrowser: true } last
         && Native.TitleOf(last.Window).Contains("Desmos | Graphing", StringComparison.OrdinalIgnoreCase);
 
@@ -656,6 +658,7 @@ sealed class ConversationModel
     async Task Graph(string formula, CancellationToken token)
     {
         SetStatus(new Status.Acting());
+        lastFormula = formula;
         if (OnDesmos() && AppWatcher.ForReading is { } open && Shortcut.Parse(["enter"]) is { } enter)
         {
             await Executor.Run(new PcAction.Press(enter), token);

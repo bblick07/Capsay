@@ -343,7 +343,11 @@ final class ConversationModel: ObservableObject {
         // Looking at the browser's tab costs a moment, so only for words that could be a graph.
         if settings.macControl, text.range(of: #"(?i)\b(?:graph|plot|desmos|type|enter|put|add)\b"#, options: .regularExpression) != nil {
             let onDesmos = await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true
-            if let formula = SpokenMath.request(text, onDesmos: onDesmos) { return try await graph(formula, onDesmos: onDesmos) }
+            if let formula = SpokenMath.request(text, onDesmos: onDesmos, last: lastFormula) { return try await graph(formula, onDesmos: onDesmos) }
+            // Left to the command model, it types the words onto the end of the last formula.
+            if onDesmos, text.range(of: #"(?i)^(?:(?:ok|okay|now|please|and)[,]?\s+)*(?:graph|plot)\b"#, options: .regularExpression) != nil {
+                return report("I couldn't turn that into a formula, so I didn't type anything.")
+            }
         }
         if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
@@ -811,6 +815,8 @@ final class ConversationModel: ObservableObject {
     }
 
     private var lastSteps: (steps: [MacAction], at: Date)?
+    /// The last thing graphed: what "that" means in the next graph.
+    private var lastFormula: String?
     /// Who "text Ethan" (with no message) opened, for the next minute.
     private var waitingForText: (to: String, at: Date)?
 
@@ -832,6 +838,7 @@ final class ConversationModel: ObservableObject {
     /// On the calculator already, it goes on a new line under the others.
     private func graph(_ formula: String, onDesmos: Bool) async throws {
         status = .acting
+        lastFormula = formula
         if onDesmos {
             guard let enter = Shortcut(["enter"]) else { return }
             _ = try await executor.run(.shortcut(enter))

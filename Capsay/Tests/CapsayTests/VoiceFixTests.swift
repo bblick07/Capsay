@@ -211,3 +211,11 @@ final class SpokenMathTests: XCTestCase {
         XCTAssertNil(SpokenMath.request("add milk to my list", onDesmos: true))
     }
 }
+
+final class GraphThatTests: XCTestCase {
+    func testThatIsTheLastGraph() {
+        XCTAssertEqual(SpokenMath.request("graph the absolute value of that", last: "\\frac{1}{x}"), "\\left|\\frac{1}{x}\\right|")
+        XCTAssertEqual(SpokenMath.request("graph the derivative of it", last: "y=x^{2}"), "\\frac{d}{dx}\\left(x^{2}\\right)")
+        XCTAssertNil(SpokenMath.request("graph the absolute value of that"))
+    }
+}
