@@ -102,9 +102,10 @@ class TimerEntry
 /// Everything the user can change, saved as JSON in %APPDATA%\Capsay\settings.json.
 sealed class Settings : INotifyPropertyChanged
 {
-    public static readonly Settings Shared = Load();
     static readonly string File = Path.Combine(Paths.Roaming, "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    // After File and Json: static fields are set in this order, and loading needs both.
+    public static readonly Settings Shared = Load();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

@@ -256,3 +256,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | Windows 3.2.1 | Updating closes Capsay, replaces its files and reopens it, so files in use no longer stop an update |
 | 3.3.0 | "Graph 1 over x in Desmos" graphs it as maths; "Listening" shows as soon as the name is heard (Windows also keeps only the last five messages on screen) |
 | **3.3.1** | In Desmos, "that" and "it" mean the last graph ("graph the absolute value of that", "... derivative of it") |
+| Windows and Linux 3.3.2 | Saved settings load at startup; before, every restart reset them. Includes the 3.3.1 "that" graphing |
