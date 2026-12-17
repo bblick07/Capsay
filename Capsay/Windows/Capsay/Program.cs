@@ -7,6 +7,11 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--apply", var home, var pid] && int.TryParse(pid, out var old))
+        {
+            Updater.Apply(home, old);
+            return 0;
+        }
         // One Capsay at a time: two would fight over Caps Lock.
         using var single = new Mutex(true, @"Local\Capsay.SingleInstance", out var first);
         // Started by an update: give the old Capsay a moment to close.

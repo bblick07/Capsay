@@ -48,6 +48,7 @@ static class Updater
         if (busy) return;
         busy = true;
         var work = Path.Combine(Path.GetTempPath(), "Capsay-update-" + Guid.NewGuid().ToString("N"));
+        bool handedOver = false;
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
@@ -73,10 +74,14 @@ static class Updater
             await Task.Run(() => ZipFile.ExtractToDirectory(zip, unpacked));
             var source = Path.Combine(unpacked, "Capsay");
             if (!File.Exists(Path.Combine(source, "Capsay.exe"))) throw new IOException("The download didn't contain Capsay, so nothing was changed.");
-            var home = AppContext.BaseDirectory;
-            await Task.Run(() => Swap(source, home));
-
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(home, "Capsay.exe"), "--updated") { UseShellExecute = false });
+            // Files in use can't be replaced, so this Capsay closes and the new one, run from the
+            // download folder, puts itself in place and opens again.
+            var apply = new System.Diagnostics.ProcessStartInfo(Path.Combine(source, "Capsay.exe")) { UseShellExecute = false };
+            apply.ArgumentList.Add("--apply");
+            apply.ArgumentList.Add(AppContext.BaseDirectory);
+            apply.ArgumentList.Add(Environment.ProcessId.ToString());
+            System.Diagnostics.Process.Start(apply);
+            handedOver = true;
             Application.Current.Shutdown();
         }
         catch (Exception e)
@@ -88,10 +93,41 @@ static class Updater
         {
             busy = false;
             status("");
-            try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
+            try { if (!handedOver && Directory.Exists(work)) Directory.Delete(work, true); } catch { }
         }
 
         static void Say(string text) => MessageBox.Show(text, "Capsay", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// The new Capsay, run from the download folder: waits for the old one to close, replaces its
+    /// files and opens it. If that fails, the old version is opened again.
+    public static void Apply(string home, int oldProcess)
+    {
+        try { System.Diagnostics.Process.GetProcessById(oldProcess).WaitForExit(30_000); } catch (ArgumentException) { }
+        // Helpers the old Capsay started from its own folder (the cleanup model's server) hold files too.
+        foreach (var process in System.Diagnostics.Process.GetProcesses())
+            try
+            {
+                if (process.Id != Environment.ProcessId && process.MainModule?.FileName is { } path
+                    && path.StartsWith(Path.TrimEndingDirectorySeparator(home) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    process.Kill();
+                    process.WaitForExit(5000);
+                }
+            }
+            catch { } // not ours to look at
+        for (int attempt = 1; ; attempt++)
+        {
+            try { Swap(AppContext.BaseDirectory, home); break; }
+            catch (Exception e) when (attempt < 20 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(500); } // a virus scan, usually
+            catch (Exception e)
+            {
+                Log.Error("update: " + e);
+                MessageBox.Show("Capsay couldn't update: " + e.Message + "\n\nYour old version is unchanged.", "Capsay", MessageBoxButton.OK, MessageBoxImage.Information);
+                break;
+            }
+        }
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(home, "Capsay.exe"), "--updated") { UseShellExecute = false });
     }
 
     /// Windows lets a running file be renamed but not overwritten: each old file is set aside and
@@ -135,6 +171,8 @@ static class Updater
         {
             foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "*" + Old, SearchOption.AllDirectories))
                 try { File.Delete(file); } catch { }
+            foreach (var work in Directory.GetDirectories(Path.GetTempPath(), "Capsay-update-*"))
+                try { Directory.Delete(work, true); } catch { } // still running: next time
         }
         catch { }
     }

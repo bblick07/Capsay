@@ -252,3 +252,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | 3.0.1 | Mac, Windows and Linux: "watch ... on YouTube" plays it; a long "click ... on YouTube" that matches no title searches and plays the first result |
 | 3.1.0 | "Jarvis" works with or without "hey"; each call takes one request, so it no longer keeps listening afterwards |
 | **3.2.0** | The 8B "Skills" choice is gone: every Mac uses Qwen3-VL 4B, as Windows and Linux do |
+| Windows 3.2.1 | Updating closes Capsay, replaces its files and reopens it, so files in use no longer stop an update |
