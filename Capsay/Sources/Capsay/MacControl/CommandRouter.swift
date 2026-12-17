@@ -150,6 +150,16 @@ enum QuickCommand {
         return [search, .click("first video")]
     }
 
+    /// "Watch Captain Sparklez Hunger Games on YouTube": that one, not just a page of results.
+    static func watchOnYouTube(_ utterance: String) -> [MacAction]? {
+        let pattern = #"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*(?:play|watch|put on)(?:\s+me)?\s+(?!(?:(?:a|the|this|that|my)\s+)?videos?\s+on\b|(?:it|this|that)\s+on\b)(.{2,100}?)\s+on\s+youtube(?:\s+please)?[.!?]?$"#
+        guard let r = try? NSRegularExpression(pattern: pattern),
+              let m = r.firstMatch(in: utterance, range: NSRange(utterance.startIndex..., in: utterance)),
+              let range = Range(m.range(at: 1), in: utterance),
+              let search = try? MacAction.browse(url: nil, query: String(utterance[range]), site: "youtube") else { return nil }
+        return [search, .click("first video")]
+    }
+
     private static func hasSecondStep(_ text: String) -> Bool {
         text.range(of: #"(?i)(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b"#, options: .regularExpression) != nil
     }

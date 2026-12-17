@@ -243,8 +243,9 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 2.4.1 | No pile of new tabs: "go to YouTube" switches to the YouTube tab you have, and searching a site you're on uses the same tab |
 | 2.4.2 | A click that names a place goes there first: "click a Minecraft video on YouTube" works from any app, and picks a video about that |
 | Windows 2.1.1 | Reuses the tab already on a site; clicks that name a site or browser go there first |
-| **2.5.0** | "Play a ___ video" searches YouTube and plays the first result; "search ... and click the first video" does both steps |
+| 2.5.0 | "Play a ___ video" searches YouTube and plays the first result; "search ... and click the first video" does both steps |
 | Windows 2.2.0 | "Play a ___ video", and "search ... and click the first video" does both steps |
+| **2.5.1** | "Watch ... on YouTube" plays it instead of only searching; a long "click ... on YouTube" that matches no title searches and plays the first result |
 
 Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | Linux 1.0.0 | First Linux port, matching Windows 2.2.0: evdev keys, AT-SPI controls, Avalonia windows, install.sh, Check for Updates |

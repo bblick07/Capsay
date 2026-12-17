@@ -39,7 +39,17 @@ final class ActionExecutor {
         switch action {
         case .openApp(let name): return try await openApp(name)
         case .browse(let url, let label): return try await browse(url, label: label)
-        case .click(let label): return try await click(label)
+        case .click(let label):
+            do { return try await click(label) } catch Failure.notFound(let missing, let app) {
+                // "Click Captain Sparklez Hunger Games on YouTube": no one title says all that, so search for it
+                // and take the first video. Short labels are buttons, and stay an error.
+                guard let other = Self.elsewhere(label), other.place == "youtube", other.what.split(separator: " ").count >= 3,
+                      case .browse(let url, let name) = try MacAction.browse(url: nil, query: other.what, site: "youtube")
+                else { throw Failure.notFound(missing, app) }
+                _ = try await browse(url, label: name)
+                try await Task.sleep(for: .milliseconds(2500))
+                return try await click("first video")
+            }
         case .type(let text):
             try await approve(action)
             try await InputInjector.type(text)

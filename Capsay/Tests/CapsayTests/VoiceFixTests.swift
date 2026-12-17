@@ -172,3 +172,12 @@ final class PlayVideoTests: XCTestCase {
         XCTAssertNil(QuickCommand.playVideo("play Stick Season"))
     }
 }
+
+final class WatchOnYouTubeTests: XCTestCase {
+    func testWatchPlaysIt() {
+        XCTAssertEqual(QuickCommand.watchOnYouTube("watch Captain Sporkels Hunger Games on YouTube")?.last, .click("first video"))
+        XCTAssertNil(QuickCommand.watchOnYouTube("play the video on YouTube"))
+        XCTAssertNil(QuickCommand.watchOnYouTube("watch it on YouTube"))
+        XCTAssertNil(QuickCommand.watchOnYouTube("search cats on YouTube"))
+    }
+}

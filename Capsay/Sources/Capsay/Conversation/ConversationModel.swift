@@ -340,7 +340,7 @@ final class ConversationModel: ObservableObject {
             guard let last = messages.last(where: { $0.role == .action }) else { return say("I haven't done anything on your Mac in this conversation.") }
             return say(last.isError ? "No. \(last.text)" : "Yes: \(last.text)")
         }
-        if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) { return try await perform(steps) }
+        if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
         if let assistant, !assistant.isSiri, try await handle(assistant) { return }
         // macOS itself first; Siri only for what is left.
