@@ -351,6 +351,7 @@ sealed class ConversationModel
             return;
         }
         // Before the music and Siri-style rules, which also start with "play".
+        if (settings.PcControl && SpokenMath.Request(text, OnDesmos()) is { } formula) { await Graph(formula, token); return; }
         if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
         var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
         if (assistant != null && !assistant.IsSiri && await Handle(assistant, token)) return;
@@ -645,6 +646,30 @@ sealed class ConversationModel
         var m = System.Text.RegularExpressions.Regex.Match(label, @"^(?i)(.+?)\s+on\s+youtube$");
         return m.Success && m.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3
             ? QuickCommand.Video($"watch {m.Groups[1].Value} on YouTube") : null;
+    }
+
+    static bool OnDesmos() => AppWatcher.ForReading is { IsBrowser: true } last
+        && Native.TitleOf(last.Window).Contains("Desmos | Graphing", StringComparison.OrdinalIgnoreCase);
+
+    /// Types a formula into Desmos by pasting it, so fractions and powers come out as maths.
+    /// On the calculator already, it goes on a new line under the others.
+    async Task Graph(string formula, CancellationToken token)
+    {
+        SetStatus(new Status.Acting());
+        if (OnDesmos() && AppWatcher.ForReading is { } open && Shortcut.Parse(["enter"]) is { } enter)
+        {
+            await Executor.Run(new PcAction.Press(enter), token);
+        }
+        else
+        {
+            await Executor.Run(PcAction.Browsing("https://www.desmos.com/calculator", null, null), token);
+            await Task.Delay(3500, token); // the calculator loads and puts the cursor on line 1
+        }
+        token.ThrowIfCancellationRequested();
+        await new PasteManager().Paste(formula);
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"Graphed {formula} in Desmos" });
+        if (SpeakReplies) speaker.Add("Graphed.\n");
+        await Task.Delay(600, token);
     }
 
     async Task Perform(List<PcAction> steps, CancellationToken token)

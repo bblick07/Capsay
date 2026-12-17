@@ -381,6 +381,7 @@ sealed class CapsayApp
         wake.MayListen = () => speechReady && phase == Phase.Idle && !handsFree.IsOn && !conversation.IsSpeaking
             && conversation.Current is ConversationModel.Status.Ready or ConversationModel.Status.Confirming && DateTime.Now > conversation.QuietUntil && !screenAsleep;
         wake.Transcribe = samples => pipeline.Listen(samples, Vocabulary());
+        wake.OnHeardName = () => { if (phase == Phase.Idle) hud.ShowNotice("Listening..."); };
         wake.OnWake = Called;
         interrupter.IsSpeaking = () => conversation.IsSpeaking && handsFree.IsOn;
         interrupter.SpokenText = () => conversation.SpokenText;

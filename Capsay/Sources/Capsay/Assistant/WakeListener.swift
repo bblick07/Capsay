@@ -14,6 +14,10 @@ final class WakeListener {
     var transcribe: ([Float]) async -> String = { _ in "" }
     /// Called with whatever followed the name.
     var onWake: (String) -> Void = { _ in }
+    /// Called as soon as the name is heard, while the person is still talking.
+    var onHeardName: () -> Void = {}
+    private var peek: Task<Void, Never>?
+    private var peeked = false
 
     private let recorder = AudioRecorder()
     private var timer: Timer?
@@ -64,6 +68,16 @@ final class WakeListener {
             if sinceTrim >= 1 { sinceTrim = 0; recorder.keepLast(seconds: 1.0) }
         case .speaking:
             speech += Self.tick
+            // Don't wait for the sentence to end to show it was heard.
+            if !peeked, speech >= 0.6 {
+                peeked = true
+                peek = Task {
+                    let samples = await recorder.snapshot()
+                    guard samples.count > 4000 else { return }
+                    let heard = await transcribe(samples)
+                    if !Task.isCancelled, timer != nil, WakePhrase.match(heard, name: name()) != nil { onHeardName() }
+                }
+            }
             if speech > Self.longest { restart() } // not talking to us
         case .ended:
             check()
@@ -74,6 +88,7 @@ final class WakeListener {
         endpointer = SpeechEndpointer(floor: roomFloor, answering: true)
         speech = 0
         sinceTrim = 0
+        peeked = false
     }
 
     private func restart() {
@@ -87,6 +102,7 @@ final class WakeListener {
             let samples = await recorder.stop()
             open = false
             defer { checking = false }
+            await peek?.value // one transcription at a time
             guard timer != nil, mayListen() else { return }
             let heard = await transcribe(samples)
             guard timer != nil, let rest = WakePhrase.match(heard, name: name()) else { return }

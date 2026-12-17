@@ -176,14 +176,16 @@ sealed class ConversationPanel
         handsFreeLit(model.HandsFree);
 
         hintBubble.Visibility = model.Messages.Count == 0 && !taskRunning ? Visibility.Visible : Visibility.Collapsed;
-        var live = model.Messages.Select(m => m.Id).ToHashSet();
+        // Only the last five stay on screen; the rest are still remembered.
+        var shown = model.Messages.TakeLast(5).ToList();
+        var live = shown.Select(m => m.Id).ToHashSet();
         foreach (var gone in bubbles.Keys.Where(id => !live.Contains(id)).ToList())
         {
             list.Children.Remove((UIElement)bubbles[gone].text.Tag);
             bubbles.Remove(gone);
         }
         var atBottom = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
-        foreach (var m in model.Messages)
+        foreach (var m in shown)
         {
             if (bubbles.TryGetValue(m.Id, out var existing)) { if (existing.text.Text != m.Text) existing.text.Text = m.Text; continue; }
             var (box, text) = Bubble(m);

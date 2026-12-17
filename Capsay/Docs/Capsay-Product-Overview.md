@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 3.2.0** (build 44), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 3.3.0** (build 45), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -81,6 +81,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 - **Misheard app names** are matched by sound to installed or open apps ("close bodify" quits Spotify). "Close this down" closes the window. "Go to my first tab" (… last tab) switches tabs, and "go to my Gemini tab" finds a tab by its title or web address (Opera GX, Chrome, Edge, Brave, Arc, Vivaldi, Safari).
 - **Shortcuts, file search (Spotlight), unread Mail, calls, directions.**
 - **Videos:** "play a Minecraft video" or "put on a video about black holes" searches YouTube and plays the first result.
+- **Desmos:** "graph 1 over x", "plot y equals x squared plus 3x", "graph sine of x": opens the calculator and enters the formula as maths.
 - **Spotify:** "play Stick Season", "shuffle my Classics playlist". Saved playlists: copy a playlist link, then say "save this playlist as gym".
 - **Video:** "pause the video" checks the page's own button first.
 - **Siri hand-off** for smart home, Focus, Bluetooth, brightness and Find My. Unlocking, doors and deleting ask you first.
@@ -253,3 +254,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | 3.1.0 | "Jarvis" works with or without "hey"; each call takes one request, so it no longer keeps listening afterwards |
 | **3.2.0** | The 8B "Skills" choice is gone: every Mac uses Qwen3-VL 4B, as Windows and Linux do |
 | Windows 3.2.1 | Updating closes Capsay, replaces its files and reopens it, so files in use no longer stop an update |
+| **3.3.0** | "Graph 1 over x in Desmos" graphs it as maths; "Listening" shows as soon as the name is heard (Windows also keeps only the last five messages on screen) |

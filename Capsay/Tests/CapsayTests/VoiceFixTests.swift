@@ -193,3 +193,21 @@ final class WakeNameTests: XCTestCase {
         XCTAssertNil(WakePhrase.match("just open Spotify", name: "Jarvis"))
     }
 }
+
+final class SpokenMathTests: XCTestCase {
+    func testSpokenFormulas() {
+        for (said, latex) in [("1 over x", "\\frac{1}{x}"), ("y equals one over x", "y=\\frac{1}{x}"), ("x squared plus 3x", "x^{2}+3x"),
+                              ("square root of x minus 2", "\\sqrt{x}-2"), ("sine of x", "\\sin\\left(x\\right)"), ("e to the x", "e^{x}"), ("y = 1/x", "y=\\frac{1}{x}")] {
+            XCTAssertEqual(SpokenMath.latex(said), latex, said)
+        }
+    }
+
+    func testOnlyMathIsGraphed() {
+        XCTAssertEqual(SpokenMath.request("graph 1 over x in Desmos"), "\\frac{1}{x}")
+        XCTAssertEqual(SpokenMath.request("open Desmos and plot y equals x squared"), "y=x^{2}")
+        XCTAssertEqual(SpokenMath.request("type 2x plus 1", onDesmos: true), "2x+1")
+        XCTAssertNil(SpokenMath.request("type 2x plus 1"))
+        XCTAssertNil(SpokenMath.request("plot of the movie"))
+        XCTAssertNil(SpokenMath.request("add milk to my list", onDesmos: true))
+    }
+}

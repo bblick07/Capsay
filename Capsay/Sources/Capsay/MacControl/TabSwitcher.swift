@@ -77,6 +77,13 @@ enum TabSwitcher {
         return (app.localizedName ?? "Safari", tabs)
     }
 
+    /// The address of the tab in front, when the front app is a browser that can be asked.
+    static func frontURL() async -> String? {
+        guard let id = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }),
+              let tabs = await tabs(id), let front = await activeIndex(id), front < tabs.count else { return nil }
+        return tabs[front].url
+    }
+
     /// Opens the page in a tab that is already on that site, instead of a new one: the tab in front
     /// ("search XQ C" while on YouTube), or for a site's home page any tab on it ("go to YouTube").
     /// False when the browser isn't running, can't be asked, or has no such tab.

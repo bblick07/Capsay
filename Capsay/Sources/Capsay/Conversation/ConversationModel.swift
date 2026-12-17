@@ -340,6 +340,11 @@ final class ConversationModel: ObservableObject {
             guard let last = messages.last(where: { $0.role == .action }) else { return say("I haven't done anything on your Mac in this conversation.") }
             return say(last.isError ? "No. \(last.text)" : "Yes: \(last.text)")
         }
+        // Looking at the browser's tab costs a moment, so only for words that could be a graph.
+        if settings.macControl, text.range(of: #"(?i)\b(?:graph|plot|desmos|type|enter|put|add)\b"#, options: .regularExpression) != nil {
+            let onDesmos = await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true
+            if let formula = SpokenMath.request(text, onDesmos: onDesmos) { return try await graph(formula, onDesmos: onDesmos) }
+        }
         if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
         if let assistant, !assistant.isSiri, try await handle(assistant) { return }
@@ -821,6 +826,25 @@ final class ConversationModel: ObservableObject {
         let words = Set(lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 })
         let named = steps.map { "\($0)".lowercased() }.joined(separator: " ")
         return words.contains { named.contains($0) && !["the", "and", "open", "app"].contains($0) }
+    }
+
+    /// Types a formula into Desmos by pasting it, so fractions and powers come out as maths.
+    /// On the calculator already, it goes on a new line under the others.
+    private func graph(_ formula: String, onDesmos: Bool) async throws {
+        status = .acting
+        if onDesmos {
+            guard let enter = Shortcut(["enter"]) else { return }
+            _ = try await executor.run(.shortcut(enter))
+        } else {
+            _ = try await executor.run(try MacAction.browse(url: "https://www.desmos.com/calculator", query: nil, site: nil))
+            try await Task.sleep(for: .milliseconds(3500)) // the calculator loads and puts the cursor on line 1
+        }
+        try Task.checkCancellation()
+        guard await TabSwitcher.frontURL()?.contains("desmos.com") != false else { return report("Desmos didn't come to the front, so I didn't type anything.") }
+        PasteManager().paste(formula)
+        messages.append(ChatMessage(role: .action, text: "Graphed \(formula) in Desmos"))
+        if speakReplies { speaker.add("Graphed.\n") }
+        try await Task.sleep(for: .milliseconds(600)) // the clipboard is put back after the paste
     }
 
     private func perform(_ steps: [MacAction]) async throws {

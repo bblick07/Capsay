@@ -1,0 +1,157 @@
+using System.Text.RegularExpressions;
+
+namespace Capsay;
+
+/// "1 over x" -> \frac{1}{x}: turns a spoken formula into the LaTeX Desmos takes when pasted.
+/// Anything it doesn't fully understand is refused, so words are never graphed as letters.
+static class SpokenMath
+{
+    /// The formula in "graph ... (in Desmos)" and the like, as LaTeX; null when the words aren't that.
+    public static string? Request(string utterance, bool onDesmos = false)
+    {
+        var text = Regex.Replace(utterance.Trim(), @"[.!?]+$", "");
+        text = Regex.Replace(text, @"(?i)^(?:(?:ok|okay|now|please|hey|and|can you|could you)[,]?\s+)+", "");
+        text = Regex.Replace(text, @"(?i),?\s+please$", "");
+        text = Regex.Replace(text, @"(?i)^(?:open|go to|pull up)\s+desmos\s+(?:and\s+(?:then\s+)?|then\s+)", "");
+        var named = Regex.IsMatch(text, @"(?i)\bdesmos\b");
+        text = Regex.Replace(text, @"(?i)\s+(?:in|on|using|into|to)\s+desmos$", "");
+        var verbs = named || onDesmos ? "graph|plot|type(?: in)?|enter|put(?: in)?|add" : "graph|plot";
+        var lead = Regex.Match(text, $@"(?i)^(?:{verbs})\s+");
+        if (!lead.Success) return null;
+        var formula = Regex.Replace(text[lead.Length..], @"(?i)^(?:(?:the|a|an)\s+)?(?:(?:function|equation|graph|line|curve)\s+(?:of\s+)?)?", "");
+        return Latex(formula);
+    }
+
+    static readonly (string Pattern, string Symbol)[] Words =
+    [
+        (@"\b(?:raised )?to the power(?: of)?\b", " ^ "), (@"\b(?:raised )?to the\b", " ^ "), (@"\bpower\b", " "),
+        (@"\bsquare root(?: of)?\b", " sqrt "), ("√", " sqrt "), (@"\bdivided by\b|\bover\b|÷", " / "),
+        (@"\bmultiplied by\b|\btimes\b|×|·", " * "), (@"\bplus\b", " + "), (@"\bminus\b|\bnegative\b|−", " - "),
+        (@"\b(?:is )?equals?(?: to)?\b", " = "), (@"\bsquared\b|²", " ^ 2 "), (@"\bcubed\b|³", " ^ 3 "),
+        (@"\bopen (?:parenthesis|parentheses|paren|bracket)\b", " ( "), (@"\bclosed? (?:parenthesis|parentheses|paren|bracket)\b", " ) "),
+        (@"\bsine(?: of)?\b|\bsin of\b", " sin "), (@"\bcosine(?: of)?\b|\bcos of\b", " cos "), (@"\btangent(?: of)?\b|\btan of\b", " tan "),
+        (@"\bnatural log(?:arithm)?(?: of)?\b", " ln "), (@"\blog(?:arithm)?(?: of)?\b", " log "), (@"\babsolute value(?: of)?\b", " abs "),
+        (@"\bwhy\b", " y "), (@"\bex\b", " x "), (@"\bpie\b|π", " pi "),
+        (@"\bzero\b", "0"), (@"\bone\b", "1"), (@"\btwo\b", "2"), (@"\bthree\b", "3"), (@"\b(?:four|fourth)\b", "4"), (@"\b(?:five|fifth)\b", "5"),
+        (@"\bsix(?:th)?\b", "6"), (@"\bseven(?:th)?\b", "7"), (@"\beight(?:h)?\b", "8"), (@"\b(?:nine|ninth)\b", "9"), (@"\bten(?:th)?\b", "10"),
+    ];
+
+    public static string? Latex(string spoken)
+    {
+        var s = " " + spoken.ToLowerInvariant().Replace("’", "'") + " ";
+        foreach (var (pattern, symbol) in Words) s = Regex.Replace(s, pattern, symbol);
+        var tokens = new List<string>();
+        foreach (Match m in Regex.Matches(s, @"\d+(?:\.\d+)?|[a-z]+|[-+*/^=()]|\S"))
+        {
+            var t = m.Value;
+            if (char.IsDigit(t[0]) || "-+*/^=()".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
+            // "xy" is x times y; any other word means this isn't a formula.
+            else if (t.All(Letters.Contains) && (t.Length == 1 || t.All(c => c is 'x' or 'y'))) tokens.AddRange(t.Select(c => c.ToString()));
+            else return null;
+        }
+        if (tokens.Count == 0) return null;
+        var parser = new Parser(tokens);
+        var result = parser.Equation();
+        // A lone number or letter is more likely a misheard word than something to graph.
+        return result != null && parser.Done && result.Length > 1 ? result : null;
+    }
+
+    static readonly HashSet<string> Functions = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs"];
+    const string Letters = "xyabcmntre";
+
+    sealed class Parser(List<string> tokens)
+    {
+        int i;
+        public bool Done => i == tokens.Count;
+        string? Next => i < tokens.Count ? tokens[i] : null;
+        bool Take(string token)
+        {
+            if (Next != token) return false;
+            i++;
+            return true;
+        }
+
+        public string? Equation()
+        {
+            var left = Expression();
+            if (left == null || !Take("=")) return left;
+            var right = Expression();
+            return right == null ? null : left + "=" + right;
+        }
+
+        string? Expression()
+        {
+            var sign = Take("-") ? "-" : "";
+            if (Term() is not { } first) return null;
+            var output = sign + first;
+            while (Next is "+" or "-")
+            {
+                var op = tokens[i++];
+                if (Term() is not { } term) return null;
+                output += op + term;
+            }
+            return output;
+        }
+
+        string? Term()
+        {
+            if (Factor() is not { } output) return null;
+            while (Next is { } t)
+            {
+                if (t == "/")
+                {
+                    i++;
+                    if (Factor() is not { } below) return null;
+                    output = $"\\frac{{{output}}}{{{below}}}";
+                }
+                else if (t == "*")
+                {
+                    i++;
+                    if (Factor() is not { } f) return null;
+                    output += "\\cdot " + f;
+                }
+                else if (t == "(" || t == "pi" || Functions.Contains(t) || char.IsLetter(t[0]))
+                {
+                    if (Factor() is not { } f) return null;
+                    output += f;
+                }
+                else break;
+            }
+            return output;
+        }
+
+        string? Factor()
+        {
+            if (Primary() is not { } output) return null;
+            while (Take("^"))
+            {
+                var sign = Take("-") ? "-" : "";
+                if (Primary() is not { } power) return null;
+                output += $"^{{{sign}{power}}}";
+            }
+            return output;
+        }
+
+        string? Primary()
+        {
+            if (Next is not { } t) return null;
+            i++;
+            if (char.IsDigit(t[0])) return t;
+            if (t == "pi") return "\\pi ";
+            if (t == "(")
+            {
+                var inside = Expression();
+                return inside != null && Take(")") ? $"\\left({inside}\\right)" : null;
+            }
+            if (Functions.Contains(t))
+            {
+                if (Factor() is not { } argument) return null;
+                if (argument.StartsWith("\\left(") && argument.EndsWith("\\right)")) argument = argument[6..^7];
+                if (t == "sqrt") return $"\\sqrt{{{argument}}}";
+                if (t == "abs") return $"\\left|{argument}\\right|";
+                return $"\\{t}\\left({argument}\\right)";
+            }
+            return char.IsLetter(t[0]) ? t : null;
+        }
+    }
+}

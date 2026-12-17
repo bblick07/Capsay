@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var startedByName = false
     /// The name was said on its own: listen for one request, then stop.
     private var oneTurn = false
+    private var announced = ContinuousClock.now - .seconds(60)
     private var closeAfterName: Task<Void, Never>?
 
     private enum Phase { case idle, recording, processing }
@@ -384,6 +385,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 && !self.conversation.isSpeaking && (self.conversation.status == .ready || self.conversation.status == .confirming) && Date() > self.conversation.quietUntil && !self.screenAsleep
         }
         wake.transcribe = { [pipeline] samples in await pipeline.listen(samples, vocabulary: vocabulary()) }
+        wake.onHeardName = { [weak self] in
+            guard let self, self.phase == .idle else { return }
+            self.announced = .now
+            NSSound(named: "Tink")?.play()
+            self.hud.showNotice("Listening…")
+        }
         wake.onWake = { [weak self] rest in self?.called(rest) }
         interrupter.isSpeaking = { [weak self] in self?.conversation.isSpeaking == true && self?.handsFree.isOn == true }
         interrupter.spokenText = { [weak self] in self?.conversation.spokenText ?? "" }
@@ -407,7 +414,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func called(_ rest: String) {
         guard phase == .idle, !handsFree.isOn else { return }
         if !conversation.isOpen { startedByName = true }
-        NSSound(named: "Tink")?.play()
+        if ContinuousClock.now - announced > .seconds(14) { NSSound(named: "Tink")?.play() }
+        announced = .now - .seconds(60)
         enterConversation()
         closeWhenQuiet()
         guard !rest.isEmpty else {

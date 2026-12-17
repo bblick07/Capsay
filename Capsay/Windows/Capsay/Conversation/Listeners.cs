@@ -90,6 +90,10 @@ sealed class WakeListener
     public Func<float[], Task<string>> Transcribe = _ => Task.FromResult("");
     /// Called with whatever followed the name.
     public Action<string> OnWake = _ => { };
+    /// Called as soon as the name is heard, while the person is still talking.
+    public Action OnHeardName = () => { };
+    Task? peek;
+    bool peeked;
 
     readonly AudioRecorder recorder = new();
     DispatcherTimer? timer;
@@ -147,6 +151,8 @@ sealed class WakeListener
                 break;
             case SpeechEndpointer.State.Speaking:
                 speech += Tick;
+                // Don't wait for the sentence to end to show it was heard.
+                if (!peeked && speech >= 0.6) { peeked = true; peek = Peek(); }
                 if (speech > Longest) { Begin(); recorder.KeepLast(0.2); } // not talking to us
                 break;
             case SpeechEndpointer.State.Ended:
@@ -160,6 +166,15 @@ sealed class WakeListener
         endpointer = new SpeechEndpointer(roomFloor, answering: true);
         speech = 0;
         sinceTrim = 0;
+        peeked = false;
+    }
+
+    async Task Peek()
+    {
+        var samples = recorder.Snapshot();
+        if (samples.Length <= 4000) return;
+        var heard = await Transcribe(samples);
+        if (timer != null && open && WakePhrase.Match(heard, Name()) != null) OnHeardName();
     }
 
     async void Check()
@@ -167,6 +182,7 @@ sealed class WakeListener
         checking = true;
         try
         {
+            if (peek != null) await peek; // one transcription at a time
             var samples = await recorder.Stop();
             open = false;
             if (timer == null || !MayListen()) return;
