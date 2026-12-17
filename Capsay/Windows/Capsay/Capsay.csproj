@@ -22,7 +22,7 @@
     <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
-    <Version>3.3.4</Version>
+    <Version>3.3.5</Version>
     <Product>Capsay</Product>
   </PropertyGroup>
   <ItemGroup>

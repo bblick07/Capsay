@@ -58,6 +58,9 @@ enum QuickCommand {
         // "Go back", "hit the back arrow on the top left": the browser's (and Finder's) own shortcut.
         if utterance.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go back(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?back (?:arrow|button)|(?:hit|press) back)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$"#, options: .regularExpression) != nil, let back = Shortcut(["cmd", "["]) { return .shortcut(back) }
         if utterance.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go forward(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?forward (?:arrow|button)|(?:hit|press) forward)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$"#, options: .regularExpression) != nil, let forward = Shortcut(["cmd", "]"]) { return .shortcut(forward) }
+        // "Closed tab", "close the tap": still the tab. Left to the model, it asks to quit the browser.
+        if utterance.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:(?:ok|okay|now|please|and|can you|could you)[, ]+)*(?:close[ds]?|clothes|exit|x out(?: of)?) (?:(?:this|the|that|my) )?(?:current )?(?:tab|tap|tabs)(?: please)?[.!]?$"#, options: .regularExpression) != nil,
+           let close = Shortcut(["cmd", "w"]) { return .shortcut(close) }
         if let direct = MacAction.direct(utterance) { return direct }
         var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[.!]+$"#, with: "", options: .regularExpression)

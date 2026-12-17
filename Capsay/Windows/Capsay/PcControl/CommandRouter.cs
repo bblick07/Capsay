@@ -102,6 +102,8 @@ static class QuickCommand
         // "Go back", "hit the back arrow on the top left": the browser's (and Explorer's) own shortcut.
         if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go back(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?back (?:arrow|button)|(?:hit|press) back)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$") && Shortcut.Parse(["alt", "left"]) is { } back) return new PcAction.Press(back);
         if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go forward(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?forward (?:arrow|button)|(?:hit|press) forward)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$") && Shortcut.Parse(["alt", "right"]) is { } forward) return new PcAction.Press(forward);
+        // "Closed tab", "close the tap": still the tab. Left to the model, it asks to quit the browser.
+        if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:ok|okay|now|please|and|can you|could you)[, ]+)*(?:close[ds]?|clothes|exit|x out(?: of)?) (?:(?:this|the|that|my) )?(?:current )?(?:tab|tap|tabs)(?: please)?[.!]?$") && Shortcut.Parse(["ctrl", "w"]) is { } close) return new PcAction.Press(close);
         if (PcAction.Direct(utterance) is { } direct) return direct;
         var text = Regex.Replace(utterance.Trim(), @"[.!]+$", "");
         text = Regex.Replace(text, @"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+", "");

@@ -249,3 +249,11 @@ final class MisheardPlayTests: XCTestCase {
         XCTAssertEqual(QuickCommand.playVideo("play a youtube video")?.last, .click("first video"))
     }
 }
+
+final class ClosedTabTests: XCTestCase {
+    func testClosedTabNeverQuits() {
+        for said in ["closed tab", "close this tab", "Closed the tab.", "close that tap"] {
+            XCTAssertEqual(QuickCommand.parse(said, appExists: { _ in true }), .shortcut(Shortcut(["cmd", "w"])!), said)
+        }
+    }
+}
