@@ -6,6 +6,11 @@ enum Correction {
     private static let lead = #"^(?i)(?:(?:actually|no|nope|nah|wait|sorry|oops|hold on|scratch that|not that(?: one)?|i mean|i meant|i said|rather|instead|don't do that|do not do that|cancel that|forget that)[,.!:;—-]*\s+)+"#
     private static let tail = #"(?i)[,.]?\s+(?:instead(?: of that)?|rather)\s*[.!?]*$"#
 
+    /// "Clay a youtube video" is "play ...": the two sound alike, and only "play" fits before "a video".
+    static func misheard(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?i)^((?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*)(?:clay|plea|blay|flay|pray|plate|lay|pay|play)(?:\s+in)?(?=\s+(?:me\s+)?(?:a|an|the|some)\s+(?:.{0,60}?\s)?videos?\b)"#, with: "$1play", options: .regularExpression)
+    }
+
     /// What the correction asks for, or nil when the words are not one.
     static func strip(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

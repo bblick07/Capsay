@@ -99,6 +99,9 @@ static class QuickCommand
 
     public static PcAction? Parse(string utterance, Func<string, bool> appExists)
     {
+        // "Go back", "hit the back arrow on the top left": the browser's (and Explorer's) own shortcut.
+        if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go back(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?back (?:arrow|button)|(?:hit|press) back)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$") && Shortcut.Parse(["alt", "left"]) is { } back) return new PcAction.Press(back);
+        if (Regex.IsMatch(utterance.Trim().ToLowerInvariant(), @"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go forward(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?forward (?:arrow|button)|(?:hit|press) forward)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$") && Shortcut.Parse(["alt", "right"]) is { } forward) return new PcAction.Press(forward);
         if (PcAction.Direct(utterance) is { } direct) return direct;
         var text = Regex.Replace(utterance.Trim(), @"[.!]+$", "");
         text = Regex.Replace(text, @"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+", "");
@@ -144,6 +147,9 @@ static class QuickCommand
         if (!match.Success) return null;
         var query = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
         var item = both.Success ? Regex.Replace(both.Groups[3].Value.ToLowerInvariant(), @"\s(?:one|result)$", " video") : "first video";
+        // "Play a YouTube video": any one, not a search for the word.
+        if (!both.Success && query.Equals("youtube", StringComparison.OrdinalIgnoreCase))
+            try { return [PcAction.Browsing("https://www.youtube.com", null, null), new PcAction.Click(item)]; } catch { return null; }
         try { return [PcAction.Browsing(null, query, "youtube"), new PcAction.Click(item)]; } catch { return null; }
     }
 

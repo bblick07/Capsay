@@ -91,6 +91,9 @@ abstract record PcAction
                 return [new Message(to, message)];
             case "system_control":
                 var command = Str("command") ?? throw new SayException("Which setting?");
+                // The model asks for these as settings; they are key presses.
+                var arrow = command.ToLowerInvariant() switch { "back" or "go back" => "left", "forward" or "go forward" => "right", _ => null };
+                if (arrow != null && Shortcut.Parse(["alt", arrow]) is { } step) return [new Press(step)];
                 return [new System(SystemCommand.Parse(command) ?? throw new SayException($"I can't do \"{command}\"."))];
             default:
                 throw new SayException($"I can't do \"{action ?? "that"}\".");

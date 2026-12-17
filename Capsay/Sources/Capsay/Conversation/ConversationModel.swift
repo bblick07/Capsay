@@ -311,7 +311,8 @@ final class ConversationModel: ObservableObject {
     }
 
     /// Picks what handles this: nothing but code, the action model, or the question model.
-    private func respond(to said: String) async throws {
+    private func respond(to heard: String) async throws {
+        let said = Correction.misheard(heard)
         var text = said
         if let waiting = waitingForText {
             waitingForText = nil

@@ -339,8 +339,9 @@ sealed class ConversationModel
     }
 
     /// Picks what handles this: nothing but code, the action model, or the question model.
-    async Task Respond(string said, CancellationToken token)
+    async Task Respond(string heard, CancellationToken token)
     {
+        var said = Correction.Misheard(heard);
         // A change of mind: act on what it asks for, never on the "no" or "actually" in front.
         var text = Correction.Strip(said) ?? said;
         if (CommandRouter.AsksWhatHappened(text))

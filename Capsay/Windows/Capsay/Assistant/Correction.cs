@@ -21,4 +21,8 @@ static class Correction
             || Regex.IsMatch(rest, @"(?i)^(?:thanks?|thank you|problem|worries|way|more|one|idea|clue)\b")) return null;
         return rest;
     }
+
+    /// "Clay a youtube video" is "play ...": the two sound alike, and only "play" fits before "a video".
+    public static string Misheard(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, @"(?i)^((?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*)(?:clay|plea|blay|flay|pray|plate|lay|pay|play)(?:\s+in)?(?=\s+(?:me\s+)?(?:a|an|the|some)\s+(?:.{0,60}?\s)?videos?\b)", "$1play");
 }

@@ -228,3 +228,24 @@ final class PauseVideoTests: XCTestCase {
         XCTAssertEqual(QuickCommand.parse("resume the YouTube video", appExists: { _ in false }), .system(.playVideo))
     }
 }
+
+final class GoBackTests: XCTestCase {
+    func testGoBack() {
+        for said in ["go back", "yes, go back. the arrow on the top left", "no, like hit the back arrow on my screen", "click the back button"] {
+            XCTAssertEqual(QuickCommand.parse(said, appExists: { _ in false }), .shortcut(Shortcut(["cmd", "["])!), said)
+        }
+        XCTAssertEqual(QuickCommand.parse("go forward", appExists: { _ in false }), .shortcut(Shortcut(["cmd", "]"])!))
+        XCTAssertEqual(try MacAction.parse(#"{"action":"system_control","command":"go back"}"#), [.shortcut(Shortcut(["cmd", "["])!)])
+        XCTAssertNotEqual(QuickCommand.parse("go back to Messages", appExists: { $0 == "Messages" }), .shortcut(Shortcut(["cmd", "["])!))
+    }
+}
+
+final class MisheardPlayTests: XCTestCase {
+    func testClayIsPlay() {
+        XCTAssertEqual(Correction.misheard("clay in a youtube video"), "play a youtube video")
+        XCTAssertEqual(Correction.misheard("Clay a Minecraft video"), "play a Minecraft video")
+        XCTAssertEqual(Correction.misheard("search clay videos"), "search clay videos")
+        XCTAssertEqual(Correction.misheard("clay pottery"), "clay pottery")
+        XCTAssertEqual(QuickCommand.playVideo("play a youtube video")?.last, .click("first video"))
+    }
+}

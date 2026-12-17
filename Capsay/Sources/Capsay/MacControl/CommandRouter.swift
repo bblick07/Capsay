@@ -55,6 +55,9 @@ enum CommandRouter {
 /// Everyday one-step commands that need no model: instant, and exactly what was said.
 enum QuickCommand {
     static func parse(_ utterance: String, appExists: (String) -> Bool) -> MacAction? {
+        // "Go back", "hit the back arrow on the top left": the browser's (and Finder's) own shortcut.
+        if utterance.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go back(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?back (?:arrow|button)|(?:hit|press) back)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$"#, options: .regularExpression) != nil, let back = Shortcut(["cmd", "["]) { return .shortcut(back) }
+        if utterance.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(?:(?:yes|yeah|no|ok|okay|like|just|please|now|and|can you|could you)[, ]+)*(?:go forward(?: (?:a|one) page)?|(?:hit|click|press|tap) (?:the )?forward (?:arrow|button)|(?:hit|press) forward)(?:[,.]? (?:the arrow )?(?:at|on|in) (?:the |my )?(?:top left(?: corner)?|screen|browser|top))?[.!]?$"#, options: .regularExpression) != nil, let forward = Shortcut(["cmd", "]"]) { return .shortcut(forward) }
         if let direct = MacAction.direct(utterance) { return direct }
         var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[.!]+$"#, with: "", options: .regularExpression)
@@ -149,8 +152,12 @@ enum QuickCommand {
         let pattern = #"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)*(?:play|watch|put on|show)(?:\s+me)?\s+(?:a|an|some|any)\s+(?:(.{2,80}?)\s+videos?|videos?\s+(?:about|of|on)\s+(.{2,80}?))(?:\s+on\s+youtube)?(?:\s+please)?[.!?]?$"#
         guard let r = try? NSRegularExpression(pattern: pattern),
               let m = r.firstMatch(in: utterance, range: NSRange(utterance.startIndex..., in: utterance)),
-              let range = Range(m.range(at: 1), in: utterance) ?? Range(m.range(at: 2), in: utterance),
-              let search = try? MacAction.browse(url: nil, query: String(utterance[range]), site: "youtube") else { return nil }
+              let range = Range(m.range(at: 1), in: utterance) ?? Range(m.range(at: 2), in: utterance) else { return nil }
+        // "Play a YouTube video": any one, not a search for the word.
+        if utterance[range].lowercased() == "youtube", let home = try? MacAction.browse(url: "https://www.youtube.com", query: nil, site: nil) {
+            return [home, .click("first video")]
+        }
+        guard let search = try? MacAction.browse(url: nil, query: String(utterance[range]), site: "youtube") else { return nil }
         return [search, .click("first video")]
     }
 

@@ -87,6 +87,8 @@ enum MacAction: Equatable, Sendable {
             return [.message(to: to, text: text)]
         case "system_control":
             guard let command = string("command") else { throw Failure.invalid("Which setting?") }
+            // The model asks for these as settings; they are key presses.
+            if let key = ["back": "[", "go back": "[", "forward": "]", "go forward": "]"][command.lowercased()], let arrow = Shortcut(["cmd", key]) { return [.shortcut(arrow)] }
             guard let parsed = SystemCommand(command) else { throw Failure.unknown(command) }
             return [.system(parsed)]
         default:
