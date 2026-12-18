@@ -105,6 +105,9 @@ struct ConversationOverlayView: View {
                     ForEach(model.messages) { message in
                         if message.role == .action { ActionPill(message: message) } else { MessageBubble(message: message) }
                     }
+                    if !model.liveWords.isEmpty {
+                        MessageBubble(message: ChatMessage(role: .user, text: model.liveWords)).opacity(0.65)
+                    }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 3) // room for the glass rim
@@ -114,6 +117,7 @@ struct ConversationOverlayView: View {
             .clipped()
             .defaultScrollAnchor(.bottom)
             .onChange(of: model.messages) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.liveWords) { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: model.confirmation) { // the card takes space from the transcript
                 DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) }
             }

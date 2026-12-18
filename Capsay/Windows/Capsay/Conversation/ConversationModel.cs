@@ -37,6 +37,9 @@ sealed class ConversationModel
     }
 
     public event Action? Changed;
+    /// What is being said, as far as it is understood, while the person is still talking.
+    public string LiveWords { get; private set; } = "";
+    public void ShowLive(string text) { LiveWords = text; Notify(); }
     public List<ChatMessage> Messages { get; } = [];
     public Status Current { get; private set; } = new Status.Ready();
     public bool IsOpen { get; private set; }
@@ -98,6 +101,7 @@ sealed class ConversationModel
 
     public void Close()
     {
+        LiveWords = "";
         IsOpen = false;
         CancelReply();
         SetStatus(new Status.Ready());
@@ -224,6 +228,7 @@ sealed class ConversationModel
 
     public void ListeningStopped()
     {
+        LiveWords = "";
         if (Current is Status.Listening) SetStatus(Pending == null ? new Status.Ready() : new Status.Confirming());
     }
 
@@ -242,6 +247,7 @@ sealed class ConversationModel
 
     public void CancelTurn(Exception? error = null)
     {
+        LiveWords = "";
         if (TaskRunning && Pending == null)
         {
             // Nothing usable was heard: carry on, unless the words are still on their way to Hear().
@@ -265,6 +271,7 @@ sealed class ConversationModel
     /// What the user just said: an answer to the open question if it is one, otherwise a new message.
     public void Hear(string text, string raw)
     {
+        LiveWords = "";
         if (TaskRunning && Pending == null && agent != null)
         {
             steering++;

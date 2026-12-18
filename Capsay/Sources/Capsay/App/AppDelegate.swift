@@ -62,6 +62,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var session = 0
     private var readyUntil: Task<Void, Never>?
     private var holdLimit: Task<Void, Never>?
+    private var preview: Task<Void, Never>?
+
+    /// While a turn for the AI is recorded, shows what has been said so far, a moment behind.
+    private func startPreview(session current: Int) {
+        preview?.cancel()
+        let recorder = recorder, pipeline = pipeline, terms = settings.vocabularyTerms
+        preview = Task { [weak self] in
+            var last = ""
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                let samples = Array((await recorder.snapshot()).suffix(25 * 16_000))
+                guard samples.count > 8_000, !Task.isCancelled else { continue }
+                let heard = await pipeline.listen(samples, vocabulary: terms)
+                let text = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !Task.isCancelled, !text.isEmpty, text != last, let self, self.session == current, self.phase == .recording else { continue }
+                last = text
+                self.conversation.liveWords = text
+            }
+        }
+    }
+
+    /// Stops the preview and waits for the speech model to be free again.
+    private func endPreview() async {
+        preview?.cancel()
+        await preview?.value
+        preview = nil
+    }
 
     /// Shorter than this is a tap, which works as the normal Caps Lock.
     private static let minimumHold: Duration = .milliseconds(250)
@@ -249,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let recorder = recorder
         switch target {
         case .paste: hud.showListening { recorder.level }
-        case .conversation: conversation.startListening() // also stops any reply being read aloud
+        case .conversation: conversation.startListening(); startPreview(session: current) // also stops any reply being read aloud
         }
         recorder.start { [weak self] error in
             guard let self, let error, self.session == current, self.phase == .recording else { return }
@@ -285,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Look at the text before the cursor while the speech is transcribed, not after.
         let before = target == .paste && !tooShort ? textBeforeCursor() : nil
         Task {
+            await endPreview()
             let samples = await recorder.stop()
             // Leaving the conversation mid-turn abandons it; nothing may be sent or pasted afterwards.
             guard session == current else { return }
@@ -348,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func finish(notice: String?, pasted: Bool = false) {
+        preview?.cancel()
         if phase == .recording { Task { _ = await recorder.stop() } }
         holdLimit?.cancel()
         phase = .idle
@@ -491,6 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pressedAt = .now
         state.status = .listening
         conversation.waitForSpeech()
+        startPreview(session: current)
         recorder.start { [weak self] error in
             guard let self, let error, self.session == current, self.phase == .recording else { return }
             self.stopHandsFree(notice: error.localizedDescription)
@@ -501,7 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard autoRecording else { return }
         autoRecording = false
         session += 1
-        Task { _ = await recorder.stop() }
+        Task { await endPreview(); _ = await recorder.stop() }
         phase = .idle
         conversation.listeningStopped()
         refreshStatus()
@@ -528,6 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if target == .conversation, phase != .idle {
             session += 1 // whatever this turn was doing is now stale
             holdLimit?.cancel()
+            preview?.cancel()
             if phase == .recording { Task { _ = await recorder.stop() } }
             phase = .idle
         }

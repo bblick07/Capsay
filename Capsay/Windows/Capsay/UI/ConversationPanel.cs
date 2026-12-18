@@ -161,6 +161,8 @@ sealed class ConversationPanel
         if (handle != IntPtr.Zero) Native.MakeToolWindow(handle, clickThrough: on);
     }
 
+    readonly ChatMessage ghost = new() { Role = ChatMessage.Roles.User };
+
     void QueueRender()
     {
         if (renderQueued) return;
@@ -177,7 +179,9 @@ sealed class ConversationPanel
 
         hintBubble.Visibility = model.Messages.Count == 0 && !taskRunning ? Visibility.Visible : Visibility.Collapsed;
         // Only the last five stay on screen; the rest are still remembered.
-        var shown = model.Messages.TakeLast(5).ToList();
+        var shown = model.Messages.AsEnumerable();
+        if (model.LiveWords.Length > 0) { ghost.Text = model.LiveWords; shown = shown.Append(ghost); }
+        shown = shown.TakeLast(5).ToList();
         var live = shown.Select(m => m.Id).ToHashSet();
         foreach (var gone in bubbles.Keys.Where(id => !live.Contains(id)).ToList())
         {
@@ -189,6 +193,7 @@ sealed class ConversationPanel
         {
             if (bubbles.TryGetValue(m.Id, out var existing)) { if (existing.text.Text != m.Text) existing.text.Text = m.Text; continue; }
             var (box, text) = Bubble(m);
+            if (m == ghost) ((UIElement)text.Tag).Opacity = 0.65;
             list.Children.Insert(list.Children.IndexOf(confirmation), box);
             bubbles[m.Id] = (text, m);
         }

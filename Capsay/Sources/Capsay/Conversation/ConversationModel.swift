@@ -26,6 +26,8 @@ final class ConversationModel: ObservableObject {
     @Published private(set) var modelName = ""
     /// Listening by itself, turn after turn. Driven by HandsFreeLoop.
     @Published var handsFree = false
+    /// What is being said, as far as it is understood, while the person is still talking.
+    @Published var liveWords = ""
     @Published var speakReplies: Bool { didSet { if !speakReplies { speaker.stop() } } }
     /// A step that needs the user's click before it runs.
     struct Confirmation: Equatable, Identifiable {
@@ -88,6 +90,7 @@ final class ConversationModel: ObservableObject {
     }
 
     func close() {
+        liveWords = ""
         isOpen = false
         AppWatcher.prepareBrowsers = false
         warming?.cancel()
@@ -206,6 +209,7 @@ final class ConversationModel: ObservableObject {
     func waitForSpeech() { status = .listening }
 
     func listeningStopped() {
+        liveWords = ""
         if status == .listening { status = confirmation == nil ? .ready : .confirming }
     }
 
@@ -223,6 +227,7 @@ final class ConversationModel: ObservableObject {
     func startTranscribing() { status = .thinking }
 
     func cancelTurn(error: Error? = nil) {
+        liveWords = ""
         if taskRunning, confirmation == nil {
             // Nothing usable was heard: carry on, unless the words are still on their way to hear().
             status = .acting
@@ -245,6 +250,7 @@ final class ConversationModel: ObservableObject {
 
     /// What the user just said: an answer to the open question if it is one, otherwise a new message.
     func hear(_ text: String, raw: String) {
+        liveWords = ""
         if taskRunning, confirmation == nil, let agent {
             steering += 1
             if text.range(of: #"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b"#, options: .regularExpression) != nil {
