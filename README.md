@@ -33,7 +33,10 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 ## Features
 
 - 🎙️ **Dictation in any app.** Speech is turned into text, punctuated, stripped of "um"s and self-corrections ("Tuesday, no, Wednesday" becomes "Wednesday"), and typed in about a quarter of a second.
-- 💬 **Ask AI.** A floating chat you talk to. It answers questions, looks up live facts in your browser, and can read your screen.
+- ↩️ **"Scratch that".** Say it to remove what you just dictated, as long as you haven't typed or clicked since.
+- 📋 **Voice snippets.** Save your email or address in Settings, then say "my email" to type it.
+- 💬 **Ask AI.** A floating chat you talk to. It answers questions, looks up live facts in your browser, and can read your screen. Your words show up while you're still talking.
+- 🧩 **Your choice of model.** Pick any model you've downloaded in Ollama, with a suggestion for your computer's memory or graphics card.
 - 🖥️ **Voice commands.** "Open Spotify", "turn the volume down", "set a timer for 10 minutes", "dark mode on".
 - 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and captions. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
 - 🗣️ **Hands-free mode** and an optional **"Hey Jarvis"** wake word.
