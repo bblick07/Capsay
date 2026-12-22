@@ -121,7 +121,7 @@ sealed class ConversationModel
     async Task<OllamaModel> PrepareModel()
     {
         if (settings.PcControl && await WarmActionModel() is { } warm) return warm;
-        return await Resolve(Kind.Ask, CancellationToken.None);
+        return await Resolve(settings.PcControl ? Kind.Act : Kind.Ask, CancellationToken.None); // loaded as commands need it
     }
 
     async Task WarmPrepared(Task<OllamaModel> task)
@@ -131,7 +131,7 @@ sealed class ConversationModel
             var model = await task;
             if (Current is Status.Preparing) SetStatus(reply == null ? new Status.Ready() : new Status.Thinking());
             if (!IsOpen || preparation != task || reply != null || (await OllamaClient.Running()).Contains(model.Name)) return;
-            await ConversationEngine.Warm(model);
+            if (settings.PcControl) await ActionEngine.Warm(model); else await ConversationEngine.Warm(model);
         }
         catch (Exception e)
         {
@@ -302,7 +302,7 @@ sealed class ConversationModel
                 return;
             }
             // Other voices must not cancel the card. A new command still does.
-            if (HandsFree && !CommandRouter.IsCommand(text))
+            if (HandsFree && !CommandRouter.IsCommand(text) && !(Correction.Strip(text) is { } meant && CommandRouter.IsCommand(meant)))
             {
                 UnclearAnswer = raw;
                 Notify();
@@ -315,6 +315,8 @@ sealed class ConversationModel
             if (!HandsFree) Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Nothing is waiting for a yes or no.", IsError = true });
             return;
         }
+        // "Actually", "wait", "hmm" on their own: the thought isn't finished, so do nothing yet.
+        if (Pending == null && Regex.IsMatch(text, @"(?i)^\W*(?:actually|wait|hold on|hmm+|um+|uh+|so|okay so|well|and|but)\W*$")) return;
         if (text.Length > 0) Submit(text); // also declines an open question
     }
 

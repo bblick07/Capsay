@@ -40,6 +40,30 @@ sealed class CapsayApp
     bool autoRecording, screenAsleep;
     DateTime pressedAt;
     int session;
+    CancellationTokenSource? previewStop;
+    Task preview = Task.CompletedTask;
+
+    /// While a turn for the AI is recorded, shows what has been said so far, a moment behind.
+    void StartPreview(int current)
+    {
+        previewStop?.Cancel();
+        var stop = previewStop = new CancellationTokenSource();
+        preview = Task.Run(async () =>
+        {
+            var last = "";
+            while (!stop.IsCancellationRequested)
+            {
+                try { await Task.Delay(700, stop.Token); } catch { return; }
+                var samples = recorder.Snapshot();
+                if (samples.Length > 25 * AudioRecorder.SampleRate) samples = samples[^(25 * AudioRecorder.SampleRate)..];
+                if (samples.Length < 8000) continue;
+                var text = (await pipeline.Listen(samples, [.. settings.VocabularyTerms, settings.AssistantName])).Trim();
+                if (stop.IsCancellationRequested || text.Length == 0 || text == last) continue;
+                last = text;
+                Ui(() => { if (session == current && phase == Phase.Recording) conversation.ShowLive(text); });
+            }
+        });
+    }
     DispatcherTimer? readyUntil, holdLimit;
 
     /// Shorter than this is an accidental tap.
@@ -245,7 +269,7 @@ sealed class CapsayApp
         pressedAt = DateTime.Now;
         SetStatus("Listening");
         if (target == Target.Paste) hud.ShowListening(() => recorder.Level);
-        else conversation.StartListening(); // also stops any reply being read aloud
+        else { conversation.StartListening(); StartPreview(current); } // also stops any reply being read aloud
         recorder.Start(error =>
         {
             if (error == null || session != current || phase != Phase.Recording) return;
@@ -275,7 +299,10 @@ sealed class CapsayApp
             SetStatus("Processing");
             if (target == Target.Paste) hud.ShowTranscribing(); else conversation.StartTranscribing();
         }
-        var samples = await recorder.Stop();
+        previewStop?.Cancel();
+        var speaking = preview;
+        var samples = await recorder.Stop(); // first, so a late stop can't end the next recording
+        try { await speaking; } catch { }
         // Leaving the conversation mid-turn abandons it; nothing may be sent or pasted afterwards.
         if (session != current) return;
         if (tooShort) { Finish(null); return; }
@@ -340,6 +367,7 @@ sealed class CapsayApp
 
     void Finish(string? notice, bool pasted = false)
     {
+        previewStop?.Cancel();
         if (phase == Phase.Recording) _ = recorder.Stop();
         holdLimit?.Stop();
         phase = Phase.Idle;
@@ -475,6 +503,7 @@ sealed class CapsayApp
         pressedAt = DateTime.Now;
         SetStatus("Listening");
         conversation.WaitForSpeech();
+        StartPreview(current);
         recorder.Start(error =>
         {
             if (error == null || session != current || phase != Phase.Recording) return;
@@ -487,6 +516,7 @@ sealed class CapsayApp
         if (!autoRecording) return;
         autoRecording = false;
         session++;
+        previewStop?.Cancel();
         _ = recorder.Stop();
         phase = Phase.Idle;
         conversation.ListeningStopped();
@@ -523,6 +553,7 @@ sealed class CapsayApp
         {
             session++; // whatever this turn was doing is now stale
             holdLimit?.Stop();
+            previewStop?.Cancel();
             if (phase == Phase.Recording) _ = recorder.Stop();
             phase = Phase.Idle;
         }

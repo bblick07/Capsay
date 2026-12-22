@@ -84,12 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Stops the preview and waits for the speech model to be free again.
-    private func endPreview() async {
-        preview?.cancel()
-        await preview?.value
-        preview = nil
-    }
 
     /// Shorter than this is a tap, which works as the normal Caps Lock.
     private static let minimumHold: Duration = .milliseconds(250)
@@ -312,9 +306,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Look at the text before the cursor while the speech is transcribed, not after.
         let before = target == .paste && !tooShort ? textBeforeCursor() : nil
+        preview?.cancel()
+        let speaking = preview
         Task {
-            await endPreview()
-            let samples = await recorder.stop()
+            let samples = await recorder.stop() // first, so a late stop can't end the next recording
+            await speaking?.value // the speech model is free again
             // Leaving the conversation mid-turn abandons it; nothing may be sent or pasted afterwards.
             guard session == current else { return }
             guard !tooShort else { return finish(notice: nil) }
@@ -532,7 +528,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard autoRecording else { return }
         autoRecording = false
         session += 1
-        Task { await endPreview(); _ = await recorder.stop() }
+        preview?.cancel()
+        Task { _ = await recorder.stop() }
         phase = .idle
         conversation.listeningStopped()
         refreshStatus()

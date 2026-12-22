@@ -67,12 +67,6 @@ sealed class CapsayApp
         });
     }
 
-    /// Stops the preview and waits for the speech model to be free again.
-    async Task EndPreview()
-    {
-        previewStop?.Cancel();
-        try { await preview; } catch { }
-    }
     DispatcherTimer? readyUntil, holdLimit;
 
     /// Shorter than this is an accidental tap.
@@ -310,8 +304,10 @@ sealed class CapsayApp
             SetStatus("Processing");
             if (target == Target.Paste) hud.ShowTranscribing(); else conversation.StartTranscribing();
         }
-        await EndPreview();
-        var samples = await recorder.Stop();
+        previewStop?.Cancel();
+        var speaking = preview;
+        var samples = await recorder.Stop(); // first, so a late stop can't end the next recording
+        try { await speaking; } catch { }
         // Leaving the conversation mid-turn abandons it; nothing may be sent or pasted afterwards.
         if (session != current) return;
         if (tooShort) { Finish(null); return; }

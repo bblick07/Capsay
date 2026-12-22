@@ -126,7 +126,7 @@ final class ConversationModel: ObservableObject {
     }
 
     private func resolve(_ kind: Kind) async throws -> OllamaModel {
-        let name = kind == .act ? ActionEngine.fallback : ConversationEngine.defaultModel
+        let name = kind == .act || ModelTier.current.oneModel ? ActionEngine.fallback : ConversationEngine.defaultModel
         let progress: ProgressFn = { [weak self] fraction in Task { @MainActor in self?.showDownload(name, fraction) } }
         return kind == .act
             ? try await ActionEngine.resolve(settings.actionModel, progress: progress)

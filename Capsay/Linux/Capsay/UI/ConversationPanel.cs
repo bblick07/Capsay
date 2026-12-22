@@ -165,6 +165,8 @@ sealed class ConversationPanel
         UpdateClickable();
     }
 
+    readonly ChatMessage ghost = new() { Role = ChatMessage.Roles.User };
+
     void QueueRender()
     {
         if (renderQueued) return;
@@ -180,17 +182,22 @@ sealed class ConversationPanel
         handsFreeLit(model.HandsFree);
 
         hintBubble.IsVisible = model.Messages.Count == 0 && !taskRunning;
-        var live = model.Messages.Select(m => m.Id).ToHashSet();
+        // Only the last five stay on screen; the words being said now are the newest.
+        var shown = model.Messages.AsEnumerable();
+        if (model.LiveWords.Length > 0) { ghost.Text = model.LiveWords; shown = shown.Append(ghost); }
+        shown = shown.TakeLast(5).ToList();
+        var live = shown.Select(m => m.Id).ToHashSet();
         foreach (var gone in bubbles.Keys.Where(id => !live.Contains(id)).ToList())
         {
             list.Children.Remove(bubbles[gone].box);
             bubbles.Remove(gone);
         }
         var atBottom = scroll.Offset.Y >= scroll.Extent.Height - scroll.Viewport.Height - 4;
-        foreach (var m in model.Messages)
+        foreach (var m in shown)
         {
             if (bubbles.TryGetValue(m.Id, out var existing)) { if (existing.text.Text != m.Text) existing.text.Text = m.Text; continue; }
             var (box, text) = Bubble(m);
+            if (m == ghost) box.Opacity = 0.65;
             list.Children.Insert(list.Children.IndexOf(confirmation), box);
             bubbles[m.Id] = (text, box);
         }
