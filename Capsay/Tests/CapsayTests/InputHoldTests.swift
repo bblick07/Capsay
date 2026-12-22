@@ -17,6 +17,11 @@ final class InputHoldTests: XCTestCase {
         }
     }
 
+    func testThePointerIsOnlyHandedBackDuringATask() {
+        XCTAssertNil(InputInjector.home())
+        InputInjector.$since.withValue(InputInjector.holds) { XCTAssertNotNil(InputInjector.home()) }
+    }
+
     func testAHeldClickPostsNothing() async {
         let before = InputInjector.lastPosted
         await InputInjector.$since.withValue(InputInjector.holds - 1) {

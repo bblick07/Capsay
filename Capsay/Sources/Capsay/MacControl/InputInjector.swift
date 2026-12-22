@@ -33,6 +33,16 @@ enum InputInjector {
         event.post(tap: .cghidEventTap)
     }
 
+    /// Where the person's pointer is, to be handed back after a task step borrows it. Outside a task
+    /// ("click Save"), the pointer stays where it was sent.
+    static func home() -> CGPoint? { since == nil ? nil : CGEvent(source: nil)?.location }
+
+    /// Not after a pause or stop: the person has the mouse then, and it must not jump.
+    private static func putBack(_ home: CGPoint?) {
+        guard let home, !interrupted else { return }
+        post(CGEvent(mouseEventSource: source(), mouseType: .mouseMoved, mouseCursorPosition: home, mouseButton: .left))
+    }
+
     /// Moves the pointer there smoothly, so the person can follow what is happening.
     static func glide(to point: CGPoint) async {
         let source = source()
@@ -52,6 +62,8 @@ enum InputInjector {
 
     /// Scrolls whatever is under `point` by a screenful, give or take.
     static func scroll(at point: CGPoint, down: Bool) async {
+        let home = home()
+        defer { putBack(home) }
         await glide(to: point)
         for _ in 0..<5 {
             if interrupted { return }
@@ -110,6 +122,8 @@ enum InputInjector {
 
     static func click(_ point: CGPoint) async throws {
         let source = source()
+        let home = home()
+        defer { putBack(home) }
         await glide(to: point)
         try check()
         post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))

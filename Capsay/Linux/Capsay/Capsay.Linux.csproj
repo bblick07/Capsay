@@ -12,7 +12,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>none</DebugType>
-    <Version>4.0.2</Version>
+    <Version>4.0.3</Version>
     <Product>Capsay</Product>
     <NoWarn>CA1416</NoWarn>
     <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
