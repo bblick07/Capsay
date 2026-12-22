@@ -608,13 +608,18 @@ final class ConversationModel: ObservableObject {
         }
     }
 
+    private var lastPage: PageFocus.Sent?
+
     private func answer(from page: PageReader.Page, question: String, about: String?, app: String? = nil, picture: String? = nil,
                         model: OllamaModel) async throws {
         try Task.checkCancellation()
         status = .thinking
+        let excerpt = PageFocus.excerpt(page.text, question: question, after: lastPage)
+        lastPage = PageFocus.Sent(page: page.text, text: excerpt)
+        let partial = excerpt != page.text
         var bubble: UUID?
-        try await ConversationEngine.read(page.text, question: question, about: about, app: app, picture: picture, model: model) { [self] piece in
-            guard !Task.isCancelled else { return }
+        var held = "", holding = partial, missing = false
+        func show(_ piece: String) {
             if bubble == nil {
                 var first = ChatMessage(role: .assistant, text: "")
                 first.fromPage = true
@@ -622,8 +627,29 @@ final class ConversationModel: ObservableObject {
                 messages.append(first)
                 status = .replying
             }
-            if let bubble { show(piece, in: bubble) }
+            if let bubble { self.show(piece, in: bubble) }
             if speakReplies { speaker.add(piece) }
+        }
+        // The first sentence of an answer from part of the page is checked before it is shown.
+        func release() {
+            holding = false
+            missing = PageFocus.saysMissing(held)
+            if !missing { show(held) }
+        }
+        try await ConversationEngine.read(excerpt, question: question, about: about, app: app, picture: picture, model: model) { piece in
+            guard !Task.isCancelled, !missing else { return }
+            guard holding else { return show(piece) }
+            held += piece
+            if held.count >= 100 || held.range(of: #"[.!?]\s"#, options: .regularExpression) != nil { release() }
+        }
+        try Task.checkCancellation()
+        if holding, !held.isEmpty { release() }
+        guard missing else { return }
+        // Not in that part: read the whole page.
+        lastPage = PageFocus.Sent(page: page.text, text: page.text)
+        try await ConversationEngine.read(page.text, question: question, about: about, app: app, picture: picture, model: model) { piece in
+            guard !Task.isCancelled else { return }
+            show(piece)
         }
     }
 
@@ -865,7 +891,7 @@ final class ConversationModel: ObservableObject {
             _ = try await executor.run(.shortcut(enter))
         } else {
             _ = try await executor.run(try MacAction.browse(url: "https://www.desmos.com/calculator", query: nil, site: nil))
-            try await Task.sleep(for: .milliseconds(3500)) // the calculator loads and puts the cursor on line 1
+            try await ScreenSettle.waitForPageField(most: .milliseconds(3500)) // the calculator loads and puts the cursor on line 1
         }
         try Task.checkCancellation()
         guard await TabSwitcher.frontURL()?.contains("desmos.com") != false else { return report("Desmos didn't come to the front, so I didn't type anything.") }
@@ -881,9 +907,8 @@ final class ConversationModel: ObservableObject {
             try Task.checkCancellation()
             status = .acting
             // A click right after opening a page must not land on the page that was there before.
-            var pause = 300
-            if i > 0, case .browse = steps[i - 1], case .click = step { pause = 2500 }
-            if i > 0 { try await Task.sleep(for: .milliseconds(pause)) } // let the previous step take effect
+            if i > 0, case .browse(let url, _) = steps[i - 1], case .click = step { try await ScreenSettle.waitForPage(url, most: .milliseconds(2500)) }
+            else if i > 0 { try await Task.sleep(for: .milliseconds(300)) } // let the previous step take effect
             do {
                 let done = try await executor.run(step)
                 try Task.checkCancellation()

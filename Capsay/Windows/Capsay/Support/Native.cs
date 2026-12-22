@@ -113,6 +113,17 @@ static class Native
     public static readonly IntPtr HWND_BROADCAST = new(0xffff);
     public const uint WM_SETTINGCHANGE = 0x1A, SMTO_ABORTIFHUNG = 0x2;
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct GUITHREADINFO { public int cbSize, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+
+    /// Whether something in the window's app has the keyboard.
+    public static bool HasFocus(IntPtr hWnd)
+    {
+        var info = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+        return GetGUIThreadInfo(GetWindowThreadProcessId(hWnd, out _), ref info) && info.focus != IntPtr.Zero;
+    }
+
     public static uint ProcessOf(IntPtr hWnd) { GetWindowThreadProcessId(hWnd, out var pid); return pid; }
 
     public static string ClassOf(IntPtr hWnd)

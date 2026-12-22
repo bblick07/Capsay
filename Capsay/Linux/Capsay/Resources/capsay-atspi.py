@@ -235,6 +235,7 @@ def m_snap(a):
     fx, fy, fw, fh = box(root)
     shot = {"box": [fx, fy, fw, fh], "title": root.get_name() or "", "controls": [], "pieces": [], "below": False, "above": False, "url": ""}
     last_piece, order, web = "", 0, False
+    doc, area = None, 0
     for acc, r, in_web in walk(root, 6000, time.monotonic() + 4, False):
         order += 1
         b = box(acc)
@@ -249,6 +250,8 @@ def m_snap(a):
             continue
         if r == "document":
             web = True
+            if b[2] * b[3] > area:
+                doc, area = acc, b[2] * b[3]
             continue
         if r == "text":
             t = text_of(acc, 300)
@@ -264,7 +267,7 @@ def m_snap(a):
         n = node(acc, r, in_web, order, True, True)
         if n:
             shot["controls"].append(n)
-    shot["url"] = m_url({"frame": a["frame"]})
+    shot["url"] = page_url(root, doc)  # the document was seen on the way: no second walk
     shot["webpage"] = web
     return shot
 
@@ -277,17 +280,44 @@ def document(root):
                 best, area = acc, b[2] * b[3]
     return best
 
+def doc_url(doc):
+    for key in ("DocURL", "URI", "URL"):
+        try:
+            v = doc.get_document_attribute_value(key)
+            if v and "://" in v:
+                return v
+        except Exception:
+            pass
+    return ""
+
+def m_docurl(a):
+    doc = document(get(a["frame"]))
+    return doc_url(doc) if doc is not None else ""
+
+def m_inpage(a):
+    acc = last["focus"]
+    if acc is None or not has(acc, Atspi.StateType.FOCUSED) or role(acc) != "edit":
+        return False
+    for _ in range(60):
+        try:
+            acc = acc.get_parent()
+        except Exception:
+            return False
+        if acc is None:
+            return False
+        if role(acc) == "document":
+            return True
+    return False
+
 def m_url(a):
     root = get(a["frame"])
-    doc = document(root)
-    if doc is not None:
-        for key in ("DocURL", "URI", "URL"):
-            try:
-                v = doc.get_document_attribute_value(key)
-                if v and "://" in v:
-                    return v
-            except Exception:
-                pass
+    return page_url(root, document(root))
+
+# The page's address, from the document when it says, else from the address bar.
+def page_url(root, doc):
+    v = doc_url(doc) if doc is not None else ""
+    if v:
+        return v
     for acc, r, _ in walk(root, 1500, time.monotonic() + 1, False):
         if r != "edit":
             continue
@@ -300,7 +330,8 @@ def m_url(a):
 
 def m_page(a):
     root = get(a["frame"])
-    doc = document(root) or root
+    page = document(root)
+    doc = page or root
     pieces = []
     for acc, r, _ in walk(doc, 8000, time.monotonic() + 4, True):
         if r == "edit" and acc.get_role_name() == "password text":
@@ -315,7 +346,7 @@ def m_page(a):
             name = (acc.get_name() or "").strip()
             if name:
                 pieces.append(name)
-    return {"pieces": pieces}
+    return {"pieces": pieces, "url": page_url(root, page)}
 
 def m_invoke(a):
     acc = get(a["id"])

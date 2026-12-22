@@ -198,16 +198,20 @@ sealed class ActionExecutor
         };
     }
 
+    bool approvalAsked; // the last Approve put a question up
+
     /// Applies the policy now, and makes sure nothing changed while the question was up.
     async Task<ActionContext> Approve(PcAction action, string elementText, CancellationToken token)
     {
         var app = Front();
         if (app.IsSelf) throw new SayException("Click the app you want first: Capsay's panel is in front.");
+        approvalAsked = false;
         var before = await Context(app, elementText);
         switch (ActionPolicy.Decide(action, before))
         {
             case ActionPolicy.Verdict.Refuse refuse: throw new SayException(refuse.Why);
             case ActionPolicy.Verdict.Confirm confirm:
+                approvalAsked = true;
                 if (!await Confirm(confirm.Question, action.TopicFor(before.AppName))) throw new SayException("Cancelled");
                 var after = await Context(Front(), elementText);
                 if (after.Process != before.Process || after.FocusedIsSecure != before.FocusedIsSecure
@@ -273,8 +277,19 @@ sealed class ActionExecutor
 
         await Approve(new PcAction.Click(label), match.IsVideo ? "" : match.Text, token);
         // The page may have shifted while a question was up: the element must still be there and still say the same.
-        var target = (await Task.Run(() => UiaScanner.Find(label, app.Window), token)).match;
-        if (target == null || target.Text != match.Text) throw new SayException("That moved, so I stopped.");
+        var target = match;
+        if (approvalAsked)
+        {
+            var again = (await Task.Run(() => UiaScanner.Find(label, app.Window), token)).match;
+            if (again == null || again.Text != match.Text) throw new SayException("That moved, so I stopped.");
+            target = again;
+        }
+        else
+        {
+            // Nothing was asked, so no time has passed: only where it is now is read again.
+            try { target = match with { Box = await Task.Run(() => UiaScanner.Bounds(match.Element), token) }; }
+            catch (Exception e) when (e is not OperationCanceledException) { throw new SayException("That moved, so I stopped."); }
+        }
 
         var done = $"Clicked \"{Text.Brief(target.Display)}\"";
         await ShowCursor(target.Box);

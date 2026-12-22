@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Waits for the screen to stop changing after a step, instead of a fixed pause: quick pages
 /// move on at once, slow ones get the time they need.
@@ -78,6 +78,49 @@ enum ScreenSettle {
             let now = await Task.detached { AXScanner.fingerprint(pid: pid) }.value
             if now != last { last = now; stillSince = ContinuousClock.now }
             else if ContinuousClock.now - stillSince >= axStillFor { return }
+        }
+    }
+
+    // MARK: Pages
+
+    /// Waits until the browser in front shows this address and has stopped changing, or `most` has
+    /// passed. A page that redirects never matches and gets the full time.
+    static func waitForPage(_ url: URL, most: Duration) async throws {
+        if disabled { return }
+        let start = ContinuousClock.now
+        try await Task.sleep(for: .milliseconds(400))
+        var last: Int?, stillSince = start
+        while ContinuousClock.now - start < most {
+            if let pid = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) {
+                let (shown, now) = await Task.detached { (AXScanner.pageURL(pid: pid), AXScanner.fingerprint(pid: pid, maxVisited: 1500)) }.value
+                if !samePage(shown, url) { last = nil }
+                else if now != last { last = now; stillSince = ContinuousClock.now }
+                else if ContinuousClock.now - stillSince >= .milliseconds(400) { return }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    static func samePage(_ shown: String, _ wanted: URL) -> Bool {
+        guard let a = URL(string: shown) else { return false }
+        func key(_ u: URL) -> String {
+            let host = (u.host ?? "").lowercased(), path = u.path == "/" ? "" : u.path
+            return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + path + "?" + (u.query ?? "").replacingOccurrences(of: "+", with: "%20")
+        }
+        return key(a) == key(wanted)
+    }
+
+    /// Waits until the cursor is in a text field of the web page itself, or `most` has passed.
+    static func waitForPageField(most: Duration) async throws {
+        if disabled { return }
+        let start = ContinuousClock.now
+        try await Task.sleep(for: .milliseconds(600))
+        var ready = 0
+        while ContinuousClock.now - start < most {
+            if let pid = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier }),
+               await Task.detached(operation: { AXScanner.isInPageField(pid: pid) && AXScanner.pageURL(pid: pid).contains("desmos.com/calculator") }).value { ready += 1 } else { ready = 0 }
+            if ready == 3 { return }
+            try await Task.sleep(for: .milliseconds(100))
         }
     }
 }

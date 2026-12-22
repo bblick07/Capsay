@@ -86,24 +86,38 @@ enum HardWords {
         let target = sounds(Array(word.utf8))
         var found: [Option] = []
         let opens = (Array(word.utf8)[0], Array(word.utf8)[1])
+        let lock = NSLock()
         data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
-            var start = 0
-            for i in 0..<bytes.count where bytes[i] == 10 {
-                let n = i - start
-                if n >= minimumLength - 1, n >= 2, abs(n - word.utf8.count) <= 4, bytes[start] >= 97, // lowercase entries only: no names
-                   // Same opening sound, give or take a vowel: skips most of the list before copying anything.
-                   opening(bytes[start], bytes[start + 1], opens.0, opens.1) {
-                    let entry = Array(UnsafeBufferPointer(rebasing: bytes[start..<i]))
-                    let s = sounds(entry)
-                    let limit = (max(Self.limit(word.utf8.count), maximumDistanceAgreed) + margin) * Double(max(s.count, target.count))
-                    if abs(s.count - target.count) <= 3, let d = distance(target, s, limit: limit) {
-                        found.append(Option(word: String(decoding: entry, as: UTF8.self), distance: d / Double(max(s.count, target.count))))
+            // Cut at line ends, one piece per core.
+            let parts = max(1, min(8, ProcessInfo.processInfo.activeProcessorCount))
+            let edges = (0...parts).map { k -> Int in
+                var at = bytes.count * k / parts
+                while at > 0, at < bytes.count, bytes[at - 1] != 10 { at += 1 }
+                return at
+            }
+            DispatchQueue.concurrentPerform(iterations: parts) { part in
+                var near: [Option] = []
+                var start = edges[part]
+                for i in edges[part]..<edges[part + 1] where bytes[i] == 10 {
+                    let n = i - start
+                    if n >= minimumLength - 1, n >= 2, abs(n - word.utf8.count) <= 4, bytes[start] >= 97, // lowercase entries only: no names
+                       // Same opening sound, give or take a vowel: skips most of the list before copying anything.
+                       opening(bytes[start], bytes[start + 1], opens.0, opens.1) {
+                        let entry = Array(UnsafeBufferPointer(rebasing: bytes[start..<i]))
+                        let s = sounds(entry)
+                        let limit = (max(Self.limit(word.utf8.count), maximumDistanceAgreed) + margin) * Double(max(s.count, target.count))
+                        if abs(s.count - target.count) <= 3, let d = distance(target, s, limit: limit) {
+                            near.append(Option(word: String(decoding: entry, as: UTF8.self), distance: d / Double(max(s.count, target.count))))
+                        }
                     }
+                    start = i + 1
                 }
-                start = i + 1
+                lock.withLock { found += near }
             }
         }
+        // The pieces finish in any order; ties must not depend on which was first.
+        found.sort { $0.word < $1.word }
         return found
     }
 

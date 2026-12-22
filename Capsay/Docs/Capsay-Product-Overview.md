@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 4.0.0** (build 59), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 4.0.1** (build 60), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -152,7 +152,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 3-app, 15-step task (simulated) | 12 s | |
 
 **Memory:**
-- Capsay itself uses about 360–430 MB.
+- Capsay itself uses about 300 MB.
 - The AI model takes another 4.4 GB while Ask AI is in use, and is freed after 5 idle minutes.
 
 ## 8. How it's built
@@ -268,3 +268,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **3.5.2** | Code check: Linux now really shows live words (3.4.0 missed it) and keeps the last five messages; live words can no longer cut off the next recording; the first-run download names the right model; on Windows and Linux a lone "actually" or "um" no longer reaches the AI, a corrected command answers past an open question in hands-free, and the model is warmed for commands. |
 | **3.5.3** | Dictation: a correction with a hesitation before it ("three, uh, actually two") now keeps only the correction. |
 | **4.0.0** | "Scratch that" removes what was just pasted (only if nothing was typed or clicked since); voice snippets ("my email" types your saved text); Settings suggests a model that fits your computer's memory or graphics card. |
+| **4.0.1** | Faster, with no new features: simple questions about a long page start answering in about half the time (the parts that match are read first, and the whole page if the answer isn't there); about 125 MB less memory on Mac; shorter waits after opening apps and pages; faster word repair; screen reading in one pass on Windows and Linux; the second "Ask AI model" picker in Mac Settings is gone. |

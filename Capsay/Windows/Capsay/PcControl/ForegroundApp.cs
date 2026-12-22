@@ -13,6 +13,8 @@ sealed record ForegroundApp(IntPtr Window, uint Pid, string Process, string Name
     public bool IsChromium => Chromium.Contains(Process);
     public bool IsSelf => Pid == (uint)Environment.ProcessId;
 
+    static readonly Dictionary<(IntPtr, uint), (string Process, string Name)> Known = [];
+
     public static ForegroundApp? Current()
     {
         var hWnd = Native.GetForegroundWindow();
@@ -23,13 +25,25 @@ sealed record ForegroundApp(IntPtr Window, uint Pid, string Process, string Name
     {
         var pid = Native.ProcessOf(hWnd);
         string process = "", name = "";
-        try
+        // Opening the process and its file is slow, and this is asked many times a second while waiting.
+        // The window is part of the key, so a reused process number can't bring back an old name.
+        lock (Known)
+            if (Known.TryGetValue((hWnd, pid), out var known)) (process, name) = known;
+        if (process.Length == 0)
         {
-            using var p = System.Diagnostics.Process.GetProcessById((int)pid);
-            process = p.ProcessName.ToLowerInvariant();
-            try { name = p.MainModule?.FileVersionInfo.FileDescription ?? ""; } catch { }
+            try
+            {
+                using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+                process = p.ProcessName.ToLowerInvariant();
+                try { name = p.MainModule?.FileVersionInfo.FileDescription ?? ""; } catch { }
+            }
+            catch { }
+            lock (Known)
+            {
+                if (Known.Count > 200) Known.Clear();
+                if (process.Length > 0) Known[(hWnd, pid)] = (process, name);
+            }
         }
-        catch { }
         // Store apps all live in ApplicationFrameHost; the window title is the app's own name.
         if (process == "applicationframehost" || name.Length == 0 || name.Contains("Host", StringComparison.Ordinal))
         {
@@ -48,6 +62,11 @@ sealed record ForegroundApp(IntPtr Window, uint Pid, string Process, string Name
             if (Current() is { } app && matches(app)) break;
             await Task.Delay(75, token);
         }
-        await Task.Delay(250, token); // let its window take focus
+        // Let its window take focus: usually a few milliseconds, at most a quarter of a second.
+        for (int i = 0; i < 5; i++)
+        {
+            await Task.Delay(50, token);
+            if (Current() is { } app && matches(app) && Native.HasFocus(app.Window)) return;
+        }
     }
 }

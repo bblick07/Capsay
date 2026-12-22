@@ -274,6 +274,34 @@ enum AXScanner {
         return hasher.finalize()
     }
 
+    /// The address of the page in the front window, or "".
+    static func pageURL(pid: pid_t) -> String {
+        guard let window = window(pid) else { return "" }
+        let names = [kAXRoleAttribute, kAXChildrenAttribute, kAXURLAttribute] as CFArray
+        var queue = [window], next = 0
+        while next < queue.count, next < 1500 {
+            var raw: CFArray?
+            let status = AXUIElementCopyMultipleAttributeValues(queue[next], names, AXCopyMultipleAttributeOptions(), &raw)
+            next += 1
+            guard status == .success, let v = raw as? [AnyObject], v.count == 3 else { continue }
+            if v[0] as? String == "AXWebArea", let url = (v[2] as? URL)?.absoluteString ?? v[2] as? String, !url.isEmpty { return url }
+            queue += v[1] as? [AXUIElement] ?? []
+        }
+        return ""
+    }
+
+    /// Whether the cursor is in a text field that belongs to the web page, not to the browser.
+    static func isInPageField(pid: pid_t) -> Bool {
+        guard let focused = element(root(pid), kAXFocusedUIElementAttribute), ActionPolicy.isTextRole(string(focused, kAXRoleAttribute) ?? "") else { return false }
+        var at = element(focused, kAXParentAttribute)
+        for _ in 0..<60 {
+            guard let here = at else { return false }
+            if string(here, kAXRoleAttribute) == "AXWebArea" { return true }
+            at = element(here, kAXParentAttribute)
+        }
+        return false
+    }
+
     /// Every usable control under `start`, with whether it belongs to a web page.
     private static func collect(_ start: AXUIElement, sawWeb: inout Bool) -> [Node] {
         let names = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute,

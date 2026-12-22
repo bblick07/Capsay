@@ -67,25 +67,23 @@ static class UiaScanner
         if (wantUrls) request.Add(ValuePattern.ValueProperty);
         request.TreeScope = TreeScope.Element;
 
+        // Pages and controls in one pass: each search walks the whole window.
         var webAreas = new List<Rect>();
-        try
-        {
-            var documents = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
-            foreach (AutomationElement d in documents)
-            {
-                var r = d.Current.BoundingRectangle;
-                if (!r.IsEmpty && r.Width > 50 && r.Height > 50) webAreas.Add(r);
-            }
-        }
-        catch { }
-
-        var condition = new OrCondition(Clickable.Select(t => (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t)).ToArray());
+        var condition = new OrCondition(Clickable.Append(ControlType.Document).Select(t => (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t)).ToArray());
         AutomationElementCollection found;
         using (request.Activate())
         {
             try { found = window.FindAll(TreeScope.Descendants, condition); }
-            catch { return ([], webAreas.Count > 0); }
+            catch { return ([], false); }
         }
+        foreach (AutomationElement d in found)
+            try
+            {
+                if ((ControlType)d.GetCachedPropertyValue(AutomationElement.ControlTypeProperty) != ControlType.Document) continue;
+                var r = (Rect)d.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
+                if (!r.IsEmpty && r.Width > 50 && r.Height > 50) webAreas.Add(r);
+            }
+            catch (Exception e) when (e is ElementNotAvailableException or InvalidOperationException) { }
         var nodes = new List<Node>();
         int order = 0;
         foreach (AutomationElement e in found)
@@ -95,6 +93,7 @@ static class UiaScanner
             {
                 if (!(bool)e.GetCachedPropertyValue(AutomationElement.IsEnabledProperty)) continue;
                 var type = (ControlType)e.GetCachedPropertyValue(AutomationElement.ControlTypeProperty);
+                if (type == ControlType.Document) continue;
                 var box = (Rect)e.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
                 var labels = new List<string>();
                 foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.HelpTextProperty })
@@ -203,19 +202,59 @@ static class UiaScanner
     {
         try
         {
-            var edits = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+            // Names and values come back with the search, not one question per field.
+            var request = new CacheRequest();
+            request.Add(AutomationElement.NameProperty);
+            request.Add(ValuePattern.ValueProperty);
+            AutomationElementCollection edits;
+            using (request.Activate())
+                edits = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
             foreach (AutomationElement e in edits)
-            {
-                var name = e.Current.Name.ToLowerInvariant();
-                if (!name.Contains("address") && !name.Contains("search or enter") && !name.Contains("enter address") && !name.Contains("url")) continue;
-                if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out var p)) continue;
-                var value = ((ValuePattern)p).Current.Value.Trim();
-                if (value.Length == 0 || value.Contains(' ')) continue;
-                return value.Contains("://") ? value : "https://" + value;
-            }
+                if (Address(e.GetCachedPropertyValue(AutomationElement.NameProperty) as string, e.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string) is { } url) return url;
         }
         catch { }
         return "";
+    }
+
+    /// The full URL in a field, when its name says it is the address bar.
+    static string? Address(string? label, string? held)
+    {
+        var name = (label ?? "").ToLowerInvariant();
+        if (!name.Contains("address") && !name.Contains("search or enter") && !name.Contains("enter address") && !name.Contains("url")) return null;
+        var value = (held ?? "").Trim();
+        if (value.Length == 0 || value.Contains(' ')) return null;
+        return value.Contains("://") ? value : "https://" + value;
+    }
+
+    /// The address the page itself reports, which changes only once it has loaded; "" when it doesn't say.
+    public static string PageUrl(IntPtr hWnd)
+    {
+        try
+        {
+            var request = new CacheRequest();
+            request.Add(ValuePattern.ValueProperty);
+            using (request.Activate())
+                return Window(hWnd)?.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document))
+                    ?.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string ?? "";
+        }
+        catch { return ""; }
+    }
+
+    /// Whether the cursor is in a text field that belongs to the web page, not to the browser.
+    public static bool IsInPageField()
+    {
+        try
+        {
+            var at = AutomationElement.FocusedElement;
+            if (at == null || at.Current.ControlType != ControlType.Edit) return false;
+            for (int i = 0; i < 60 && at != null; i++)
+            {
+                at = TreeWalker.ControlViewWalker.GetParent(at);
+                if (at?.Current.ControlType == ControlType.Document) return true;
+            }
+        }
+        catch { }
+        return false;
     }
 
     /// Moves a window to a frame, in physical pixels.
@@ -273,7 +312,6 @@ static class UiaScanner
             shot.Title = window.Current.Name ?? "";
         }
         catch { return shot; }
-        if (browser) shot.Url = BrowserUrl(window);
 
         var request = new CacheRequest();
         foreach (var p in new AutomationProperty[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty,
@@ -329,6 +367,8 @@ static class UiaScanner
                 var labels = new List<string>();
                 if (name.Length > 0) labels.Add(name);
                 if (e.GetCachedPropertyValue(AutomationElement.HelpTextProperty) is string help && Text.Collapse(help) is { Length: > 0 } h && h != name) labels.Add(h);
+                if (browser && shot.Url.Length == 0 && type == ControlType.Edit && !inWeb)
+                    shot.Url = Address(name, e.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string) ?? "";
                 var isPassword = (bool)e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty);
                 string? value = null;
                 if (!isPassword && e.GetCachedPropertyValue(ValuePattern.ValueProperty, true) is string v && v.Length > 0) value = Text.Collapse(v);
@@ -346,6 +386,8 @@ static class UiaScanner
             catch (ElementNotAvailableException) { }
             catch (InvalidOperationException) { }
         }
+        // Full screen hides the address bar from the pass above.
+        if (browser && shot.Url.Length == 0) shot.Url = BrowserUrl(window);
         // On a web page, the browser's own toolbar is noise: keep only its address field and the page.
         if (webAreas.Count > 0 && shot.Controls.Any(c => c.InWeb))
             shot.Controls = shot.Controls.Where(c => c.InWeb || c.Role is "edit" or "combo box" && c.Labels[0].Contains("address", StringComparison.OrdinalIgnoreCase)).ToList();

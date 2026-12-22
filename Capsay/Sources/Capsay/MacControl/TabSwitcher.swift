@@ -80,8 +80,8 @@ enum TabSwitcher {
     /// The address of the tab in front, when the front app is a browser that can be asked.
     static func frontURL() async -> String? {
         guard let id = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }),
-              let tabs = await tabs(id), let front = await activeIndex(id), front < tabs.count else { return nil }
-        return tabs[front].url
+              chromium.contains(id) || id == "com.apple.Safari" else { return nil }
+        return await run("tell application id \"\(id)\" to get URL of \(id == "com.apple.Safari" ? "current" : "active") tab of front window", list: true)?.first
     }
 
     /// Opens the page in a tab that is already on that site, instead of a new one: the tab in front
@@ -90,7 +90,7 @@ enum TabSwitcher {
     static func reuse(_ url: URL, in id: String) async -> Bool {
         guard chromium.contains(id) || id == "com.apple.Safari", let host = url.host.map(bare),
               await MainActor.run(body: { !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }),
-              let tabs = await tabs(id), let front = await activeIndex(id), front < tabs.count else { return false }
+              let (tabs, front) = await tabsAndFront(id) else { return false }
         let safari = id == "com.apple.Safari"
         let target = url.absoluteString.replacingOccurrences(of: "\"", with: "%22")
         let onSite = { (t: Tab) in URL(string: t.url)?.host.map(bare) == host }
@@ -115,7 +115,7 @@ enum TabSwitcher {
     /// False when the browser isn't running, can't be asked, or has none.
     static func show(_ url: URL, in id: String) async -> Bool {
         guard let host = url.host.map(bare), await MainActor.run(body: { !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }),
-              let tabs = await tabs(id), let front = await activeIndex(id), front < tabs.count else { return false }
+              let (tabs, front) = await tabsAndFront(id) else { return false }
         let onSite = { (t: Tab) in URL(string: t.url)?.host.map(bare) == host }
         if onSite(tabs[front]) { return true }
         guard let i = tabs.lastIndex(where: onSite) else { return false }
@@ -123,6 +123,14 @@ enum TabSwitcher {
     }
 
     private static func bare(_ host: String) -> String { host.lowercased().replacingOccurrences(of: #"^www\."#, with: "", options: .regularExpression) }
+
+    /// Both at once: each question is its own osascript launch.
+    private static func tabsAndFront(_ id: String) async -> ([Tab], Int)? {
+        async let all = tabs(id)
+        async let index = activeIndex(id)
+        guard let tabs = await all, let front = await index, tabs.indices.contains(front) else { return nil }
+        return (tabs, front)
+    }
 
     private static func activeIndex(_ id: String) async -> Int? {
         let script = id == "com.apple.Safari"

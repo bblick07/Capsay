@@ -47,7 +47,7 @@ final class ActionExecutor {
                       case .browse(let url, let name) = try MacAction.browse(url: nil, query: other.what, site: "youtube")
                 else { throw Failure.notFound(missing, app) }
                 _ = try await browse(url, label: name)
-                try await Task.sleep(for: .milliseconds(2500))
+                try await ScreenSettle.waitForPage(url, most: .milliseconds(2500))
                 return try await click("first video")
             }
         case .type(let text):
@@ -120,7 +120,14 @@ final class ActionExecutor {
             if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID { break }
             try await Task.sleep(for: .milliseconds(75))
         }
-        try await Task.sleep(for: .milliseconds(250)) // let its window take focus
+        // Let its window take focus: usually a few milliseconds, at most a quarter of a second.
+        let start = ContinuousClock.now
+        while ContinuousClock.now - start < .milliseconds(250) {
+            try await Task.sleep(for: .milliseconds(50))
+            if let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == bundleID,
+               AXScanner.element(AXScanner.root(app.processIdentifier), kAXFocusedWindowAttribute) != nil,
+               AXScanner.element(AXScanner.root(app.processIdentifier), kAXFocusedUIElementAttribute) != nil { return }
+        }
     }
 
     // MARK: Texting

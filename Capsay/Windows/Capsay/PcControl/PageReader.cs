@@ -20,12 +20,16 @@ static class PageReader
         // A web page or document: one call returns all of its text, in reading order.
         try
         {
-            var documents = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+            var boxes = new CacheRequest();
+            boxes.Add(AutomationElement.BoundingRectangleProperty);
+            AutomationElementCollection documents;
+            using (boxes.Activate())
+                documents = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
             AutomationElement? biggest = null;
             double area = 0;
             foreach (AutomationElement d in documents)
             {
-                var r = d.Current.BoundingRectangle;
+                var r = (Rect)d.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
                 if (r.IsEmpty || r.Width * r.Height <= area) continue;
                 area = r.Width * r.Height;
                 biggest = d;

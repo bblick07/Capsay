@@ -587,11 +587,14 @@ sealed class ConversationModel
     {
         token.ThrowIfCancellationRequested();
         SetStatus(new Status.Thinking());
+        var excerpt = PageFocus.Excerpt(page.Text, question, lastPage);
+        lastPage = new PageFocus.Sent(page.Text, excerpt);
         ChatMessage? bubble = null;
         var ui = System.Windows.Application.Current.Dispatcher;
-        await ConversationEngine.Read(page.Text, question, about, model, piece => ui.Invoke(() =>
+        var held = "";
+        bool holding = excerpt != page.Text, missing = false;
+        void Show(string piece)
         {
-            if (token.IsCancellationRequested) return;
             if (bubble == null)
             {
                 bubble = new ChatMessage { Role = ChatMessage.Roles.Assistant, FromPage = true };
@@ -601,8 +604,33 @@ sealed class ConversationModel
             bubble.Text += piece;
             if (SpeakReplies) speaker.Add(piece);
             Notify();
+        }
+        // The first sentence of an answer from part of the page is checked before it is shown.
+        void Release()
+        {
+            holding = false;
+            missing = PageFocus.SaysMissing(held);
+            if (!missing) Show(held);
+        }
+        await ConversationEngine.Read(excerpt, question, about, model, piece => ui.Invoke(() =>
+        {
+            if (token.IsCancellationRequested || missing) return;
+            if (!holding) { Show(piece); return; }
+            held += piece;
+            if (held.Length >= 100 || System.Text.RegularExpressions.Regex.IsMatch(held, @"[.!?]\s")) Release();
+        }), token, app, picture);
+        token.ThrowIfCancellationRequested();
+        if (holding && held.Length > 0) ui.Invoke(Release);
+        if (!missing) return;
+        // Not in that part: read the whole page.
+        lastPage = new PageFocus.Sent(page.Text, page.Text);
+        await ConversationEngine.Read(page.Text, question, about, model, piece => ui.Invoke(() =>
+        {
+            if (!token.IsCancellationRequested) Show(piece);
         }), token, app, picture);
     }
+
+    PageFocus.Sent? lastPage;
 
     void Say(string text, bool data = false)
     {
@@ -690,7 +718,7 @@ sealed class ConversationModel
         else
         {
             await Executor.Run(PcAction.Browsing("https://www.desmos.com/calculator", null, null), token);
-            await Task.Delay(3500, token); // the calculator loads and puts the cursor on line 1
+            await ScreenSettle.WaitForDesmos(3500, token); // the calculator loads and puts the cursor on line 1
         }
         token.ThrowIfCancellationRequested();
         await new PasteManager().Paste(formula);
@@ -706,7 +734,8 @@ sealed class ConversationModel
             token.ThrowIfCancellationRequested();
             SetStatus(new Status.Acting());
             // A click right after opening a page must not land on the page that was there before.
-            if (i > 0) await Task.Delay(steps[i - 1] is PcAction.Browse && steps[i] is PcAction.Click ? 2500 : 300, token);
+            if (i > 0 && steps[i - 1] is PcAction.Browse opened && steps[i] is PcAction.Click) await ScreenSettle.WaitForPage(opened.Url, 2500, token);
+            else if (i > 0) await Task.Delay(300, token);
             try
             {
                 var done = await Executor.Run(steps[i], token);

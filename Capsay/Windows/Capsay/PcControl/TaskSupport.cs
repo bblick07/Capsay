@@ -171,4 +171,56 @@ static class ScreenSettle
         var f = Native.FrameOf(hWnd);
         return f.Width > 0 && f.Height > 0 ? new Rect(f.Left, f.Top, f.Width, f.Height) : null;
     }
+
+    /// Waits until the browser in front shows this address and has stopped changing, or `most` ms
+    /// have passed. A page that redirects, or a browser that can't be asked, gets the full time.
+    public static async Task WaitForPage(Uri url, int most, CancellationToken token)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Delay(400, token);
+        while (clock.ElapsedMilliseconds < most)
+        {
+            if (ForegroundApp.Current() is { IsBrowser: true } app && SamePage(await Task.Run(() => UiaScanner.PageUrl(app.Window), token), url)
+                && Area(app.Window) is { } area && await Still(area, clock, most, token)) return;
+            await Task.Delay(100, token);
+        }
+    }
+
+    /// True once the screen has held still for about 0.4 s; false when time runs out or it can't be watched.
+    static async Task<bool> Still(Rect area, System.Diagnostics.Stopwatch clock, int most, CancellationToken token)
+    {
+        var last = await Task.Run(() => ScreenGrab.Grid(area), token);
+        int still = 0;
+        while (last != null && clock.ElapsedMilliseconds < most)
+        {
+            await Task.Delay(130, token);
+            if (await Task.Run(() => ScreenGrab.Grid(area), token) is not { } now) return false;
+            still = ScreenGrab.Change(last, now) <= StillEnough ? still + 1 : 0;
+            if (still == 3) return true;
+            last = now;
+        }
+        return false;
+    }
+
+    public static bool SamePage(string shown, Uri wanted)
+    {
+        if (!Uri.TryCreate(shown, UriKind.Absolute, out var u)) return false;
+        static string Key(Uri u) => (u.Host.StartsWith("www.") ? u.Host[4..] : u.Host) + u.AbsolutePath.TrimEnd('/') + u.Query.Replace("+", "%20");
+        return Key(u) == Key(wanted);
+    }
+
+    /// Waits until the cursor is in the calculator's own field, or `most` ms have passed.
+    public static async Task WaitForDesmos(int most, CancellationToken token)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Delay(600, token);
+        int ready = 0;
+        while (clock.ElapsedMilliseconds < most)
+        {
+            ready = ForegroundApp.Current() is { IsBrowser: true } app && Native.TitleOf(app.Window).Contains("Desmos | Graphing", StringComparison.OrdinalIgnoreCase)
+                && await Task.Run(UiaScanner.IsInPageField, token) ? ready + 1 : 0;
+            if (ready == 3) return;
+            await Task.Delay(100, token);
+        }
+    }
 }

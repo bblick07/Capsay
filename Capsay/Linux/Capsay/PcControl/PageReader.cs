@@ -14,9 +14,9 @@ static class PageReader
     {
         var window = UiaScanner.Window(hWnd);
         if (window == null) return null;
-        var url = UiaScanner.BrowserUrl(window);
         var r = AtSpi.Call("page", new { frame = window.Id }, 9000);
         if (r?["pieces"] is not System.Text.Json.Nodes.JsonArray pieces) return null;
+        var url = (string?)r["url"] ?? "";
         var text = Assemble(pieces.Select(p => Text.Collapse((string)p!)).Where(p => p.Length > 0));
         return text.Length == 0 ? null : new Page(text, url);
     }

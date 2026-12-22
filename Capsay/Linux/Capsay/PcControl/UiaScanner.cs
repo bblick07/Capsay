@@ -144,6 +144,12 @@ static class UiaScanner
     /// The address of the page shown, made into a full URL.
     public static string BrowserUrl(AutomationElement window) => (string?)AtSpi.Call("url", new { frame = window.Id }) ?? "";
 
+    /// The address the page itself reports, which changes only once it has loaded; "" when it doesn't say.
+    public static string PageUrl(IntPtr hWnd) => Window(hWnd) is { } window ? (string?)AtSpi.Call("docurl", new { frame = window.Id }) ?? "" : "";
+
+    /// Whether the cursor is in a text field that belongs to the web page, not to the browser.
+    public static bool IsInPageField() => AtSpi.Call("inpage", timeoutMs: 1500)?.GetValue<bool>() ?? false;
+
     public static Stopwatch Clock() => Stopwatch.StartNew();
 
     // Task snapshots

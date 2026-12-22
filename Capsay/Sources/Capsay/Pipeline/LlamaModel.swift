@@ -14,7 +14,7 @@ final class LlamaModel: @unchecked Sendable {
     private let context: OpaquePointer
     private let vocab: OpaquePointer
     private let vocabSize: Int
-    private let contextSize: Int32 = 4096
+    private let contextSize: Int32 = 2048 // dictation is cleaned in pieces of about 900 characters
     /// Recurrent / hybrid models (Qwen 3.5) cannot drop rejected guesses from memory.
     private let canRewind: Bool
     private let queue = DispatchQueue(label: "capsay.llama", qos: .userInteractive)
@@ -91,7 +91,9 @@ final class LlamaModel: @unchecked Sendable {
         let prefixTokens = tokenize(prefixText, special: true)
         let bodyTokens = tokenize(body, special: false)
         let prompt = bodyTokens + tokenize(suffix, special: true)
-        guard prefixTokens.count + prompt.count + maxTokens < Int(contextSize) else { throw Failure.tooLong }
+        // Cleaned text is about as long as what was said, so less than the full allowance can still be plenty.
+        let maxTokens = min(maxTokens, Int(contextSize) - prefixTokens.count - prompt.count - 8)
+        guard maxTokens > bodyTokens.count + 32 else { throw Failure.tooLong }
 
         try restorePrefix(prefixTokens)
         var position = Int32(prefixTokens.count)

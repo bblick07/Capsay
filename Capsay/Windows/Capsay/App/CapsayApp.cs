@@ -319,7 +319,8 @@ sealed class CapsayApp
                 t => target == Target.Conversation && !CommandRouter.IsCommand(t));
             if (session != current) return;
             var held = (DateTime.Now - pressedAt).TotalSeconds;
-            Log.Info($"recorded {samples.Length / (double)AudioRecorder.SampleRate:0.00} s from {AudioRecorder.CurrentName}, peak {AudioRecorder.Peak(samples):0.0000}, heard {result.Raw.Length} chars, cleaned {result.Text.Length} chars{(result.Fallback != null ? $" [{result.Fallback}]" : "")}");
+            // Asking for the microphone's name is slow, so it never holds up the text.
+            _ = Task.Run(() => Log.Info($"recorded {samples.Length / (double)AudioRecorder.SampleRate:0.00} s from {AudioRecorder.CurrentName}, peak {AudioRecorder.Peak(samples):0.0000}, heard {result.Raw.Length} chars, cleaned {result.Text.Length} chars{(result.Fallback != null ? $" [{result.Fallback}]" : "")}"));
             if (target == Target.Paste && VoiceShortcuts.IsScratch(result.Raw)) { Scratch(); return; }
             var saved = target == Target.Paste ? VoiceShortcuts.Snippet(result.Raw, settings.Snippets) : null;
             // Cleanup may empty a bare "uh, okay", which can still answer a question.
