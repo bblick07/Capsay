@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 3.5.0** (build 54), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 3.5.1** (build 55), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -264,3 +264,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **3.3.7** | Screen questions work when the screen is named last ("what are the definitions I need for the exam, based on my screen?"), PDFs are read from what is visible, and asking for definitions or explanations of things on screen gets a full answer. |
 | **3.4.0** | Live words: while you talk to the AI, what you are saying appears in the chat as a faded bubble, updating about every second, instead of only at the end. |
 | **3.5.0** | Choose your own Ollama models: the Mac has an "Ask AI model" picker next to "Action model" (Windows and Linux already had both). Left on Automatic, Ask AI uses the model picked for actions. |
+| **3.5.1** | Windows and Linux: commands work with a Gemma model, whose steps Ollama returns as tool calls (the Mac already handled this). |

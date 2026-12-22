@@ -180,17 +180,28 @@ static class ActionEngine
         try { await OllamaClient.Post("api/chat", Body(model, Primer(), false, 1), TimeSpan.FromSeconds(90)); } catch { }
     }
 
-    public static Task Reply(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token)
+    public static async Task Reply(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token)
     {
         var messages = Primer();
         messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = "Ready." });
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = Question(history) });
-        return OllamaClient.Stream("api/chat", Body(model, messages, true, 400), TimeSpan.FromSeconds(120), line =>
+        var steps = new List<JsonObject>();
+        await OllamaClient.Stream("api/chat", Body(model, messages, true, 400), TimeSpan.FromSeconds(120), line =>
         {
             token.ThrowIfCancellationRequested();
             if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text) onText(text);
+            // Ollama's Gemma parser takes {"action": ...} steps for native tool calls and moves them out
+            // of the text; put them back in the shape everything else reads.
+            foreach (var call in line["message"]?["tool_calls"] as JsonArray ?? [])
+            {
+                if (call?["function"] is not JsonObject function || function["name"]?.GetValue<string>() is not { } name) continue;
+                var step = function["arguments"] is JsonObject args ? (JsonObject)args.DeepClone() : [];
+                step["action"] = name;
+                steps.Add(step);
+            }
             return Task.CompletedTask;
         }, token);
+        if (steps.Count > 0) onText(steps.Count == 1 ? steps[0].ToJsonString() : new JsonArray([.. steps]).ToJsonString());
     }
 
     /// Recent turns travel inside the question. As separate turns, Ollama would save another
