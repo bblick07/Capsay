@@ -256,6 +256,7 @@ static class AppFinder
     /// The one name that sounds like what was heard, when it is long enough to judge and no other comes close.
     public static int? Soundalike(string heard, List<string> names)
     {
+        if (ActionExecutor.Sites.ContainsKey(Text.Key(heard))) return null; // a site's name is not a misheard app
         var said = Text.Key(heard);
         if (said.Length < 5) return null;
         var target = HardWords.Sounds(HardWords.Letters(said));

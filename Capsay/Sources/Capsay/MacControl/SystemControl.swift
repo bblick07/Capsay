@@ -166,6 +166,8 @@ enum AppFinder {
 
     /// The one name that sounds like what was heard, when it is long enough to judge and no other comes close.
     static func soundalike(_ heard: String, among names: [String]) -> Int? {
+        // A site's name is not a misheard app: "gmail" is not Mail.
+        if ActionExecutor.sites[heard.lowercased().filter { $0.isLetter || $0.isNumber }] != nil { return nil }
         let said = key(heard)
         guard said.count >= 5 else { return nil }
         func sound(_ s: String) -> [UInt8] { HardWords.sounds(Array(s.utf8.filter { $0 < 128 })) }

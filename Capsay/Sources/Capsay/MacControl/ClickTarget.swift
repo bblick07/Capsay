@@ -54,6 +54,7 @@ struct ClickTarget: Equatable {
         let t = normalize(label), w = wanted
         guard !t.isEmpty, !w.isEmpty else { return nil }
         if t == w { return 0 }
+        if w == "skip", t == "skip navigation" || t.hasPrefix("skip to ") { return nil }
         if w.count < 3 { return nil } // too short to match loosely
         if (" " + t + " ").contains(" " + w + " ") { return t.hasPrefix(w) ? 1 : 2 }
         let want = w.split(separator: " ").map(String.init), have = t.split(separator: " ").map(String.init)

@@ -94,6 +94,8 @@ abstract record PcAction
                 // The model asks for these as settings; they are key presses.
                 var arrow = command.ToLowerInvariant() switch { "back" or "go back" => "left", "forward" or "go forward" => "right", _ => null };
                 if (arrow != null && Shortcut.Parse(["alt", arrow]) is { } step) return [new Press(step)];
+                // The model writes "open downloads" as a setting.
+                if (command.StartsWith("open ", StringComparison.OrdinalIgnoreCase)) return [new OpenApp(command[5..])];
                 return [new System(SystemCommand.Parse(command) ?? throw new SayException($"I can't do \"{command}\"."))];
             default:
                 throw new SayException($"I can't do \"{action ?? "that"}\".");

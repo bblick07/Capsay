@@ -130,11 +130,14 @@ static class QuickCommand
             try { return PcAction.Browsing(null, PcAction.Unquote(onYt), "youtube"); } catch { return null; }
         if (Text.Capture(text, @"^search up\s+(.{2,120})$") is string up && !HasSecondStep(up))
             try { return PcAction.Browsing(null, PcAction.Unquote(up), "google"); } catch { return null; }
+        foreach (var site in new[] { "youtube", "google" })
+            if (Text.Capture(text, $@"^(?:open|go to)\s+{site}\s+and\s+(?:then\s+)?search(?:\s+up)?(?:\s+for)?\s+(.{{2,120}})$") is string found && !HasSecondStep(found))
+                try { return PcAction.Browsing(null, PcAction.Unquote(found), site); } catch { return null; }
         if (Text.Capture(text, @"^search youtube for\s+(.{2,120})$") is string yt && !HasSecondStep(yt))
             try { return PcAction.Browsing(null, PcAction.Unquote(yt), "youtube"); } catch { return null; }
         if (Text.Capture(text, @"^(?:google|search google for|search for)\s+(.{2,120})$") is string q && !HasSecondStep(q))
             try { return PcAction.Browsing(null, PcAction.Unquote(q), "google"); } catch { return null; }
-        if (Text.Capture(text, @"^(?:open up|open|launch|start|switch to|go to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$") is string app && !HasSecondStep(app) && appExists(app))
+        if (Text.Capture(text, @"^(?:open up|open|launch|start|switch to|go to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$") is string app && !HasSecondStep(app) && (appExists(app) || ActionExecutor.Folder(app) != null))
             return new PcAction.OpenApp(app);
         if (Text.Capture(text, @"^(?:quit|exit|close|shut down)\s+(?:out of\s+)?(.{2,40}?)(?:\s+app)?$") is string quit && !HasSecondStep(quit) && appExists(quit)
             && !Regex.IsMatch(quit, @"(?i)^(?:this|the|that)\s+(?:tab|window)$|^(?:tab|window)$"))

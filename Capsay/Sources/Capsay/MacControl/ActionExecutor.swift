@@ -77,7 +77,17 @@ final class ActionExecutor {
 
     // MARK: Apps and pages
 
+    /// "downloads folder" -> "Downloads". nil when the words aren't one of the person's folders.
+    nonisolated static func folder(_ name: String) -> String? {
+        let word = name.lowercased().replacingOccurrences(of: #"\s*folder$"#, with: "", options: .regularExpression)
+        return ["downloads", "documents", "desktop", "pictures"].contains(word) ? word.capitalized : nil
+    }
+
     private func openApp(_ name: String) async throws -> String {
+        if let folder = Self.folder(name) {
+            NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(folder))
+            return "Opened \(folder)"
+        }
         // "Open YouTube": a site, unless an app has exactly that name. Checked before sound-alike app names.
         let site = Self.sites[name.lowercased().filter { $0.isLetter || $0.isNumber }]
         let exact = AppFinder.installed(name, fuzzy: false)

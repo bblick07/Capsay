@@ -15,7 +15,7 @@ sealed class ActionExecutor
     /// sign out or send something not asked for then stop to ask.
     public string? TaskGoal;
 
-    static readonly Dictionary<string, string> Sites = new()
+    public static readonly Dictionary<string, string> Sites = new()
     {
         ["youtube"] = "https://www.youtube.com", ["gmail"] = "https://mail.google.com", ["google"] = "https://www.google.com",
         ["github"] = "https://github.com", ["netflix"] = "https://www.netflix.com", ["reddit"] = "https://www.reddit.com",
@@ -59,8 +59,21 @@ sealed class ActionExecutor
 
     // Apps and pages
 
+    /// "downloads folder" -> "Downloads". Null when the words aren't one of the person's folders.
+    public static string? Folder(string name)
+    {
+        var word = System.Text.RegularExpressions.Regex.Replace(name.ToLowerInvariant(), @"\s*folder$", "");
+        return word is "downloads" or "documents" or "desktop" or "pictures" ? char.ToUpperInvariant(word[0]) + word[1..] : null;
+    }
+
     async Task<string> OpenApp(string name, CancellationToken token)
     {
+        if (Folder(name) is { } folder)
+        {
+            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), folder);
+            Process.Start("xdg-open", [path]);
+            return $"Opened {folder}";
+        }
         if (AppFinder.Running(name) is { } running && AppFinder.WindowOf(running.Id) is var hWnd && hWnd != IntPtr.Zero)
         {
             var shown = AppFinder.DisplayName(running);

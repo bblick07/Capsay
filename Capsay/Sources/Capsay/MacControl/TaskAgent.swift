@@ -486,7 +486,12 @@ final class TaskAgent {
         let focus = parts.isEmpty ? whole : parts[min(partIndex, parts.count - 1)] + " " + whole
         // Every step's screen is read by the model in full (about 300 tokens a second on an M4), so
         // it is kept to what matters: 20 controls and 300 characters of the most relevant text.
-        screen.controls = Self.relevant(shot.controls, to: focus, limit: 20)
+        // With a page showing, the browser's own Back and address buttons only lead the model astray:
+        // it has keys and "open_url" for those.
+        let offered = browser && !shot.url.isEmpty
+            ? shot.controls.filter { $0.inWeb || !["back", "forward", "address field", "address and search bar"].contains($0.labels.first?.lowercased() ?? "") }
+            : shot.controls
+        screen.controls = Self.relevant(offered, to: focus, limit: 20)
         screen.text = Self.relevantText(shot.pieces, to: focus, limit: 300)
         screen.url = shot.url
         screen.title = shot.title

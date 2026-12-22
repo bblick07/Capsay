@@ -66,6 +66,7 @@ sealed class ClickTarget
         var w = wanted;
         if (t.Length == 0 || w.Length == 0) return null;
         if (t == w) return 0;
+        if (w == "skip" && (t == "skip navigation" || t.StartsWith("skip to "))) return null;
         if (w.Length < 3) return null; // too short to match loosely
         if ((" " + t + " ").Contains(" " + w + " ")) return t.StartsWith(w) ? 1 : 2;
         var want = w.Split(' ');

@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 4.0.3** (build 62), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 4.0.4** (build 63), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -271,3 +271,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **4.0.1** | Faster, with no new features: simple questions about a long page start answering in about half the time (the parts that match are read first, and the whole page if the answer isn't there); about 125 MB less memory on Mac; shorter waits after opening apps and pages; faster word repair; screen reading in one pass on Windows and Linux; the second "Ask AI model" picker in Mac Settings is gone. |
 | **4.0.2** | Fixed: a screen task could still click or type after you paused or stopped it, if the step was already under way. |
 | **4.0.3** | Mac: during screen tasks the pointer goes back to where you left it after each click or scroll, as Windows and Linux already did. |
+| **4.0.4** | Fixes found by running real requests: "open Gmail" opens Gmail, not Mail; "open my downloads folder" works; "skip the ad" no longer presses "Skip navigation"; "open YouTube and search for ..." searches; Mac screen tasks ignore the browser's own Back and address buttons. |

@@ -89,6 +89,8 @@ enum MacAction: Equatable, Sendable {
             guard let command = string("command") else { throw Failure.invalid("Which setting?") }
             // The model asks for these as settings; they are key presses.
             if let key = ["back": "[", "go back": "[", "forward": "]", "go forward": "]"][command.lowercased()], let arrow = Shortcut(["cmd", key]) { return [.shortcut(arrow)] }
+            // The model writes "open downloads" as a setting.
+            if command.lowercased().hasPrefix("open ") { return [.openApp(String(command.dropFirst(5)))] }
             guard let parsed = SystemCommand(command) else { throw Failure.unknown(command) }
             return [.system(parsed)]
         default:

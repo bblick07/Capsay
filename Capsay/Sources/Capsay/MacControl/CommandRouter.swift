@@ -124,11 +124,16 @@ enum QuickCommand {
         if let query = capture(#"^search(?: up)?\s+(.{2,120}?)\s+on youtube$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
         if let words = capture(#"^(?:make|take|create|add) a note(?: saying| that says|:)?\s+(.{2,500})$"#) { return .system(.note(words)) }
         if let query = capture(#"^search up\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
+        for site in ["youtube", "google"] {
+            if let query = capture("^(?:open|go to)\\s+\(site)\\s+and\\s+(?:then\\s+)?search(?:\\s+up)?(?:\\s+for)?\\s+(.{2,120})$"), !hasSecondStep(query) {
+                return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: site)
+            }
+        }
         if lower == "open my email" || lower == "check my email" { return .openApp("Mail") }
         if let query = capture(#"^search youtube for\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
         if let query = capture(#"^(?:google|search google for|search for)\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
         if let app = capture(#"^(?:open up|open|launch|start|switch(?: back)? to|go (?:back )?to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
-           appExists(app) || ActionExecutor.sites[app.lowercased().filter { $0.isLetter || $0.isNumber }] != nil { return .openApp(AppFinder.correctedName(app) ?? app) }
+           appExists(app) || ActionExecutor.folder(app) != nil || ActionExecutor.sites[app.lowercased().filter { $0.isLetter || $0.isNumber }] != nil { return .openApp(AppFinder.correctedName(app) ?? app) }
         if let app = capture(#"^(?:quit|exit|close|shut down)\s+(?:out of\s+)?(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
            app.range(of: #"(?i)^(?:this|that|it|tab|window|page|everything|all)\b"#, options: .regularExpression) == nil, appExists(app) {
             return .system(.quit(AppFinder.correctedName(app) ?? app))
