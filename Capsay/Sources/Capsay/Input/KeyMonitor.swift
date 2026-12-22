@@ -43,6 +43,21 @@ final class KeyMonitor {
         return l.pid == pid && clicked < l.at ? l.kind : .other
     }
 
+    /// Marks a paste, so "scratch that" can tell whether anything was typed or clicked since.
+    func markPaste(in pid: pid_t) -> Double {
+        let now = ProcessInfo.processInfo.systemUptime
+        lastInput.withLock { $0 = (.other, pid, now) }
+        return now
+    }
+
+    var pasteMark: Double { lastInput.withLock { $0.at } }
+
+    func untouched(since mark: Double) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let clicked = now - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown)
+        return lastInput.withLock { $0.at } == mark && clicked < mark
+    }
+
     /// Capsay pasted something that did not end in a space.
     func notePasted(in pid: pid_t) { lastInput.withLock { $0 = (.text, pid, ProcessInfo.processInfo.systemUptime) } }
 

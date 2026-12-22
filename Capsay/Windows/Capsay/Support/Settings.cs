@@ -113,7 +113,7 @@ sealed class Settings : INotifyPropertyChanged
     CleanupModel cleanupModel = CleanupModel.S1Mini;
     S1Styling s1Styling = S1Styling.SemiFormal;
     bool bypassCleanup;
-    string ollamaModel = "", vocabulary = "", askModel = "", voiceId = "", addressAs = "", assistantName = "Jarvis", actionModel = "";
+    string ollamaModel = "", vocabulary = "", askModel = "", voiceId = "", addressAs = "", assistantName = "Jarvis", actionModel = "", snippets = "";
     bool speakRepliesByDefault, butler, wakeWord, interrupting = true, pcControl = true, launchAtLogin;
     double panelBacking = 0.6, voicePitch = 1, voiceSpeed = 1;
 
@@ -123,6 +123,7 @@ sealed class Settings : INotifyPropertyChanged
     public bool BypassCleanup { get => bypassCleanup; set => Set(ref bypassCleanup, value); }
     public string OllamaModel { get => ollamaModel; set => Set(ref ollamaModel, value); }
     public string Vocabulary { get => vocabulary; set => Set(ref vocabulary, value); }
+    public string Snippets { get => snippets; set => Set(ref snippets, value); }
     /// Empty means automatic: the best small model installed.
     public string AskModel { get => askModel; set => Set(ref askModel, value); }
     public bool SpeakRepliesByDefault { get => speakRepliesByDefault; set => Set(ref speakRepliesByDefault, value); }

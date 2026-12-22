@@ -77,3 +77,16 @@ final class HesitationTests: XCTestCase {
         for text in ["uh-huh", "Go to UM campus", "um"] { XCTAssertEqual(TranscriptionPipeline.withoutHesitations(text).lowercased(), text.lowercased()) }
     }
 }
+
+final class VoiceShortcutTests: XCTestCase {
+    func testScratch() {
+        for text in ["Scratch that.", "undo that", "Okay, delete that!"] { XCTAssertTrue(VoiceShortcuts.isScratch(text), text) }
+        for text in ["scratch that itch", "delete that file", "I said scratch that"] { XCTAssertFalse(VoiceShortcuts.isScratch(text), text) }
+    }
+    func testSnippets() {
+        let saved = "my email = a@b.com\nmy address=1 High St, Columbus"
+        XCTAssertEqual(VoiceShortcuts.snippet(for: "My email.", in: saved), "a@b.com")
+        XCTAssertEqual(VoiceShortcuts.snippet(for: "Type my address", in: saved), "1 High St, Columbus")
+        XCTAssertNil(VoiceShortcuts.snippet(for: "send my email to Bob", in: saved))
+    }
+}

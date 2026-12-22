@@ -42,6 +42,8 @@ sealed class CapsayApp
     bool autoRecording, screenAsleep;
     DateTime pressedAt;
     int session;
+    /// The last dictation pasted, for "scratch that".
+    (uint pid, int length, long mark)? lastPaste;
     CancellationTokenSource? previewStop;
     Task preview = Task.CompletedTask;
 
@@ -318,8 +320,10 @@ sealed class CapsayApp
             if (session != current) return;
             var held = (DateTime.Now - pressedAt).TotalSeconds;
             Log.Info($"recorded {samples.Length / (double)AudioRecorder.SampleRate:0.00} s from {AudioRecorder.CurrentName}, peak {AudioRecorder.Peak(samples):0.0000}, heard {result.Raw.Length} chars, cleaned {result.Text.Length} chars{(result.Fallback != null ? $" [{result.Fallback}]" : "")}");
+            if (target == Target.Paste && VoiceShortcuts.IsScratch(result.Raw)) { Scratch(); return; }
+            var saved = target == Target.Paste ? VoiceShortcuts.Snippet(result.Raw, settings.Snippets) : null;
             // Cleanup may empty a bare "uh, okay", which can still answer a question.
-            if (result.Text.Length == 0 && !(target == Target.Conversation && result.Raw.Length > 0))
+            if (saved == null && result.Text.Length == 0 && !(target == Target.Conversation && result.Raw.Length > 0))
             {
                 if (automatic) { Finish(null); return; }
                 var why = AudioRecorder.Diagnose(samples, held);
@@ -334,10 +338,11 @@ sealed class CapsayApp
                 return;
             }
             var front = ForegroundApp.Current();
-            var text = await Spaced(result.Text, front);
+            var text = await Spaced(saved ?? result.Text, front);
             if (session != current) return;
             await paster.Paste(text);
             if (front != null && text.Length > 0 && !char.IsWhiteSpace(text[^1])) keys.NotePasted(front.Pid);
+            if (front != null) lastPaste = (front.Pid, text.Length, keys.Inputs);
             var seconds = samples.Length / (double)AudioRecorder.SampleRate;
             state.LastTiming = $"{seconds:0.0} s of speech: {released.Elapsed.TotalMilliseconds:0} ms total (speech {result.SttMs:0}, cleanup {result.CleanupMs:0})";
             Log.Info(state.LastTiming + (result.Fallback != null ? $" [{result.Fallback}]" : ""));
@@ -349,6 +354,23 @@ sealed class CapsayApp
             Log.Error("dictation failed: " + e);
             Fail(e);
         }
+    }
+
+    /// Takes back the last paste, but only if nothing has been typed or clicked since.
+    void Scratch()
+    {
+        var front = ForegroundApp.Current();
+        if (lastPaste is not { } last || front == null || front.Pid != last.pid || keys.Inputs != last.mark)
+        {
+            Finish("Nothing to remove: you've typed, clicked or changed apps since");
+            return;
+        }
+        lastPaste = null;
+        // Ctrl+Z means something else in a terminal, so erase the characters there.
+        if (ActionPolicy.Terminals.Contains(front.Process))
+            for (var i = 0; i < last.length; i++) InputInjector.Tap(Native.VK_BACK);
+        else InputInjector.Press(new Shortcut(["ctrl"], "z"));
+        Finish("Removed");
     }
 
     /// Adds a space in front when the cursor sits right after existing text.

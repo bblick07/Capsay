@@ -62,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var session = 0
     private var readyUntil: Task<Void, Never>?
     private var holdLimit: Task<Void, Never>?
+    /// The last dictation pasted, for "scratch that".
+    private var pasted: (pid: pid_t, length: Int, mark: Double)?
     private var preview: Task<Void, Never>?
 
     /// While a turn for the AI is recorded, shows what has been said so far, a moment behind.
@@ -319,18 +321,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     samples, vocabulary: settings.vocabularyTerms, bypassCleanup: settings.bypassCleanup,
                     namesMayChange: { target == .conversation && !CommandRouter.isCommand($0) })
                 guard session == current else { return }
+                if target == .paste, VoiceShortcuts.isScratch(result.raw) { return scratch() }
+                let saved = target == .paste ? VoiceShortcuts.snippet(for: result.raw, in: settings.snippets) : nil
                 // Cleanup may empty a bare "uh, okay", which can still answer a question.
-                guard !result.text.isEmpty || (target == .conversation && !result.raw.isEmpty)
+                guard saved != nil || !result.text.isEmpty || (target == .conversation && !result.raw.isEmpty)
                 else { return finish(notice: automatic ? nil : "Nothing heard") }
                 if target == .conversation {
                     finish(notice: nil)
                     conversation.hear(result.text, raw: result.raw)
                     return
                 }
-                let text = await spaced(result.text, before: before)
+                let text = await spaced(saved ?? result.text, before: before)
                 guard session == current else { return }
                 paster.paste(text)
-                if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, text.last?.isWhitespace == false { keys.notePasted(in: pid) }
+                if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                    let mark = keys.markPaste(in: pid)
+                    if text.last?.isWhitespace == false { keys.notePasted(in: pid) }
+                    self.pasted = (pid, text.count, text.last?.isWhitespace == false ? keys.pasteMark : mark)
+                }
                 let total = (ContinuousClock.now - released).milliseconds
                 let seconds = Double(samples.count) / AudioRecorder.sampleRate
                 state.lastTiming = String(
@@ -350,6 +358,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let pid = app.processIdentifier, browser = AXScanner.isBrowser(app)
         return (pid, Task.detached(priority: .userInitiated) { SmartSpace.read(pid: pid, isBrowser: browser) })
+    }
+
+    /// Takes back the last paste, but only if nothing has been typed or clicked since.
+    private func scratch() {
+        guard let last = pasted, let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier == last.pid, keys.untouched(since: last.mark)
+        else { return finish(notice: "Nothing to remove: you've typed, clicked or changed apps since") }
+        pasted = nil
+        // Cmd-Z does nothing in a terminal, so erase the characters there.
+        if ActionPolicy.terminals.contains(app.bundleIdentifier ?? "") {
+            if let back = Shortcut(["delete"]) { for _ in 0..<last.length { _ = InputInjector.press(back) } }
+        } else if let undo = Shortcut(["cmd", "z"]) {
+            _ = InputInjector.press(undo)
+        }
+        finish(notice: "Removed")
     }
 
     /// Adds a space in front when the cursor sits right after existing text.

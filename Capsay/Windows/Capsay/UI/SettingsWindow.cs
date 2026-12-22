@@ -133,6 +133,8 @@ sealed class SettingsWindow : Window
         ollamaModel.SelectionChanged += (_, _) => { if (ollamaModel.SelectedItem is ComboBoxItem { Tag: string name } && name.Length > 0) s.OllamaModel = name; };
         var vocabulary = new TextBox { Text = s.Vocabulary, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 90, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         vocabulary.LostFocus += (_, _) => s.Vocabulary = vocabulary.Text;
+        var snippets = new TextBox { Text = s.Snippets, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 90 };
+        snippets.LostFocus += (_, _) => s.Snippets = snippets.Text;
         return Page(
             Section("Models",
                 Field("Speech to text", Combo(Enum.GetValues<SttModel>().Select(v => (SttModels.Title(v), (object)v)), s.SttModel, v => s.SttModel = (SttModel)v)),
@@ -140,7 +142,9 @@ sealed class SettingsWindow : Window
                 Check("Skip cleanup (fastest: pastes the raw transcript)", s.BypassCleanup, v => s.BypassCleanup = v),
                 Note("Models download once, then everything runs on this PC. Cloud-hosted Ollama models are hidden so dictation never leaves it.")),
             Section("Vocabulary", vocabulary,
-                Note("Names, acronyms and terms, separated by commas. Example: MLX, SwiftUI, CSE. " + SttModels.VocabularyNote(s.SttModel))));
+                Note("Names, acronyms and terms, separated by commas. Example: MLX, SwiftUI, CSE. " + SttModels.VocabularyNote(s.SttModel))),
+            Section("Voice snippets", snippets,
+                Note("One per line, as name = text. Example: my email = you@example.com. While dictating, say just the name to type the text. Say \"scratch that\" to remove what was just pasted.")));
     }
 
     UIElement AskAi()
@@ -177,6 +181,7 @@ sealed class SettingsWindow : Window
             Section("PC Control",
                 Check("PC Control: Capsay works out whether you are asking or giving a command. Off means it only answers.", s.PcControl, v => s.PcControl = v),
                 Field("Action model", actionModel),
+                Note(VoiceShortcuts.ModelAdvice()),
                 Note("Automatic uses Qwen3-VL 4B, downloading it the first time (about 3.3 GB). Pick any model you have in Ollama (\"ollama pull <name>\" adds one); Ask AI follows it unless given its own. A .gguf file can be set on the Models tab."),
                 Note("Closing apps, sending, deleting, buying, and anything typed in a terminal ask first. Password fields are never typed into. Capsay can't delete files, run commands or send texts.")),
             Section("Screen tasks",

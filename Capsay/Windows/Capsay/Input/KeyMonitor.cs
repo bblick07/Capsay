@@ -87,6 +87,9 @@ sealed class KeyMonitor
 
     public LastInput LastInputIn(uint pid) { lock (gate) return lastInput.TryGetValue(pid, out var v) ? v : LastInput.Other; }
 
+    long inputs;
+    /// Counts keys and clicks, so "scratch that" can tell whether anything happened since a paste.
+    public long Inputs => Interlocked.Read(ref inputs);
     public void NotePasted(uint pid) { lock (gate) lastInput[pid] = LastInput.Text; }
 
     static bool Down(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -166,6 +169,7 @@ sealed class KeyMonitor
 
     void Track(ushort vk)
     {
+        Interlocked.Increment(ref inputs);
         var shortcut = Down(Native.VK_CONTROL) || Down(Native.VK_MENU) || Down(Native.VK_LWIN) || Down(Native.VK_RWIN);
         LastInput kind;
         if (vk == Native.VK_SPACE || vk == Native.VK_RETURN || vk == Native.VK_TAB) kind = LastInput.Space;
@@ -183,6 +187,7 @@ sealed class KeyMonitor
         {
             clickedAt = clock.Elapsed.TotalSeconds;
             // The cursor may have moved anywhere: what was typed last no longer says what is before it.
+            Interlocked.Increment(ref inputs);
             lock (gate) lastInput.Clear();
         }
         return Native.CallNextHookEx(mouseHook, code, wParam, lParam);

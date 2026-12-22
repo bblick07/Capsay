@@ -135,6 +135,9 @@ sealed class KeyMonitor
     }
 
     public LastInput LastInputIn(uint pid) { lock (gate) return lastInput.TryGetValue(pid, out var v) ? v : LastInput.Other; }
+    long inputs;
+    /// Counts keys and clicks, so "scratch that" can tell whether anything happened since a paste.
+    public long Inputs => Interlocked.Read(ref inputs);
     public void NotePasted(uint pid) { lock (gate) lastInput[pid] = LastInput.Text; }
 
     /// The keyboard lights the desktop sets on the virtual keyboard, shown on the real ones.
@@ -191,6 +194,7 @@ sealed class KeyMonitor
             if (down && !repeat)
             {
                 clickedAt = clock.Elapsed.TotalSeconds;
+                Interlocked.Increment(ref inputs);
                 lock (gate) lastInput.Clear();
                 Mouse(false);
             }
@@ -259,6 +263,7 @@ sealed class KeyMonitor
 
     void Track(ushort code)
     {
+        Interlocked.Increment(ref inputs);
         var shortcut = IsDown(Native.VK_CONTROL) || IsDown(Native.VK_MENU) || IsDown(Native.VK_LWIN) || IsDown(Native.VK_RWIN);
         LastInput kind;
         if (code is Evdev.KEY_SPACE or Evdev.KEY_ENTER or Evdev.KEY_TAB or Evdev.KEY_KPENTER) kind = LastInput.Space;

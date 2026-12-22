@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 3.5.3** (build 57), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 4.0.0** (build 59), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -267,3 +267,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **3.5.1** | Windows and Linux: commands work with a Gemma model, whose steps Ollama returns as tool calls (the Mac already handled this). |
 | **3.5.2** | Code check: Linux now really shows live words (3.4.0 missed it) and keeps the last five messages; live words can no longer cut off the next recording; the first-run download names the right model; on Windows and Linux a lone "actually" or "um" no longer reaches the AI, a corrected command answers past an open question in hands-free, and the model is warmed for commands. |
 | **3.5.3** | Dictation: a correction with a hesitation before it ("three, uh, actually two") now keeps only the correction. |
+| **4.0.0** | "Scratch that" removes what was just pasted (only if nothing was typed or clicked since); voice snippets ("my email" types your saved text); Settings suggests a model that fits your computer's memory or graphics card. |

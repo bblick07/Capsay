@@ -69,6 +69,7 @@ final class Settings: ObservableObject {
     @Published var bypassCleanup: Bool { didSet { d.set(bypassCleanup, forKey: "bypassCleanup") } }
     @Published var ollamaModel: String { didSet { d.set(ollamaModel, forKey: "ollamaModel") } }
     @Published var vocabulary: String { didSet { d.set(vocabulary, forKey: "vocabulary") } }
+    @Published var snippets: String { didSet { d.set(snippets, forKey: "snippets") } }
 
     /// Empty means automatic: the best small model installed.
     @Published var askModel: String { didSet { d.set(askModel, forKey: "askModel") } }
@@ -104,6 +105,7 @@ final class Settings: ObservableObject {
         bypassCleanup = d.bool(forKey: "bypassCleanup")
         ollamaModel = d.string(forKey: "ollamaModel") ?? ""
         vocabulary = d.string(forKey: "vocabulary") ?? ""
+        snippets = d.string(forKey: "snippets") ?? ""
         askModel = d.string(forKey: "askModel") ?? ""
         voiceID = d.string(forKey: "voiceID") ?? ""
         voicePitch = d.object(forKey: "voicePitch") as? Double ?? 1

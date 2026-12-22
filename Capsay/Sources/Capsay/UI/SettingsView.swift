@@ -159,6 +159,7 @@ struct SettingsView: View {
                     Text("\(model.name) goes over the 5.5 GB memory budget. Choose Automatic for a smaller copy.")
                         .font(.caption).foregroundStyle(.orange)
                 }
+                Text(VoiceShortcuts.modelAdvice()).font(.caption).foregroundStyle(.secondary)
                 Picker("Pointer speed", selection: $settings.pointerSpeed) {
                     ForEach(PointerSpeed.allCases) { Text($0.title).tag($0.rawValue) }
                 }
@@ -231,6 +232,19 @@ struct SettingsView: View {
                 Text("Vocabulary")
             } footer: {
                 Text("Names, acronyms and terms, separated by commas. Example: MLX, SwiftUI, CSE. \(settings.sttModel.vocabularyNote)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section {
+                TextEditor(text: $settings.snippets)
+                    .font(.body)
+                    .frame(height: 64)
+                    .accessibilityLabel("Voice snippets")
+            } header: {
+                Text("Voice snippets")
+            } footer: {
+                Text("One per line, as name = text. Example: my email = you@example.com. While dictating, say just the name to type the text. Say \"scratch that\" to remove what was just pasted.")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
