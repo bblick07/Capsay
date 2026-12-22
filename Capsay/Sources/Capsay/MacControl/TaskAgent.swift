@@ -307,6 +307,8 @@ final class TaskAgent {
                     lastFailed = true
                     steps.append(Step(text: "The batch was rejected: \(error.localizedDescription)", failed: true))
                     if failuresInARow >= 3 { return .stopped("I got stuck and stopped.") }
+                } catch is InputInjector.Held {
+                    steps.append(Step(text: "Nothing was done: the user paused first. Look at the screen again.", failed: false))
                 } catch ActionExecutor.Failure.cancelled {
                     return .stopped("Okay, I stopped there.")
                 }
@@ -315,7 +317,10 @@ final class TaskAgent {
 
             do {
                 let acted = Date()
-                let done = try await Self.limited(Self.stepLimit) { try await self.perform(step, on: screen) }
+                let ticket = InputInjector.holds
+                let done = try await Self.limited(Self.stepLimit) {
+                    try await InputInjector.$since.withValue(ticket) { try await self.perform(step, on: screen) }
+                }
                 timing["ax_exec_ms"] = Date().timeIntervalSince(acted) * 1000
                 lastAction = signature
                 if Self.isAddToCart(Self.clickedLabel(step, on: screen)) { addedToCart = true }
@@ -346,6 +351,9 @@ final class TaskAgent {
                 steps.append(Step(text: text, failed: true))
                 onDone(error.localizedDescription, true)
                 if failuresInARow >= 3 { return .stopped("I couldn't get past that, so I stopped. \(error.localizedDescription)") }
+            } catch is InputInjector.Held {
+                // The person paused between choosing the step and doing it: it is chosen again from a fresh look.
+                steps.append(Step(text: "\(Self.describe(step)) wasn't done: the user paused first. Look at the screen again.", failed: false))
             } catch is StepTookTooLong {
                 // Slow is not known to have failed, nor to have worked: the model checks the screen
                 // (a cart count, a message) and repeats it only if it didn't happen.
@@ -370,7 +378,10 @@ final class TaskAgent {
     private var resumeWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Holds the task before its next step (the mouse moved, or the person is talking to it).
-    func pause() { isPaused = true }
+    func pause() {
+        isPaused = true
+        InputInjector.holds += 1
+    }
 
     func resume() {
         isPaused = false
@@ -889,6 +900,7 @@ final class TaskAgent {
         var done: [String] = []
         for (i, original) in batch.steps.enumerated() {
             try await waitIfPaused()
+            let ticket = InputInjector.holds // taken before looking, so a pause during the look counts
             var step = original
             // Typing with Return already submitted: clicking Go/Search too sends the search twice.
             if i > 0, Self.isSubmitClick(step, after: batch.steps[i - 1], on: first) { continue }
@@ -906,9 +918,14 @@ final class TaskAgent {
                 }
             }
             do {
-                done.append(try await Self.limited(Self.stepLimit) { try await self.perform(step, on: screen) })
+                done.append(try await Self.limited(Self.stepLimit) {
+                    try await InputInjector.$since.withValue(ticket) { try await self.perform(step, on: screen) }
+                })
                 if Self.isAddToCart(Self.clickedLabel(step, on: screen)) { addedToCart = true }
                 try await ScreenSettle.waitAX(after: step["do"] as? String ?? "", pid: screen.app?.processIdentifier)
+            } catch let held as InputInjector.Held {
+                if done.isEmpty { throw held }
+                return (done.joined(separator: "; ") + "; the rest wasn't done because the user paused", nil)
             } catch ActionExecutor.Failure.cancelled {
                 throw ActionExecutor.Failure.cancelled
             } catch let error as ActionExecutor.Failure where error.endsTask {

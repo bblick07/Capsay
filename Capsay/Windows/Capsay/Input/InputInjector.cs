@@ -35,7 +35,7 @@ static class InputInjector
         ReleaseHeldModifiers();
         foreach (var chunk in text.Chunk(24))
         {
-            token.ThrowIfCancellationRequested();
+            InputHold.Check(token);
             var inputs = new List<Native.INPUT>();
             foreach (var c in chunk)
             {
@@ -137,6 +137,7 @@ static class InputInjector
         {
             for (int i = 0; i < 5; i++)
             {
+                InputHold.Check();
                 LastPosted = DateTime.UtcNow;
                 Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = 0x0800, mouseData = unchecked((uint)(down ? -120 * 3 : 120 * 3)), dwExtraInfo = Tag } } });
                 await Task.Delay(30);
@@ -148,8 +149,10 @@ static class InputInjector
     public static async Task Click(int x, int y)
     {
         await ShowCursorAt(x, y);
+        InputHold.Check();
         await Borrowed(x, y, async () =>
         {
+            InputHold.Check(); // the last moment to hold back: once the button is down it has to come up
             Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_LEFTDOWN, dwExtraInfo = Tag } } });
             await Task.Delay(30);
             Send(new Native.INPUT { type = Native.INPUT_MOUSE, u = new Native.InputUnion { mi = new Native.MOUSEINPUT { dwFlags = Native.MOUSEEVENTF_LEFTUP, dwExtraInfo = Tag } } });

@@ -8,6 +8,21 @@ enum InputInjector {
     /// When Capsay last posted an event, so a watcher can tell its own pointer moves from the person's.
     nonisolated(unsafe) static var lastPosted = Date.distantPast
 
+    /// Bumped when a task is paused or stopped.
+    nonisolated(unsafe) static var holds = 0
+    /// `holds` as it was when the current task step was chosen; nil outside a task.
+    @TaskLocal static var since: Int?
+
+    struct Held: LocalizedError { var errorDescription: String? { "Paused before doing it" } }
+
+    /// The step under way was paused or stopped, so it must not touch anything more.
+    static var interrupted: Bool { Task.isCancelled || (since.map { $0 != holds } ?? false) }
+
+    static func check() throws {
+        try Task.checkCancellation()
+        if interrupted { throw Held() }
+    }
+
     private static func source() -> CGEventSource? { CGEventSource(stateID: .privateState) }
 
     private static func post(_ event: CGEvent?, flags: CGEventFlags = []) {
@@ -26,6 +41,7 @@ enum InputInjector {
         let pace = PointerSpeed.current.pace
         let steps = distance < 4 || pace.pause == .zero ? 1 : min(pace.most, max(pace.least, Int(distance / pace.pointsPerStep)))
         for i in 1...steps {
+            if interrupted { return }
             let t = Double(i) / Double(steps)
             let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
             let p = CGPoint(x: start.x + (point.x - start.x) * eased, y: start.y + (point.y - start.y) * eased)
@@ -38,6 +54,7 @@ enum InputInjector {
     static func scroll(at point: CGPoint, down: Bool) async {
         await glide(to: point)
         for _ in 0..<5 {
+            if interrupted { return }
             post(CGEvent(scrollWheelEvent2Source: source(), units: .line, wheelCount: 1, wheel1: down ? -3 : 3, wheel2: 0, wheel3: 0))
             try? await Task.sleep(for: .milliseconds(30))
         }
@@ -46,10 +63,11 @@ enum InputInjector {
     static func type(_ text: String) async throws {
         let source = source()
         for line in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            try check()
             if line.offset > 0 { press(CGKeyCode(kVK_Return), []) }
             var units = Array(line.element.utf16)[...]
             while !units.isEmpty {
-                try Task.checkCancellation()
+                try check()
                 var n = min(16, units.count)
                 // Do not split a surrogate pair between two events.
                 if n < units.count, UTF16.isLeadSurrogate(units[units.startIndex + n - 1]) { n -= 1 }
@@ -90,11 +108,13 @@ enum InputInjector {
         for down in [true, false] { post(CGEvent(keyboardEventSource: source(), virtualKey: code, keyDown: down), flags: flags) }
     }
 
-    static func click(_ point: CGPoint) async {
+    static func click(_ point: CGPoint) async throws {
         let source = source()
         await glide(to: point)
+        try check()
         post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
         try? await Task.sleep(for: .milliseconds(40)) // let hover states settle
+        try check() // the last moment to hold back: once the button is down it has to come up
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.setIntegerValueField(.mouseEventClickState, value: 1)

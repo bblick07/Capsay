@@ -995,6 +995,7 @@ final class ConversationModel: ObservableObject {
 
     private func cancelReply() {
         flushText()
+        InputInjector.holds += 1 // a step already under way must not finish its click
         reply?.cancel()
         reply = nil
         resolveConfirmation(false) // cancelled first, so a declined step cannot continue

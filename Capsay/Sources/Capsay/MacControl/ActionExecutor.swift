@@ -56,6 +56,7 @@ final class ActionExecutor {
             return "Typed \"\(ActionPolicy.brief(text))\""
         case .shortcut(let shortcut):
             try await approve(action)
+            try InputInjector.check()
             guard InputInjector.press(shortcut) else { throw Failure.key(shortcut.label) }
             return "Pressed \(shortcut.label)"
         case .message(let to, let text): return try await message(to: to, text: text)
@@ -159,6 +160,7 @@ final class ActionExecutor {
         try Task.checkCancellation()
         // The draft must still be there, untouched and focused, at the moment Return is pressed.
         guard await draftIsReady(text) else { throw Failure.refused("The draft changed, so I didn't send it.") }
+        try InputInjector.check()
         guard InputInjector.press(Shortcut(["enter"])!) else { throw Failure.key("Return") }
         for _ in 0..<8 {
             try await Task.sleep(for: .milliseconds(250))
@@ -250,6 +252,7 @@ final class ActionExecutor {
         let pid = browser.processIdentifier
         guard let page = await Task.detached(operation: { PageReader.read(pid: pid) }).value, Self.isResults(page.url, for: words),
               let close = Shortcut(["cmd", "w"]) else { return }
+        if InputInjector.interrupted { return }
         _ = InputInjector.press(close)
         if let before, before.processIdentifier != pid, !before.isTerminated {
             try? await Task.sleep(for: .milliseconds(120))
@@ -389,6 +392,7 @@ final class ActionExecutor {
         }
 
         let pressable = AXScanner.actions(target.element).contains(kAXPressAction)
+        try InputInjector.check()
         if !chromium, pressable, !ActionPolicy.isTextRole(target.role),
            AXUIElementPerformAction(target.element, kAXPressAction as CFString) == .success {
             return "Clicked \"\(ActionPolicy.brief(target.display))\""
@@ -409,6 +413,7 @@ final class ActionExecutor {
         let done = "Clicked \"\(ActionPolicy.brief(label))\""
         if !AXScanner.isChromium(app), !ActionPolicy.isTextRole(node.role), AXScanner.actions(node.element).contains(kAXPressAction) {
             // Pressed directly: no pointer travel (the overlay's ring shows where).
+            try InputInjector.check()
             if AXUIElementPerformAction(node.element, kAXPressAction as CFString) == .success { return done }
         }
         try await pointerClick(node.element, pid: pid)
@@ -427,11 +432,13 @@ final class ActionExecutor {
         try await Task.sleep(for: .milliseconds(30))
         try await approve(.type(text)) // judged against the field now focused: never a password field
         let native = !node.inWeb && ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.role)
+        try InputInjector.check()
         if native, AXUIElementSetAttributeValue(node.element, kAXValueAttribute as CFString, text as CFString) == .success,
            (AXScanner.value(node.element, kAXValueAttribute) as? String) == text {
             return "Typed \"\(ActionPolicy.brief(text))\" into \(name)"
         }
         // Replace what the field held rather than adding to it.
+        try InputInjector.check()
         if !(node.value ?? "").isEmpty, let all = Shortcut(["cmd", "a"]) { _ = InputInjector.press(all) }
         try await InputInjector.type(text)
         return "Typed \"\(ActionPolicy.brief(text))\" into \(name)"
@@ -446,7 +453,7 @@ final class ActionExecutor {
         defer { setPanelClickThrough(false) }
         try await Task.sleep(for: .milliseconds(30))
         guard Self.topWindowOwner(at: point) == pid else { throw Failure.covered }
-        await InputInjector.click(point)
+        try await InputInjector.click(point)
         try await Task.sleep(for: .milliseconds(120))
         return label == "that spot" ? "Clicked there" : "Clicked \"\(ActionPolicy.brief(label))\""
     }
@@ -459,6 +466,7 @@ final class ActionExecutor {
         setPanelClickThrough(true)
         defer { setPanelClickThrough(false) }
         await InputInjector.scroll(at: CGPoint(x: frame.midX, y: frame.midY), down: down)
+        try InputInjector.check()
         return down ? "Scrolled down" : "Scrolled up"
     }
 
@@ -492,7 +500,7 @@ final class ActionExecutor {
         try await Task.sleep(for: .milliseconds(30))
         guard Self.topWindowOwner(at: point) == pid else { throw Failure.covered }
         guard try front().processIdentifier == pid else { throw Failure.moved }
-        await InputInjector.click(point)
+        try await InputInjector.click(point)
         try await Task.sleep(for: .milliseconds(120))
     }
 

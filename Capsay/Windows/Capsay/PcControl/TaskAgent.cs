@@ -218,6 +218,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                         if (failuresInARow >= 3) return new Outcome.Stopped("I couldn't get past that, so I stopped. " + problem);
                     }
                 }
+                catch (HeldException)
+                {
+                    steps.Add(new Step("Nothing was done: the user paused first. Look at the screen again.", false));
+                }
                 catch (TaskBatch.Failure e)
                 {
                     failuresInARow++;
@@ -231,7 +235,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
             try
             {
-                var done = await Limited(() => Perform(step, screen, token), token);
+                var ticket = InputHold.Holds;
+                var done = await Limited(() => InputHold.Under(ticket, () => Perform(step, screen, token)), token);
                 lastAction = signature;
                 if (IsAddToCart(ClickedLabel(step, screen))) addedToCart = true;
                 if (kind is not ("open_app" or "wait" or "look" or "scroll")) didSomething = true;
@@ -240,6 +245,11 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 failuresInARow = 0;
                 LastFailed = false;
                 await ScreenSettle.Wait(kind, ScreenSettle.Area(screen.App?.Window ?? IntPtr.Zero), token);
+            }
+            catch (HeldException)
+            {
+                // The person paused between choosing the step and doing it: it is chosen again from a fresh look.
+                steps.Add(new Step($"{Describe(step)} wasn't done: the user paused first. Look at the screen again.", false));
             }
             catch (StepTookTooLong)
             {
@@ -278,6 +288,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         if (IsPaused) return;
         IsPaused = true;
+        InputHold.Holds++;
         resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -799,6 +810,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         for (int i = 0; i < batch.Steps.Count; i++)
         {
             await WaitIfPaused(token);
+            var ticket = InputHold.Holds; // taken before looking, so a pause during the look counts
             var step = (JsonObject)batch.Steps[i].DeepClone();
             // Typing with Enter already submitted: clicking Go/Search too sends the search twice.
             if (i > 0 && IsSubmitClick(step, batch.Steps[i - 1], first)) continue;
@@ -824,6 +836,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 await ScreenSettle.Wait(Str(step, "do") ?? "", ScreenSettle.Area(screen.App?.Window ?? IntPtr.Zero), token);
             }
             catch (SayException e) when (e.Message == "Cancelled" || e.Message.StartsWith("You switched apps")) { throw; }
+            catch (HeldException) when (done.Count > 0) { return (string.Join("; ", done) + "; the rest wasn't done because the user paused", null); }
             catch (OperationCanceledException) { throw; }
             catch (Exception e)
             {

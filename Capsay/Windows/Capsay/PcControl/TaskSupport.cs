@@ -224,3 +224,28 @@ static class ScreenSettle
         }
     }
 }
+
+/// Keeps a paused or stopped task step from touching anything more. A step carries the count of
+/// pauses from when it was chosen; if that has moved on, it is held.
+static class InputHold
+{
+    public static int Holds;
+    static readonly AsyncLocal<int?> Since = new();
+
+    public static bool Interrupted => Since.Value is { } since && since != Holds;
+
+    public static void Check(CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        if (Interrupted) throw new HeldException();
+    }
+
+    /// Runs a step under the count it was chosen at.
+    public static async Task<string> Under(int since, Func<Task<string>> step)
+    {
+        Since.Value = since;
+        return await step();
+    }
+}
+
+sealed class HeldException() : OperationCanceledException("Paused before doing it");

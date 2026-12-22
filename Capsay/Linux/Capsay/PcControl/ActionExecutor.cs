@@ -39,6 +39,7 @@ sealed class ActionExecutor
                 return $"Typed \"{Text.Brief(type.Text)}\"";
             case PcAction.Press press:
                 await Approve(action, "", token);
+                InputHold.Check(token);
                 if (!InputInjector.Press(press.Shortcut)) throw new SayException($"I couldn't press {press.Shortcut.Label}.");
                 return $"Pressed {press.Shortcut.Label}";
             case PcAction.Message:
@@ -165,6 +166,7 @@ sealed class ActionExecutor
             if (ForegroundApp.Current()?.Window != browser.Window) return;
             var page = await Task.Run(() => PageReader.Read(browser.Window));
             if (page == null || !IsResults(page.Url, words) || Shortcut.Parse(["ctrl", "w"]) is not { } close) return;
+            InputHold.Check();
             InputInjector.Press(close);
             if (before != null && before.Pid != browser.Pid && Native.IsWindow(before.Window))
             {
@@ -293,6 +295,7 @@ sealed class ActionExecutor
 
         var done = $"Clicked \"{Text.Brief(target.Display)}\"";
         await ShowCursor(target.Box);
+        InputHold.Check(token);
         if (!ActionPolicy.IsTextRole(target.Role) && await Task.Run(() => UiaScanner.Invoke(target.Element), token)) return done;
         await PointerClick(target, app, token);
         return done;
@@ -313,6 +316,7 @@ sealed class ActionExecutor
         // Pressed directly where that works (the real pointer never moves; Capsay's cursor shows where).
         // Chromium pages often ignore it, so they get a real click, and the pointer is put back.
         await ShowCursor(node.Box);
+        InputHold.Check(token);
         if (node.Element != null && !app.IsChromium && !ActionPolicy.IsTextRole(node.Role) && await Task.Run(() => UiaScanner.Invoke(node.Element), token)) return done;
         await PointerClick(new UiaScanner.Match(node.Element!, node.Role, string.Join(" | ", node.Labels), label, 0, node.Box), app, token);
         return done;
@@ -331,6 +335,7 @@ sealed class ActionExecutor
         if (node.Element != null && !node.InWeb && ActionPolicy.IsTextRole(node.Role) && await Task.Run(() => UiaScanner.SetText(node.Element, text), token))
             return $"Typed \"{Text.Brief(text)}\" into {name}";
         // Replace what the field held rather than adding to it.
+        InputHold.Check(token);
         if (!string.IsNullOrEmpty(node.Value) && Shortcut.Parse(["ctrl", "a"]) is { } all) InputInjector.Press(all);
         await InputInjector.Type(text, token);
         return $"Typed \"{Text.Brief(text)}\" into {name}";

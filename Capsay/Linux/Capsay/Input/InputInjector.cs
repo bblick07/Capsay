@@ -59,7 +59,7 @@ static class InputInjector
         var lines = text.Replace("\r", "").Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
-            token.ThrowIfCancellationRequested();
+            InputHold.Check(token);
             if (i > 0) { Tap(Native.VK_RETURN); await Task.Delay(30, token); }
             if (lines[i].Length > 0) await paste.Paste(lines[i]);
             LastPosted = DateTime.UtcNow;
@@ -153,6 +153,7 @@ static class InputInjector
         {
             for (int i = 0; i < 5; i++)
             {
+                InputHold.Check();
                 LastPosted = DateTime.UtcNow;
                 X11.Button(down ? 5u : 4u, true);
                 X11.Button(down ? 5u : 4u, false);
@@ -166,8 +167,10 @@ static class InputInjector
     {
         NeedsX11();
         await ShowCursorAt(x, y);
+        InputHold.Check();
         await Borrowed(x, y, async () =>
         {
+            InputHold.Check(); // the last moment to hold back: once the button is down it has to come up
             X11.Button(1, true);
             await Task.Delay(30);
             X11.Button(1, false);

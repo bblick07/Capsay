@@ -939,6 +939,7 @@ sealed class ConversationModel
 
     void CancelReply()
     {
+        InputHold.Holds++; // a step already under way must not finish its click
         reply?.Cancel();
         reply = null;
         ResolveConfirmation(false); // cancelled first, so a declined step cannot continue
