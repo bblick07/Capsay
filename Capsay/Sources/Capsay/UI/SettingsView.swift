@@ -62,6 +62,15 @@ struct SettingsView: View {
 
             Section {
                 Picker("Ask AI model", selection: $settings.askModel) {
+                    Text("Automatic (same as the action model)").tag("")
+                    ForEach(ollamaModels.filter(\.canChat)) { Text("\($0.name) (\($0.sizeLabel))").tag($0.name) }
+                    if !settings.askModel.isEmpty, !ollamaModels.contains(where: { $0.name == settings.askModel }) {
+                        Text("\(settings.askModel) (not installed)").tag(settings.askModel)
+                    }
+                }
+                Text("Any model you've downloaded in Ollama works (\"ollama pull <name>\" adds one). Answering about your screen uses the action model. Cloud models are hidden so nothing leaves this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("Ask AI model", selection: $settings.askModel) {
                     Text("Automatic (\(ConversationEngine.automatic(from: ollamaModels)?.name ?? ActionEngine.preferred[0]))").tag("")
                     ForEach(ollamaModels.filter(\.canChat)) { Text("\($0.name) (\($0.sizeLabel))").tag($0.name) }
                     if !settings.askModel.isEmpty, !ollamaModels.contains(where: { $0.name == settings.askModel }) {

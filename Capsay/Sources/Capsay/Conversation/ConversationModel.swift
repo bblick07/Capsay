@@ -130,8 +130,11 @@ final class ConversationModel: ObservableObject {
         let progress: ProgressFn = { [weak self] fraction in Task { @MainActor in self?.showDownload(name, fraction) } }
         return kind == .act
             ? try await ActionEngine.resolve(settings.actionModel, progress: progress)
-            : try await ConversationEngine.resolve(settings.askModel, progress: progress)
+            : try await ConversationEngine.resolve(askChoice, progress: progress)
     }
+
+    /// No model picked for questions: they go to the one picked for actions.
+    private var askChoice: String { settings.askModel.isEmpty ? settings.actionModel : settings.askModel }
 
     private func warmActionModel() async -> OllamaModel? {
         let running = await OllamaClient.running()
@@ -169,7 +172,7 @@ final class ConversationModel: ObservableObject {
         let installed = try await OllamaClient.localModels()
         return kind == .act
             ? (settings.actionModel.isEmpty ? ActionEngine.automatic(from: installed)?.name : settings.actionModel)
-            : (settings.askModel.isEmpty ? ConversationEngine.automatic(from: installed)?.name : settings.askModel)
+            : (askChoice.isEmpty ? ConversationEngine.automatic(from: installed)?.name : askChoice)
     }
 
     private func showDownload(_ name: String, _ fraction: Double) {

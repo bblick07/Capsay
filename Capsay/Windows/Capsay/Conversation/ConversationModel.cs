@@ -146,8 +146,11 @@ sealed class ConversationModel
         var name = kind == Kind.Act ? ActionEngine.Fallback : ConversationEngine.DefaultModel;
         var ui = System.Windows.Application.Current.Dispatcher;
         void Progress(double f) => ui.BeginInvoke(() => ShowDownload(name, f));
-        return kind == Kind.Act ? ActionEngine.Resolve(settings.ActionModel, Progress, token) : ConversationEngine.Resolve(settings.AskModel, Progress, token);
+        return kind == Kind.Act ? ActionEngine.Resolve(settings.ActionModel, Progress, token) : ConversationEngine.Resolve(AskChoice, Progress, token);
     }
+
+    /// No model picked for questions: they go to the one picked for actions.
+    string AskChoice => settings.AskModel.Length == 0 ? settings.ActionModel : settings.AskModel;
 
     async Task<OllamaModel?> WarmActionModel()
     {
@@ -191,7 +194,7 @@ sealed class ConversationModel
         if (CustomModels.AiName is { } custom) return custom;
         return kind == Kind.Act
             ? (settings.ActionModel.Length == 0 ? ActionEngine.Automatic(installed)?.Name : settings.ActionModel)
-            : (settings.AskModel.Length == 0 ? ConversationEngine.Automatic(installed)?.Name : settings.AskModel);
+            : (AskChoice.Length == 0 ? ConversationEngine.Automatic(installed)?.Name : AskChoice);
     }
 
     void ShowDownload(string name, double fraction)

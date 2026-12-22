@@ -187,7 +187,7 @@ sealed class SettingsWindow : Window
             Section("PC Control",
                 Check("PC Control: Capsay works out whether you are asking or giving a command. Off means it only answers.", s.PcControl, v => s.PcControl = v),
                 Field("Action model", actionModel),
-                Note("Automatic uses Qwen3-VL 4B, the same model as Ask AI, downloading it the first time (about 3.3 GB). To use your own, see the Models tab."),
+                Note("Automatic uses Qwen3-VL 4B, downloading it the first time (about 3.3 GB). Pick any model you have in Ollama (\"ollama pull <name>\" adds one); Ask AI follows it unless given its own. A .gguf file can be set on the Models tab."),
                 Note("Closing apps, sending, deleting, buying, and anything typed in a terminal ask first. Password fields are never typed into. Capsay can't delete files, run commands or send texts.")),
             Section("Screen tasks",
                 Note("Ask for a job that takes many steps (\"go to Amazon and add AA batteries to my cart\", \"fill in this form\", \"take over\") and Capsay works the screen step by step. It reads each window's buttons and text through accessibility, and looks at a picture only when it needs to."),
