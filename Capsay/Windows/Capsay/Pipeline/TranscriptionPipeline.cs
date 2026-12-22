@@ -61,7 +61,7 @@ sealed class TranscriptionPipeline
         string? fallback = null;
         var cleanedParts = new List<string>();
         int fallbacks = 0;
-        foreach (var piece in Pieces(SpokenSymbols(raw)))
+        foreach (var piece in Pieces(SpokenSymbols(WithoutHesitations(raw))))
         {
             try
             {
@@ -81,6 +81,15 @@ sealed class TranscriptionPipeline
         var text = corrector.Apply(string.Join(" ", cleanedParts));
         if (fallbacks == cleanedParts.Count) { text = raw; fallback ??= "implausible cleanup output"; }
         return new PipelineResult(raw, text, sttMs, clock.Elapsed.TotalMilliseconds - sttMs, fallback);
+    }
+
+    /// "Three? Uh, actually two": with the "uh" left in, the cleanup model keeps both times.
+    public static string WithoutHesitations(string text)
+    {
+        // "for three? Uh, actually two": a full stop before a hesitant correction is only a pause.
+        var joined = Regex.Replace(text, @"[?.][ \t]+(?:[Uu](?:m+|h+)[,.]?[ \t]+)+(?=(?:[Aa]ctually|[Nn]o|I mean)\b)", ", ");
+        var t = Regex.Replace(joined, @"(?<![\w'-])[Uu](?:m+|h+|hm+)(?![\w'-])[,.]?[ \t]*", "").Trim();
+        return t.Length == 0 ? text : char.ToUpper(t[0]) + t[1..];
     }
 
     /// Symbols said as words that the cleanup model gets wrong: "dash dash save" is a flag.

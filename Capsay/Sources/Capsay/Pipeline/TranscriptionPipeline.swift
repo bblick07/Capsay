@@ -59,7 +59,7 @@ actor TranscriptionPipeline {
         // 23 s and then ran out of room anyway, so the raw words were pasted after the wait.
         var cleanedParts: [String] = []
         var fallbacks = 0
-        for piece in Self.pieces(of: Self.spokenSymbols(raw)) {
+        for piece in Self.pieces(of: Self.spokenSymbols(Self.withoutHesitations(raw))) {
             do {
                 let cleaned = Self.tidy(try await cleanup.clean(piece))
                 if Self.isPlausible(cleaned, for: piece) { cleanedParts.append(cleaned) } else { cleanedParts.append(piece); fallbacks += 1 }
@@ -87,6 +87,15 @@ actor TranscriptionPipeline {
         guard let cleanup, let cleaned = try? await cleanup.clean(raw) else { return raw }
         let tidy = Self.tidy(cleaned)
         return Self.isPlausible(tidy, for: raw) && !tidy.isEmpty ? tidy : raw
+    }
+
+    /// "Three? Uh, actually two": with the "uh" left in, the cleanup model keeps both times.
+    static func withoutHesitations(_ text: String) -> String {
+        // "for three? Uh, actually two": a full stop before a hesitant correction is only a pause.
+        let joined = text.replacingOccurrences(of: #"[?.][ \t]+(?:[Uu](?:m+|h+)[,.]?[ \t]+)+(?=(?:[Aa]ctually|[Nn]o|I mean)\b)"#, with: ", ", options: .regularExpression)
+        let t = joined.replacingOccurrences(of: #"(?<![\w'-])[Uu](?:m+|h+|hm+)(?![\w'-])[,.]?[ \t]*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? text : t.prefix(1).uppercased() + t.dropFirst()
     }
 
     /// Symbols said as words that the cleanup model gets wrong: "dash dash save" is a flag.

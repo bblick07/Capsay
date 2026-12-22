@@ -69,3 +69,11 @@ final class ScreenQuestionTests: XCTestCase {
         }
     }
 }
+
+final class HesitationTests: XCTestCase {
+    func testHesitationsDropBeforeCleanup() {
+        XCTAssertEqual(TranscriptionPipeline.withoutHesitations("Um, can we do three? Uh, actually two."), "Can we do three, actually two.")
+        XCTAssertEqual(TranscriptionPipeline.withoutHesitations("Are you coming? No, I can't."), "Are you coming? No, I can't.")
+        for text in ["uh-huh", "Go to UM campus", "um"] { XCTAssertEqual(TranscriptionPipeline.withoutHesitations(text).lowercased(), text.lowercased()) }
+    }
+}
