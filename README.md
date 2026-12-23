@@ -161,7 +161,7 @@ The Windows and Linux versions are new and haven't been widely tested yet. If so
 
 ## Contributors
 
-- [@Kryoni](https://github.com/Kryoni): Windows tester. Their feedback shaped Windows 2.1.0.
+- [@eeliasi](https://github.com/eeliasi): Windows tester. Their feedback shaped Windows 2.1.0.
 
 ## License and disclaimer
 
