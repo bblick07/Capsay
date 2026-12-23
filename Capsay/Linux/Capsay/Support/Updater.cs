@@ -16,6 +16,17 @@ static class Updater
     const string Releases = "https://api.github.com/repos/bblick07/Capsay/releases";
     const string Asset = "Capsay-Linux.tar.gz", TagPrefix = "linux-v", Old = ".capsay-old";
     static bool busy;
+    static Version? declined;
+
+    /// Looks at startup and once a day; only speaks up when there's a newer version.
+    public static async void Watch(Action<string> status)
+    {
+        while (true)
+        {
+            await Check(status, quiet: true);
+            await Task.Delay(TimeSpan.FromDays(1));
+        }
+    }
 
     public static Version Current => typeof(Updater).Assembly.GetName().Version is { } v ? new Version(v.Major, v.Minor, Math.Max(0, v.Build)) : new Version(0, 0, 0);
 
@@ -43,7 +54,7 @@ static class Updater
         return best;
     }
 
-    public static async Task Check(Action<string> status)
+    public static async Task Check(Action<string> status, bool quiet = false)
     {
         if (busy) return;
         busy = true;
@@ -53,9 +64,10 @@ static class Updater
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Capsay");
             var newest = Newest(await http.GetStringAsync(Releases));
-            if (newest == null || newest.Version <= Current) { Say($"You have the newest version ({Current})."); return; }
+            if (newest == null || newest.Version <= Current) { if (!quiet) Say($"You have the newest version ({Current})."); return; }
             var megabytes = newest.Size / 1_000_000;
-            if (!await Dialog.Ask($"Capsay {newest.Version} is available (you have {Current}).\n\nDownload {megabytes} MB and restart now? Your settings and models stay.", "Update", "Not Now")) return;
+            if (quiet && newest.Version == declined) return;
+            if (!await Dialog.Ask($"A new update is available: Capsay {newest.Version} (you have {Current}).\n\nDownload {megabytes} MB and restart now? Your settings and models stay.", "Update", "Not Now")) { declined = newest.Version; return; }
 
             status("Downloading the update...");
             Directory.CreateDirectory(work);
@@ -87,7 +99,7 @@ static class Updater
         catch (Exception e)
         {
             Log.Error("update: " + e);
-            Say("Capsay couldn't update: " + e.Message);
+            if (!quiet) Say("Capsay couldn't update: " + e.Message);
         }
         finally
         {

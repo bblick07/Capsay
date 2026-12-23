@@ -92,6 +92,7 @@ sealed class CapsayApp
     public void Start()
     {
         SetUpTray();
+        Updater.Watch(t => tray.Tip(t.Length > 0 ? t : "Capsay"));
         keys.OnPress = BeginDictation;
         keys.OnRelease = EndDictation;
         keys.OnToggleConversation = ToggleConversation;

@@ -2,8 +2,8 @@ import AppKit
 import CryptoKit
 import Security
 
-/// "Check for Updates" in the menu. Runs only when asked: nothing is checked in the background and
-/// nothing about the person is sent. The new dmg comes from Capsay's GitHub releases, must match
+/// "Check for Updates" in the menu, plus a quiet check at startup and once a day that only speaks up
+/// when there's a newer version. Nothing about the person is sent, and nothing installs without a yes. The new dmg comes from Capsay's GitHub releases, must match
 /// GitHub's SHA-256 for it, and the app inside must be signed by the same certificate as this one,
 /// so permissions carry over. Settings, memory and models live elsewhere, so they stay.
 enum Updater {
@@ -79,8 +79,9 @@ enum Updater {
     }
 
     @MainActor private static var busy = false
+    @MainActor private static var declined: String?
 
-    @MainActor static func check(status: @escaping (String) -> Void) async {
+    @MainActor static func check(quiet: Bool = false, status: @escaping (String) -> Void) async {
         guard !busy else { return }
         busy = true
         defer { busy = false; status("") }
@@ -90,10 +91,11 @@ enum Updater {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure("GitHub didn't answer. Try again later.") }
             guard let release = try newest(in: data), isNewer(release.version, than: current) else {
-                _ = ask("You have the newest version (\(current)).", "OK")
+                if !quiet { _ = ask("You have the newest version (\(current)).", "OK") }
                 return
             }
-            guard ask("Capsay \(release.version) is available (you have \(current)).\n\nDownload \(release.size / 1_000_000) MB and restart now? Your settings and models stay.", "Update", "Not Now") else { return }
+            if quiet && release.version == declined { return }
+            guard ask("A new update is available: Capsay \(release.version) (you have \(current)).\n\nDownload \(release.size / 1_000_000) MB and restart now? Your settings and models stay.", "Update", "Not Now") else { declined = release.version; return }
             let target = Bundle.main.bundleURL
             guard target.pathExtension == "app", FileManager.default.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
                 throw Failure("Move Capsay into your Applications folder, open it from there, and try again.")
@@ -123,7 +125,7 @@ enum Updater {
             NSApp.terminate(nil)
         } catch {
             Log.app.error("update: \(error.localizedDescription, privacy: .public)")
-            _ = ask("Capsay couldn't update: \(error.localizedDescription)", "OK")
+            if !quiet { _ = ask("Capsay couldn't update: \(error.localizedDescription)", "OK") }
         }
     }
 

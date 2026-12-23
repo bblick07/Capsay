@@ -48,20 +48,22 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 4.3.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v4.3.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
-| **Windows** | 4.3.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v4.3.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
-| **Linux** | 4.3.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v4.3.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
+| **Mac** | 4.4.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v4.4.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Windows** | 4.4.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v4.4.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Linux** | 4.4.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v4.4.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v4.3.0) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v4.4.0) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
 5. Click **Grant Access** for Microphone and Accessibility.
 6. Wait until Settings shows **Ready** (about 820 MB downloads the first time).
+
+Capsay checks GitHub for a new version when it starts and once a day, and asks before installing it.
 
 **Updating:** from version 2.4.0, click the menu bar icon and choose **Check for Updates**. Your settings and models stay.
 
@@ -69,7 +71,7 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 ## Install on Windows
 
-1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v4.3.0).
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v4.4.0).
 2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
 3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
 4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.
@@ -83,7 +85,7 @@ If dictation says the microphone is blocked, go to Windows **Settings → Privac
 
 ## Install on Linux
 
-1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v4.3.0) and extract it somewhere permanent, such as your home folder:
+1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v4.4.0) and extract it somewhere permanent, such as your home folder:
    ```bash
    tar -xzf Capsay-Linux.tar.gz
    ```
@@ -112,7 +114,7 @@ Each download includes a `Read Me First.txt` with the full guide.
 
 ## Privacy
 
-- **Offline.** After the first model download, the only network traffic is between Capsay and Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser.
+- **Offline.** After the first model download, the only network traffic is between Capsay and Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The exceptions are the check for a new version on GitHub (at startup and daily) and feedback you choose to send.
 - **Nothing stored without asking.** Conversations stay in memory until you quit or clear them. Screenshots are never saved. Capsay writes to its memory only when you say "remember".
 - **No account, no telemetry, no subscription.**
 

@@ -100,6 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         installSignalHandlers()
         AppWatcher.start()
+        Task { [weak self] in
+            while true {
+                await Updater.check(quiet: true) { text in self?.statusItem.button?.toolTip = text.isEmpty ? "Capsay" : text }
+                try? await Task.sleep(for: .seconds(86_400))
+            }
+        }
         if !UserDefaults.standard.bool(forKey: "tourSeen") {
             UserDefaults.standard.set(true, forKey: "tourSeen")
             showTour()
