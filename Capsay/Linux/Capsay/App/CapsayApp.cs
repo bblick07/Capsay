@@ -655,12 +655,17 @@ sealed class CapsayApp
         tourWindow.Activate();
     }
 
-    /// Opens the feedback form in the browser; Capsay itself sends nothing.
+    FeedbackWindow? feedbackWindow;
+
     void SendFeedback()
     {
-        var url = $"https://github.com/bblick07/Capsay/issues/new?template=feedback.yml&platform=Linux&version={Updater.Current}";
-        try { System.Diagnostics.Process.Start("xdg-open", [url]); }
-        catch (Exception e) { Log.Info("feedback page didn't open: " + e.Message); }
+        if (feedbackWindow == null)
+        {
+            feedbackWindow = new FeedbackWindow();
+            feedbackWindow.Closed += (_, _) => feedbackWindow = null;
+            feedbackWindow.Show();
+        }
+        feedbackWindow.Activate();
     }
 
     public void ShowSettings()

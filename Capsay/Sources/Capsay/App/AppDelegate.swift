@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var tourWindow: NSWindow?
+    private var feedbackWindow: NSWindow?
     private var subscriptions = Set<AnyCancellable>()
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -669,7 +670,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleSpeakReplies() { conversation.speakReplies.toggle() }
     @objc private func toggleBypass() { settings.bypassCleanup.toggle() }
 
-    @objc func showTour() {
+    private func addEditMenu() {
         // A menu bar app has no main menu, so Command-V (how dictation is typed) would do nothing in its own windows.
         if NSApp.mainMenu == nil {
             let main = NSMenu(), edit = NSMenu(title: "Edit")
@@ -680,6 +681,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
             NSApp.mainMenu = main
         }
+    }
+
+    @objc func showTour() {
+        addEditMenu()
         if tourWindow?.isVisible != true { // a reopened tour starts at the beginning
             let window = NSWindow(contentViewController: NSHostingController(rootView: TourView { [weak self] in self?.tourWindow?.close() }))
             window.title = "Capsay Tour"
@@ -692,9 +697,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tourWindow?.makeKeyAndOrderFront(nil)
     }
 
-    /// Opens the feedback form in the browser; Capsay itself sends nothing.
     @objc private func sendFeedback() {
-        NSWorkspace.shared.open(URL(string: "https://github.com/bblick07/Capsay/issues/new?template=feedback.yml&platform=Mac&version=\(Updater.current)")!)
+        addEditMenu()
+        if feedbackWindow?.isVisible != true { // a reopened form starts empty
+            let window = NSWindow(contentViewController: NSHostingController(rootView: FeedbackView { [weak self] in self?.feedbackWindow?.close() }))
+            window.title = "Send Feedback"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            feedbackWindow = window
+        }
+        NSApp.activate()
+        feedbackWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc func showSettings() {
