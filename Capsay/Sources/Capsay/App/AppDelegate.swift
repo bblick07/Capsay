@@ -100,6 +100,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         installSignalHandlers()
         AppWatcher.start()
+        // A new talk key: give the old one back and take the new one.
+        Settings.shared.$talkKey.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.keys.isRunning else { return }
+                self.keys.stop()
+                self.keys.start()
+            }.store(in: &subscriptions)
         Task { [weak self] in
             while true {
                 await Updater.check(quiet: true) { text in self?.statusItem.button?.toolTip = text.isEmpty ? "Capsay" : text }
@@ -310,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoRecording = false
         let tooShort = released - pressedAt < Self.minimumHold
         // A quick tap is the normal Caps Lock (not in the AI panel, where Caps Lock is for talking).
-        if tooShort, target == .paste, !automatic { CapsLockState.toggle() }
+        if tooShort, target == .paste, !automatic, TalkKey.current == .capsLock { CapsLockState.toggle() }
         if !tooShort {
             state.status = .processing
             switch target {
@@ -637,11 +644,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         let ask = menu.addItem(
-            withTitle: conversation.isOpen ? "Close Ask AI (Shift + Caps Lock)" : "Ask AI (Shift + Caps Lock)",
+            withTitle: conversation.isOpen ? "Close Ask AI (Shift + \(TalkKey.name))" : "Ask AI (Shift + \(TalkKey.name))",
             action: #selector(menuToggleConversation), keyEquivalent: "")
         ask.target = self
         let free = menu.addItem(
-            withTitle: "Hands-Free (Command + Shift + Caps Lock)", action: #selector(menuToggleHandsFree), keyEquivalent: "")
+            withTitle: "Hands-Free (Command + Shift + \(TalkKey.name))", action: #selector(menuToggleHandsFree), keyEquivalent: "")
         free.target = self
         free.state = handsFree.isOn ? .on : .off
         let name = menu.addItem(withTitle: "Listen for \"Hey \(settings.assistantName)\"", action: #selector(toggleWakeWord), keyEquivalent: "")

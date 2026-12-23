@@ -38,7 +38,7 @@ sealed class KeyMonitor
     readonly List<Evdev.Device> devices = [];
     readonly List<Thread> threads = [];
     double clickedAt = -1;
-    bool capsDown, escDown, capsPassThrough;
+    bool talkDown, escDown, capsPassThrough;
     volatile bool running;
 
     static readonly HashSet<ushort> Held = [];
@@ -109,7 +109,7 @@ sealed class KeyMonitor
         leds.Start();
         // Caps Lock starts off, as on the Mac. A quick tap turns it back on (CapsLock.Toggle).
         CapsLed = devices.Any(d => d.Keyboard && Evdev.LedOn(d.Fd, Evdev.LED_CAPSL));
-        if (CapsLed) InputInjector.Tap(Native.VK_CAPITAL);
+        if (CapsLed && Settings.Shared.TalkKey == TalkKey.CapsLock) InputInjector.Tap(Native.VK_CAPITAL);
         Log.Info($"keyboard: {string.Join(", ", devices.Where(d => d.Keyboard).Select(d => d.Name))}");
     }
 
@@ -216,20 +216,21 @@ sealed class KeyMonitor
         }
 
         // Alt + Caps Lock is the real Caps Lock, for typing capitals.
-        if (code == Evdev.KEY_CAPSLOCK && (capsPassThrough || (down && !capsDown && IsDown(Native.VK_MENU))))
+        if (code == Evdev.KEY_CAPSLOCK && (capsPassThrough || (down && !talkDown && IsDown(Native.VK_MENU))))
         {
             capsPassThrough = down;
             return true;
         }
 
-        if (code is Evdev.KEY_CAPSLOCK or Evdev.KEY_ESC)
+        if (code == TalkCode || code == Evdev.KEY_ESC)
         {
-            bool shift = IsDown(Native.VK_SHIFT), control = IsDown(Native.VK_CONTROL);
-            bool other = IsDown(Native.VK_MENU) || IsDown(Native.VK_LWIN) || IsDown(Native.VK_RWIN) || control;
-            bool isCaps = code == Evdev.KEY_CAPSLOCK;
-            bool again = repeat || (down && (isCaps ? capsDown : escDown));
-            if (isCaps) capsDown = down; else escDown = down;
-            var outcome = machine.Handle(isCaps ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape, down, again, shift, control, other, ConversationOpen);
+            // The talk key itself doesn't count as a held Ctrl or Alt.
+            bool shift = IsDown(Native.VK_SHIFT), control = IsDown(Native.VK_LCONTROL) || (TalkCode != Evdev.KEY_RIGHTCTRL && IsDown(Native.VK_RCONTROL));
+            bool other = IsDown(Native.VK_LMENU) || (TalkCode != Evdev.KEY_RIGHTALT && IsDown(Native.VK_RMENU)) || IsDown(Native.VK_LWIN) || IsDown(Native.VK_RWIN) || control;
+            bool isTalk = code == TalkCode;
+            bool again = repeat || (down && (isTalk ? talkDown : escDown));
+            if (isTalk) talkDown = down; else escDown = down;
+            var outcome = machine.Handle(isTalk ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape, down, again, shift, control, other, ConversationOpen);
             doubleTap.Reset();
             switch (outcome.Action)
             {
@@ -245,11 +246,13 @@ sealed class KeyMonitor
         if (down && !repeat && WatchInput && (DateTime.UtcNow - InputInjector.LastPosted).TotalSeconds > 0.4)
             Post(() => OnTakeover?.Invoke("keys"));
 
-        if (code is Evdev.KEY_LEFTCTRL or Evdev.KEY_RIGHTCTRL)
+        if (IsTap(code))
         {
             if (!repeat)
             {
-                bool alone = !IsDown(Native.VK_SHIFT) && !IsDown(Native.VK_MENU) && !IsDown(Native.VK_LWIN) && !IsDown(Native.VK_RWIN);
+                var tap = Settings.Shared.TapKey;
+                bool alone = (tap == TapKey.Shift || !IsDown(Native.VK_SHIFT)) && (tap == TapKey.Alt || !IsDown(Native.VK_MENU))
+                    && (tap == TapKey.Ctrl || !IsDown(Native.VK_CONTROL)) && !IsDown(Native.VK_LWIN) && !IsDown(Native.VK_RWIN);
                 if (doubleTap.Control(down, alone, clock.Elapsed.TotalSeconds, clickedAt)) Post(OnDoubleControl);
             }
         }
@@ -260,6 +263,23 @@ sealed class KeyMonitor
         }
         return true;
     }
+
+    static ushort TalkCode => Settings.Shared.TalkKey switch
+    {
+        TalkKey.RightCtrl => Evdev.KEY_RIGHTCTRL,
+        TalkKey.RightAlt => Evdev.KEY_RIGHTALT,
+        TalkKey.F8 => 66,
+        TalkKey.F9 => 67,
+        _ => Evdev.KEY_CAPSLOCK,
+    };
+
+    static bool IsTap(ushort code) => Settings.Shared.TapKey switch
+    {
+        TapKey.Ctrl => code is Evdev.KEY_LEFTCTRL or Evdev.KEY_RIGHTCTRL,
+        TapKey.Alt => code is Evdev.KEY_LEFTALT or Evdev.KEY_RIGHTALT,
+        TapKey.Shift => code is Evdev.KEY_LEFTSHIFT or Evdev.KEY_RIGHTSHIFT,
+        _ => false,
+    };
 
     void Track(ushort code)
     {

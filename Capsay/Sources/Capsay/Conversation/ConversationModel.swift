@@ -9,7 +9,7 @@ final class ConversationModel: ObservableObject {
 
         var label: String {
             switch self {
-            case .ready: return "Hold Caps Lock to speak"
+            case .ready: return "Hold \(TalkKey.name) to speak"
             case .listening: return "Listening..."
             case .thinking: return "Thinking..."
             case .replying: return "Replying..."

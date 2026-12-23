@@ -110,7 +110,11 @@ sealed class SettingsWindow : Window
 
     Control General() => Page(
         Section("Status", speechState, cleanupState, timing, keyboard,
-            Note("Capsay runs in the top bar. Hold Caps Lock anywhere to dictate.")),
+            Note($"Capsay runs in the top bar. Hold {Hotkeys.Name} anywhere to dictate.")),
+            Section("Keys",
+                Field("Hold to talk", Combo(Enum.GetValues<TalkKey>().Select(v => new Choice(Hotkeys.Title(v), v)), s.TalkKey, v => s.TalkKey = (TalkKey)v)),
+                Field("Tap twice for hands-free", Combo(Enum.GetValues<TapKey>().Select(v => new Choice(v.ToString(), v)), s.TapKey, v => s.TapKey = (TapKey)v)),
+                Note("With Shift, the talk key opens Ask AI; with Ctrl + Shift, it starts hands-free. Tapping twice works while Ask AI is open. Reopen Settings to update the other hints.")),
         Section("Microphone",
             Field("Microphone", MicrophonePicker()),
             Row(Capsay.Theme.Button("Test", TestMicrophone), micTest),
@@ -178,7 +182,7 @@ sealed class SettingsWindow : Window
                 Note("Voices come from speech-dispatcher. More voices: install espeak-ng voices or another speech-dispatcher module.")),
             Section("Panel",
                 Field("Background", Slider(0, 1, s.PanelBacking, v => s.PanelBacking = v)),
-                Note("Shift + Caps Lock opens or closes the chat. Ctrl + Shift + Caps Lock starts hands-free. With the chat open, tapping Ctrl twice switches hands-free on or off. Esc closes it.")));
+                Note($"Shift + {Hotkeys.Name} opens or closes the chat. Ctrl + Shift + {Hotkeys.Name} starts hands-free. Esc closes it.")));
     }
 
     Control PcControl()
@@ -198,7 +202,7 @@ sealed class SettingsWindow : Window
                 Note("Ask for a job that takes many steps (\"go to Amazon and add AA batteries to my cart\", \"fill in this form\", \"take over\") and Capsay works the screen step by step. It reads each window's buttons and text through accessibility, and looks at a picture only when it needs to."),
                 Note(session),
                 Field("Pointer speed", Combo(Enum.GetValues<PointerSpeed>().Select(v => new Choice(v.ToString(), v)), s.PointerSpeed, v => s.PointerSpeed = (PointerSpeed)v)),
-                Note("While a task runs: click, scroll or type to pause it, hold Caps Lock to steer it (\"actually make it AAA\"), press Esc twice to stop. It never buys, sends or deletes without asking, and stops for \"I am human\" checks.")));
+                Note($"While a task runs: click, scroll or type to pause it, hold {Hotkeys.Name} to steer it (\"actually make it AAA\"), press Esc twice to stop. It never buys, sends or deletes without asking, and stops for \"I am human\" checks.")));
     }
 
     Control Assistant()

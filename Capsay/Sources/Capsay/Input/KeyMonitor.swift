@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 import os
 
-/// Global push-to-talk listener for Caps Lock, on its own thread so a busy
+/// Global push-to-talk listener for the talk key, on its own thread so a busy
 /// main thread can never stall typing or get the tap disabled.
 final class KeyMonitor {
     var onPress: (@MainActor () -> Void)?
@@ -158,7 +158,7 @@ final class KeyMonitor {
 
     private func remap() {
         if !CapsLockRemap.apply() { Log.keys.error("hidutil remap failed") }
-        CapsLockRemap.clearLockState()
+        if TalkKey.current == .capsLock { CapsLockRemap.clearLockState() }
     }
 
     private func forceRelease() {
@@ -226,8 +226,8 @@ final class KeyMonitor {
             if let action = outcome.action { send(action) }
             return outcome.consume ? nil : pass
 
-        case .flagsChanged where event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_CapsLock):
-            // A raw Caps Lock event means a keyboard the mapping has not reached yet
+        case .flagsChanged where event.getIntegerValueField(.keyboardEventKeycode) == TalkKey.current.keyCode:
+            // A raw talk-key event means a keyboard the mapping has not reached yet
             // (just plugged in, or reconnected). Swallow it, undo the toggle and map it.
             Self.remapQueue.async { [weak self] in self?.remap() }
             return nil
@@ -235,11 +235,13 @@ final class KeyMonitor {
         case .flagsChanged:
             if event.getIntegerValueField(.eventSourceUserData) == InputInjector.tag { return pass }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
-            guard code == Int64(kVK_Command) || code == Int64(kVK_RightCommand) else { doubleTap.reset(); return pass }
+            let tap = TapKey.current
+            guard tap.keyCodes.contains(code) else { doubleTap.reset(); return pass }
             let now = ProcessInfo.processInfo.systemUptime
             let clicked = now - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown)
             let fired = doubleTap.command(
-                down: event.flags.contains(.maskCommand), alone: event.flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]), at: now, clickedAt: clicked)
+                down: event.flags.contains(tap.flag),
+                alone: event.flags.isDisjoint(with: CGEventFlags([.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn]).subtracting(tap.flag)), at: now, clickedAt: clicked)
             if fired, conversationOpen {
                 let handler = onDoubleCommand
                 DispatchQueue.main.async { MainActor.assumeIsolated { handler?() } }

@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 4.4.0** (build 67), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 4.5.0** (build 68), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -276,3 +276,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **4.2.0** | Send Feedback in the menu opens a form on GitHub, with optional screenshots or video. |
 | **4.3.0** | Send Feedback is a window inside Capsay, with optional screenshots or video; it goes privately to the developer by email, only when Send is pressed. |
 | **4.4.0** | Capsay says when a new update is available (checks at startup and daily) and installs it only if you agree. |
+| **4.5.0** | Hotkeys can be changed in Settings: the key held to talk, and the key tapped twice for hands-free. |

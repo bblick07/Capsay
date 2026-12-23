@@ -15,7 +15,7 @@ enum AppStatus: Equatable {
         case .needsPermission: return "Needs permission"
         case .loading(let what): return what
         case .ready: return "Ready, pasted"
-        case .idle: return "Idle, hold Caps Lock to talk"
+        case .idle: return "Idle, hold \(TalkKey.name) to talk"
         case .listening: return "Listening"
         case .processing: return "Processing"
         case .failed(let why): return why

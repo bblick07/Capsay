@@ -105,7 +105,11 @@ sealed class SettingsWindow : Window
 
     UIElement General() => Page(
         Section("Status", speechState, cleanupState, timing,
-            Note("Capsay runs in the system tray. Hold Caps Lock anywhere to dictate.")),
+            Note($"Capsay runs in the system tray. Hold {Hotkeys.Name} anywhere to dictate.")),
+        Section("Keys",
+            Field("Hold to talk", Combo(Enum.GetValues<TalkKey>().Select(v => (Hotkeys.Title(v), (object)v)), s.TalkKey, v => s.TalkKey = (TalkKey)v)),
+            Field("Tap twice for hands-free", Combo(Enum.GetValues<TapKey>().Select(v => (v.ToString(), (object)v)), s.TapKey, v => s.TapKey = (TapKey)v)),
+            Note("With Shift, the talk key opens Ask AI; with Ctrl + Shift, it starts hands-free. Tapping twice works while Ask AI is open. Reopen Settings to update the other hints.")),
         Section("Microphone",
             Field("Microphone", MicrophonePicker()),
             Row(Theme.Button("Test", TestMicrophone), micTest),
@@ -171,7 +175,7 @@ sealed class SettingsWindow : Window
                     Theme.Button("Get More Voices...", () => Open("ms-settings:speech")))),
             Section("Panel",
                 Field("Background", Slider(0, 1, s.PanelBacking, v => s.PanelBacking = v)),
-                Note("Shift + Caps Lock opens or closes the panel. Ctrl + Shift + Caps Lock starts hands-free. With the panel open, tapping Ctrl twice switches hands-free on or off. Esc closes it.")));
+                Note($"Shift + {Hotkeys.Name} opens or closes the panel. Ctrl + Shift + {Hotkeys.Name} starts hands-free. Esc closes it.")));
     }
 
     UIElement PcControl()
@@ -187,7 +191,7 @@ sealed class SettingsWindow : Window
             Section("Screen tasks",
                 Note("Ask for a job that takes many steps (\"go to Amazon and add AA batteries to my cart\", \"fill in this form\", \"take over\") and Capsay works the screen step by step. It reads each window's buttons and text, and looks at a picture only when it needs to."),
                 Field("Pointer speed", Combo(Enum.GetValues<PointerSpeed>().Select(v => (v.ToString(), (object)v)), s.PointerSpeed, v => s.PointerSpeed = (PointerSpeed)v)),
-                Note("While a task runs: click, scroll or type to pause it, hold Caps Lock to steer it (\"actually make it AAA\"), press Esc twice to stop. It never buys, sends or deletes without asking, and stops for \"I am human\" checks.")));
+                Note($"While a task runs: click, scroll or type to pause it, hold {Hotkeys.Name} to steer it (\"actually make it AAA\"), press Esc twice to stop. It never buys, sends or deletes without asking, and stops for \"I am human\" checks.")));
     }
 
     UIElement Assistant()

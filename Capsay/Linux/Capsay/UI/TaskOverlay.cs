@@ -15,7 +15,7 @@ namespace Capsay;
 /// device-independent units, so they are scaled.
 sealed class TaskOverlay
 {
-    public const string RunningHint = "Esc twice to stop · click or type to pause · hold Caps Lock to steer";
+    public static string RunningHint => $"Esc twice to stop · click or type to pause · hold {Hotkeys.Name} to steer";
 
     public Action OnPause = () => { }, OnResume = () => { }, OnStop = () => { };
 

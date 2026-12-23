@@ -63,6 +63,8 @@ final class Settings: ObservableObject {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
+    @Published var talkKey: TalkKey { didSet { d.set(talkKey.rawValue, forKey: "talkKey") } }
+    @Published var tapKey: TapKey { didSet { d.set(tapKey.rawValue, forKey: "tapKey") } }
     @Published var sttModel: STTModel { didSet { d.set(sttModel.rawValue, forKey: "sttModel") } }
     @Published var cleanupModel: CleanupModel { didSet { d.set(cleanupModel.rawValue, forKey: "cleanupModel") } }
     @Published var s1Styling: S1Styling { didSet { d.set(s1Styling.rawValue, forKey: "s1Styling") } }
@@ -99,6 +101,8 @@ final class Settings: ObservableObject {
     @Published var pointerSpeed: String { didSet { d.set(pointerSpeed, forKey: "pointerSpeed") } }
 
     private init() {
+        talkKey = .current
+        tapKey = .current
         sttModel = STTModel(rawValue: d.string(forKey: "sttModel") ?? "") ?? .parakeetV3
         cleanupModel = CleanupModel(rawValue: d.string(forKey: "cleanupModel") ?? "") ?? .s1Mini
         s1Styling = S1Styling(rawValue: d.string(forKey: "s1Styling") ?? "") ?? .semiFormal

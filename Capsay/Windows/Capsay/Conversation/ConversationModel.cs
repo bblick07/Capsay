@@ -19,7 +19,7 @@ sealed class ConversationModel
 
         public string Label => this switch
         {
-            Ready => "Hold Caps Lock to speak",
+            Ready => $"Hold {Hotkeys.Name} to speak",
             Listening => "Listening...",
             Thinking => "Thinking...",
             Replying => "Replying...",

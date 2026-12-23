@@ -153,7 +153,7 @@ sealed class CapsayApp
         if (!File.Exists(Path.Combine(Paths.Roaming, ".welcomed")))
         {
             File.WriteAllText(Path.Combine(Paths.Roaming, ".welcomed"), "");
-            tray.Notify("Capsay is running", "Hold Caps Lock, talk, release. The models download the first time (about 1.2 GB); Settings shows progress.");
+            tray.Notify("Capsay is running", $"Hold {Hotkeys.Name}, talk, release. The models download the first time (about 1.2 GB); Settings shows progress.");
             ShowSettings();
         }
         // Once, for new and updating users alike.
@@ -302,7 +302,7 @@ sealed class CapsayApp
         autoRecording = false;
         var tooShort = DateTime.Now - pressedAt < MinimumHold;
         // A quick tap is the normal Caps Lock (not in the AI panel, where Caps Lock is for talking).
-        if (tooShort && target == Target.Paste && !automatic) CapsLock.Toggle();
+        if (tooShort && target == Target.Paste && !automatic && Settings.Shared.TalkKey == TalkKey.CapsLock) CapsLock.Toggle();
         if (!tooShort)
         {
             SetStatus("Processing");
@@ -600,7 +600,7 @@ sealed class CapsayApp
         if (keys.Problem != null) SetStatus(keys.Problem);
         else if (speechError != null) SetStatus(speechError);
         else if (!speechReady) SetStatus($"Speech model: {state.SpeechStatus}");
-        else SetStatus("Idle, hold Caps Lock to talk");
+        else SetStatus($"Idle, hold {Hotkeys.Name} to talk");
     }
 
     void SetStatus(string text)
@@ -610,7 +610,7 @@ sealed class CapsayApp
         {
             "Listening" => KeycapIcons.Kind.Listening,
             "Processing" => KeycapIcons.Kind.Busy,
-            "Ready, pasted" or "Idle, hold Caps Lock to talk" => KeycapIcons.Kind.Ready,
+            _ when text == "Ready, pasted" || text == $"Idle, hold {Hotkeys.Name} to talk" => KeycapIcons.Kind.Ready,
             _ when speechError != null || keys.Problem != null => KeycapIcons.Kind.Problem,
             _ => KeycapIcons.Kind.Loading,
         };
@@ -628,8 +628,8 @@ sealed class CapsayApp
         menu.Label(state.Status);
         if (state.LastTiming.Length > 0) menu.Label(state.LastTiming);
         menu.Separator();
-        menu.Item(conversation.IsOpen ? "Close Ask AI (Shift + Caps Lock)" : "Ask AI (Shift + Caps Lock)", null, ToggleConversation);
-        menu.Item("Hands-Free (Ctrl + Shift + Caps Lock)", handsFree.IsOn, ToggleHandsFree);
+        menu.Item(conversation.IsOpen ? $"Close Ask AI (Shift + {Hotkeys.Name})" : $"Ask AI (Shift + {Hotkeys.Name})", null, ToggleConversation);
+        menu.Item($"Hands-Free (Ctrl + Shift + {Hotkeys.Name})", handsFree.IsOn, ToggleHandsFree);
         menu.Item($"Listen for \"Hey {settings.AssistantName}\"", settings.WakeWord, () => settings.WakeWord = !settings.WakeWord);
         menu.Item("PC Control", settings.PcControl, () => settings.PcControl = !settings.PcControl);
         menu.Item("Speak AI Replies", conversation.SpeakReplies, () => conversation.SpeakReplies = !conversation.SpeakReplies);

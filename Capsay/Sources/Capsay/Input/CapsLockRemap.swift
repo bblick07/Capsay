@@ -2,7 +2,7 @@ import Foundation
 import IOKit
 import IOKit.hidsystem
 
-/// Maps the Caps Lock key to F18 in the HID layer while Capsay is listening.
+/// Maps the talk key (Caps Lock unless changed) to F18 in the HID layer while Capsay is listening.
 ///
 /// An event tap alone cannot do push-to-talk on Caps Lock. The keyboard driver
 /// toggles the lock state and LED before any event tap sees the key, and it
@@ -10,35 +10,41 @@ import IOKit.hidsystem
 /// the key to F18 gives a plain keyDown / keyUp pair, and the lock state never
 /// changes. The mapping needs no admin rights and is gone after a restart.
 enum CapsLockRemap {
-    private static let source: Int64 = 0x7_0000_0039      // Keyboard Caps Lock
     private static let destination: Int64 = 0x7_0000_006D // Keyboard F18
     private static let srcKey = "HIDKeyboardModifierMappingSrc"
     private static let dstKey = "HIDKeyboardModifierMappingDst"
 
-    /// A mapping the user already had for Caps Lock (e.g. to Escape), put back on restore.
-    private static let savedKey = "savedCapsLockDestination"
+    /// A mapping the user already had for that key (e.g. Caps Lock to Escape), put back on restore.
+    private static func savedKey(_ source: Int64) -> String {
+        source == TalkKey.capsLock.usage ? "savedCapsLockDestination" : "savedDestination\(source)"
+    }
 
     @discardableResult
     static func apply() -> Bool {
+        let source = TalkKey.current.usage
         guard var mappings = current() else { return false }
         if let existing = mappings.first(where: { $0[srcKey] == source }) {
             if existing[dstKey] == destination { return true }
-            UserDefaults.standard.set(existing[dstKey], forKey: savedKey)
+            UserDefaults.standard.set(existing[dstKey], forKey: savedKey(source))
         } else {
-            UserDefaults.standard.removeObject(forKey: savedKey)
+            UserDefaults.standard.removeObject(forKey: savedKey(source))
         }
         mappings.removeAll { $0[srcKey] == source }
         mappings.append([srcKey: source, dstKey: destination])
         return write(mappings)
     }
 
+    /// Undoes every mapping of ours, including one for a talk key picked earlier.
     @discardableResult
     static func restore() -> Bool {
         guard var mappings = current() else { return false }
-        guard mappings.contains(where: { $0[srcKey] == source && $0[dstKey] == destination }) else { return true }
-        mappings.removeAll { $0[srcKey] == source }
-        if let saved = UserDefaults.standard.object(forKey: savedKey) as? Int64 {
-            mappings.append([srcKey: source, dstKey: saved])
+        let ours = mappings.filter { entry in entry[dstKey] == destination && TalkKey.allCases.contains { $0.usage == entry[srcKey] } }
+        guard !ours.isEmpty else { return true }
+        for source in ours.compactMap({ $0[srcKey] }) {
+            mappings.removeAll { $0[srcKey] == source }
+            if let saved = UserDefaults.standard.object(forKey: savedKey(source)) as? Int64 {
+                mappings.append([srcKey: source, dstKey: saved])
+            }
         }
         return write(mappings)
     }

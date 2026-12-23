@@ -18,10 +18,21 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Permissions") {
-                permissionRow("Microphone", "Records only while Caps Lock is held.",
+                permissionRow("Microphone", "Records only while \(TalkKey.name) is held.",
                               granted: permissions.microphoneGranted, action: permissions.requestMicrophone)
-                permissionRow("Accessibility", "Detects Caps Lock and pastes the text.",
+                permissionRow("Accessibility", "Detects \(TalkKey.name) and pastes the text.",
                               granted: permissions.accessibility, action: permissions.requestAccessibility)
+            }
+
+            Section("Keys") {
+                Picker("Hold to talk", selection: $settings.talkKey) {
+                    ForEach(TalkKey.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Tap twice for hands-free", selection: $settings.tapKey) {
+                    ForEach(TapKey.allCases) { Text($0.title).tag($0) }
+                }
+                Text("With Shift, the talk key opens Ask AI; with Command + Shift, it starts hands-free. Tapping twice works while Ask AI is open.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Models") {
@@ -125,7 +136,7 @@ struct SettingsView: View {
             } header: {
                 Text("Ask AI")
             } footer: {
-                Text("Press Shift + Caps Lock to open or close, or Command + Shift + Caps Lock for hands-free. With the panel open, tapping Command twice switches hands-free on or off. The model leaves memory after 5 idle minutes.")
+                Text("Press Shift + \(TalkKey.name) to open or close, or Command + Shift + \(TalkKey.name) for hands-free. The model leaves memory after 5 idle minutes.")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -152,7 +163,7 @@ struct SettingsView: View {
                 Picker("Pointer speed", selection: $settings.pointerSpeed) {
                     ForEach(PointerSpeed.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                Text("Longer jobs (\u{201C}add AA batteries to my Amazon cart\u{201D}) run step by step while Capsay watches the screen. Moving the mouse or typing pauses; hold Caps Lock to change course; press Esc twice to stop.")
+                Text("Longer jobs (\u{201C}add AA batteries to my Amazon cart\u{201D}) run step by step while Capsay watches the screen. Moving the mouse or typing pauses; hold \(TalkKey.name) to change course; press Esc twice to stop.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: {
                 Text("Mac Control")

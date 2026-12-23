@@ -45,13 +45,13 @@ sealed class ConversationPanel
             Children = { pc, speak, hands, Theme.Circle(Theme.Icons.Trash, "Clear conversation", () => model.Clear()).Button, Theme.Circle(Theme.Icons.Close, "Close", onClose).Button },
         };
 
-        emptyHint = Theme.Label("Hold Caps Lock and ask anything, or tell me to do something.", 13, Theme.Muted);
+        emptyHint = Theme.Label($"Hold {Hotkeys.Name} and ask anything, or tell me to do something.", 13, Theme.Muted);
         hintBubble = Floating(emptyHint, Theme.Raised, HorizontalAlignment.Right);
         list.Children.Add(hintBubble);
 
         confirmQuestion = Theme.Label("", 13, weight: FontWeight.SemiBold);
         confirmHeard = Theme.Label("", 12, Theme.Muted);
-        var hint = Theme.Label("Or hold Caps Lock and say yes or no.", 11, Theme.Muted);
+        var hint = Theme.Label($"Or hold {Hotkeys.Name} and say yes or no.", 11, Theme.Muted);
         hint.Margin = new Thickness(0, 4, 0, 0);
         var confirmButtons = new StackPanel
         {

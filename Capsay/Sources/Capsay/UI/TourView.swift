@@ -4,16 +4,16 @@ import SwiftUI
 struct TourView: View {
     struct Step { let title, text: String; var say: [String] = []; var practice = false }
 
-    static let steps = [
-        Step(title: "Welcome to Capsay", text: "Capsay turns Caps Lock into a voice key. It lives in the menu bar at the top of the screen. A quick tap on Caps Lock still works as usual. The first time, allow the Microphone and Accessibility requests and give the models a few minutes to download."),
-        Step(title: "Type with your voice", text: "Click in the box below, hold Caps Lock, talk, and let go. Corrections and \"um\"s are cleaned up.", say: ["Let's meet at three, actually make it four."], practice: true),
+    static var steps: [Step] { [
+        Step(title: "Welcome to Capsay", text: "Capsay turns \(TalkKey.name) into a voice key. It lives in the menu bar at the top of the screen.\(TalkKey.current == .capsLock ? " A quick tap on it still works as usual." : "") The first time, allow the Microphone and Accessibility requests and give the models a few minutes to download."),
+        Step(title: "Type with your voice", text: "Click in the box below, hold \(TalkKey.name), talk, and let go. Corrections and \"um\"s are cleaned up.", say: ["Let's meet at three, actually make it four."], practice: true),
         Step(title: "Fix and reuse", text: "Say \"scratch that\" right after dictating to remove it. In Settings you can save snippets, then say a snippet's name to type it.", say: ["Scratch that", "my email"], practice: true),
-        Step(title: "Ask AI", text: "Press Shift + Caps Lock to open the chat, then hold Caps Lock to talk. Ask anything, or ask about what's on your screen. Esc closes it.", say: ["Why is the sky blue?", "Summarize this page."]),
+        Step(title: "Ask AI", text: "Press Shift + \(TalkKey.name) to open the chat, then hold \(TalkKey.name) to talk. Ask anything, or ask about what's on your screen. Esc closes it.", say: ["Why is the sky blue?", "Summarize this page."]),
         Step(title: "Voice commands", text: "In the chat, tell your Mac what to do. This needs Mac Control, which you can switch on in the menu.", say: ["Open Safari", "Volume down", "Set a timer for ten minutes", "Play a cooking video"]),
-        Step(title: "Screen tasks", text: "Capsay can work through a website or app step by step. Move the mouse to pause, hold Caps Lock to change course, press Esc twice to stop. It asks before sending, buying or deleting, so you can answer \"yes\" or \"no\" out loud. It can make mistakes, so watch it.", say: ["Go to Wikipedia and look up the Eiffel Tower."]),
-        Step(title: "Hands-free and wake word", text: "Press Cmd + Shift + Caps Lock to keep listening without holding a key. Or turn on \"Listen for Hey Jarvis\" in the menu and just say the name before each request.", say: ["Jarvis, what time is it?"]),
+        Step(title: "Screen tasks", text: "Capsay can work through a website or app step by step. Move the mouse to pause, hold \(TalkKey.name) to change course, press Esc twice to stop. It asks before sending, buying or deleting, so you can answer \"yes\" or \"no\" out loud. It can make mistakes, so watch it.", say: ["Go to Wikipedia and look up the Eiffel Tower."]),
+        Step(title: "Hands-free and wake word", text: "Press Cmd + Shift + \(TalkKey.name) to keep listening without holding a key. Or turn on \"Listen for Hey Jarvis\" in the menu and just say the name before each request.", say: ["Jarvis, what time is it?"]),
         Step(title: "You're ready", text: "Open this tour again any time from the Capsay menu (Show Tour). Settings lets you change models, voice, vocabulary and more. The speech and AI models run on your Mac."),
-    ]
+    ] }
 
     let close: () -> Void
     @State private var index = 0

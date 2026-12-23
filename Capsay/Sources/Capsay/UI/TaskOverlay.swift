@@ -8,7 +8,7 @@ import SwiftUI
 final class TaskOverlay: ObservableObject {
     static let shared = TaskOverlay()
 
-    static let runningHint = "Esc twice to stop · move the mouse to pause · hold Caps Lock to steer"
+    static var runningHint: String { "Esc twice to stop · move the mouse to pause · hold \(TalkKey.name) to steer" }
 
     @Published var caption = ""
     @Published var hint = TaskOverlay.runningHint

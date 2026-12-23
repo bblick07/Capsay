@@ -117,6 +117,11 @@ sealed class Settings : INotifyPropertyChanged
     bool speakRepliesByDefault, butler, wakeWord, interrupting = true, pcControl = true, launchAtLogin;
     double panelBacking = 0.6, voicePitch = 1, voiceSpeed = 1;
 
+    TalkKey talkKey;
+    TapKey tapKey;
+    public TalkKey TalkKey { get => talkKey; set => Set(ref talkKey, value); }
+    public TapKey TapKey { get => tapKey; set => Set(ref tapKey, value); }
+
     public SttModel SttModel { get => sttModel; set => Set(ref sttModel, value); }
     public CleanupModel CleanupModel { get => cleanupModel; set => Set(ref cleanupModel, value); }
     public S1Styling S1Styling { get => s1Styling; set => Set(ref s1Styling, value); }

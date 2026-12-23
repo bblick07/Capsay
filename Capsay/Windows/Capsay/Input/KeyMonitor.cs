@@ -67,7 +67,7 @@ sealed class KeyMonitor
         thread.Start();
         ready.Wait(2000);
         // Caps Lock starts off, as on the Mac. A quick tap turns it back on (CapsLock.Toggle).
-        if ((Native.GetKeyState(Native.VK_CAPITAL) & 1) != 0) InputInjector.Tap(Native.VK_CAPITAL);
+        if (Settings.Shared.TalkKey == TalkKey.CapsLock && (Native.GetKeyState(Native.VK_CAPITAL) & 1) != 0) InputInjector.Tap(Native.VK_CAPITAL);
     }
 
     public void Stop()
@@ -117,19 +117,20 @@ sealed class KeyMonitor
         }
 
         // Alt + Caps Lock is the real Caps Lock, for typing capitals.
-        if (!injected && vk == Native.VK_CAPITAL && (capsPassThrough || (down && !capsDown && Down(Native.VK_MENU))))
+        if (!injected && vk == Native.VK_CAPITAL && (capsPassThrough || (down && !talkDown && Down(Native.VK_MENU))))
         {
             capsPassThrough = down;
             return Native.CallNextHookEx(keyboardHook, code, wParam, lParam);
         }
 
-        if (!injected && (vk == Native.VK_CAPITAL || vk == Native.VK_ESCAPE))
+        bool talk = vk == Hotkeys.TalkVk;
+        if (!injected && (talk || vk == Native.VK_ESCAPE))
         {
             bool shift = Down(Native.VK_SHIFT), control = Down(Native.VK_CONTROL);
             bool other = Down(Native.VK_MENU) || Down(Native.VK_LWIN) || Down(Native.VK_RWIN) || control;
-            bool repeat = down && vk == Native.VK_CAPITAL ? capsDown : down && escDown;
-            if (vk == Native.VK_CAPITAL) capsDown = down; else escDown = down;
-            var key = vk == Native.VK_CAPITAL ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape;
+            bool repeat = down && talk ? talkDown : down && escDown;
+            if (talk) talkDown = down; else escDown = down;
+            var key = talk ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape;
             var outcome = machine.Handle(key, down, repeat, shift, control, other, ConversationOpen);
             doubleTap.Reset();
             switch (outcome.Action)
@@ -149,12 +150,14 @@ sealed class KeyMonitor
 
         if (!injected)
         {
-            if (vk is Native.VK_LCONTROL or Native.VK_RCONTROL or Native.VK_CONTROL)
+            if (Hotkeys.IsTap(vk))
             {
-                bool alone = !Down(Native.VK_SHIFT) && !Down(Native.VK_MENU) && !Down(Native.VK_LWIN) && !Down(Native.VK_RWIN);
-                if (down && controlHeld) { } // auto-repeat
+                var tap = Settings.Shared.TapKey;
+                bool alone = (tap == TapKey.Shift || !Down(Native.VK_SHIFT)) && (tap == TapKey.Alt || !Down(Native.VK_MENU))
+                    && (tap == TapKey.Ctrl || !Down(Native.VK_CONTROL)) && !Down(Native.VK_LWIN) && !Down(Native.VK_RWIN);
+                if (down && tapHeld) { } // auto-repeat
                 else if (doubleTap.Control(down, alone, clock.Elapsed.TotalSeconds, clickedAt)) Post(OnDoubleControl);
-                controlHeld = down;
+                tapHeld = down;
             }
             else if (down)
             {
@@ -165,7 +168,7 @@ sealed class KeyMonitor
         return Native.CallNextHookEx(keyboardHook, code, wParam, lParam);
     }
 
-    bool capsDown, escDown, controlHeld, capsPassThrough;
+    bool talkDown, escDown, tapHeld, capsPassThrough;
 
     void Track(ushort vk)
     {

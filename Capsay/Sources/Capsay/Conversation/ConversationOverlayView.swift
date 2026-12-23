@@ -20,7 +20,7 @@ struct ConversationOverlayView: View {
 
     private var hint: String {
         if model.handsFree, let heard = model.unclearAnswer { return "I heard \"\(ActionPolicy.brief(heard))\". Say yes or no." }
-        return model.handsFree ? "Say yes or no, press Return, or say what to do instead." : "Hold Caps Lock and say yes or no, press Return, or say what to do instead."
+        return model.handsFree ? "Say yes or no, press Return, or say what to do instead." : "Hold \(TalkKey.name) and say yes or no, press Return, or say what to do instead."
     }
 
     private var conversation: some View {
@@ -85,7 +85,7 @@ struct ConversationOverlayView: View {
             Text(settings.macControl ? "Ask, or tell your Mac what to do" : "Ask anything").font(.title3.weight(.medium))
             Text(settings.macControl
                 ? "Try \"open Spotify\", \"search YouTube for jazz\" or \"click Sign in\"."
-                : "Hold Caps Lock while you talk, or tap Command twice to go hands-free. Shift + Caps Lock or Esc closes this panel.")
+                : "Hold \(TalkKey.name) while you talk\(TapKey.current == .off ? "" : ", or tap \(TapKey.current.title) twice to go hands-free"). Shift + \(TalkKey.name) or Esc closes this panel.")
                 .font(.callout).opacity(0.8)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 260)

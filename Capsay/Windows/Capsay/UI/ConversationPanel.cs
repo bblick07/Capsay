@@ -51,7 +51,7 @@ sealed class ConversationPanel
         };
 
         // Messages
-        emptyHint = Theme.Label("Hold Caps Lock and ask anything, or tell me to do something.", 13, Theme.Muted);
+        emptyHint = Theme.Label($"Hold {Hotkeys.Name} and ask anything, or tell me to do something.", 13, Theme.Muted);
         hintBubble = Floating(emptyHint, Theme.Raised, HorizontalAlignment.Right);
         list.Children.Add(hintBubble);
         scroll = new ScrollViewer
@@ -68,7 +68,7 @@ sealed class ConversationPanel
             Children = { Theme.Button("Cancel", () => model.ResolveConfirmation(false)), Theme.Button("Confirm", () => model.ResolveConfirmation(true), primary: true) },
         };
         ((FrameworkElement)confirmButtons.Children[0]).Margin = new Thickness(0, 0, 8, 0);
-        var hint = Theme.Label("Or hold Caps Lock and say yes or no.", 11, Theme.Muted);
+        var hint = Theme.Label($"Or hold {Hotkeys.Name} and say yes or no.", 11, Theme.Muted);
         hint.Margin = new Thickness(0, 4, 0, 0);
         confirmation = new Border
         {
