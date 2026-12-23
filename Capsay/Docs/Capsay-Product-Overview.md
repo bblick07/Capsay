@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 4.1.0** (build 64), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 4.2.0** (build 65), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -273,3 +273,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **4.0.3** | Mac: during screen tasks the pointer goes back to where you left it after each click or scroll, as Windows and Linux already did. |
 | **4.0.4** | Fixes found by running real requests: "open Gmail" opens Gmail, not Mail; "open my downloads folder" works; "skip the ad" no longer presses "Skip navigation"; "open YouTube and search for ..." searches; Mac screen tasks ignore the browser's own Back and address buttons. |
 | **4.1.0** | A guided tour of every feature, with a box to practise dictation: it opens once on first launch and any time from the menu (Show Tour). |
+| **4.2.0** | Send Feedback in the menu opens a form on GitHub, with optional screenshots or video. |

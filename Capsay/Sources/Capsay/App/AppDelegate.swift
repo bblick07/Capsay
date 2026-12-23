@@ -652,6 +652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bypass.state = settings.bypassCleanup ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "Show Tour...", action: #selector(showTour), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Send Feedback...", action: #selector(sendFeedback), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Check for Updates... (\(Updater.current))", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit Capsay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -689,6 +690,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate()
         tourWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens the feedback form in the browser; Capsay itself sends nothing.
+    @objc private func sendFeedback() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/bblick07/Capsay/issues/new?template=feedback.yml&platform=Mac&version=\(Updater.current)")!)
     }
 
     @objc func showSettings() {

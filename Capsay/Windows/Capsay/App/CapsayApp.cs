@@ -649,6 +649,7 @@ sealed class CapsayApp
         Item("Skip Cleanup (Fastest)", settings.BypassCleanup, () => settings.BypassCleanup = !settings.BypassCleanup);
         menu.Items.Add(new Forms.ToolStripSeparator());
         Item("Show Tour", false, ShowTour);
+        Item("Send Feedback...", false, SendFeedback);
         Item("Settings...", false, ShowSettings);
         Item($"Check for updates... ({Updater.Current})", false, () => _ = Updater.Check(s => tray.Text = s.Length > 0 ? s : "Capsay"));
         Item("Quit Capsay", false, () => Application.Current.Shutdown());
@@ -672,6 +673,14 @@ sealed class CapsayApp
             tourWindow.Show();
         }
         tourWindow.Activate();
+    }
+
+    /// Opens the feedback form in the browser; Capsay itself sends nothing.
+    void SendFeedback()
+    {
+        var url = $"https://github.com/bblick07/Capsay/issues/new?template=feedback.yml&platform=Windows&version={Updater.Current}";
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception e) { Log.Info("feedback page didn't open: " + e.Message); }
     }
 
     public void ShowSettings()
