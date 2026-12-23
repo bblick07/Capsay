@@ -12,7 +12,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>none</DebugType>
-    <Version>4.0.4</Version>
+    <Version>4.1.0</Version>
     <Product>Capsay</Product>
     <NoWarn>CA1416</NoWarn>
     <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
@@ -35,6 +35,7 @@
   <!-- The Windows versions of these are replaced by the files in this folder. -->
   <ItemGroup>
     <Compile Remove="../../Windows/Capsay/GlobalUsings.cs" />
+    <Compile Remove="../../Windows/Capsay/UI/TourWindow.cs" />
     <Compile Remove="../../Windows/Capsay/Program.cs" />
     <Compile Remove="../../Windows/Capsay/App/CapsayApp.cs" />
     <Compile Remove="../../Windows/Capsay/Support/Native.cs" />

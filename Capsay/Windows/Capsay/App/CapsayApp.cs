@@ -161,6 +161,12 @@ sealed class CapsayApp
             tray.ShowBalloonTip(10000, "Capsay is running", "Hold Caps Lock, talk, release. The models download the first time (about 1.2 GB); Settings shows progress.", Forms.ToolTipIcon.Info);
             ShowSettings();
         }
+        // Once, for new and updating users alike.
+        if (!File.Exists(Path.Combine(Paths.Roaming, ".toured")))
+        {
+            File.WriteAllText(Path.Combine(Paths.Roaming, ".toured"), "");
+            ShowTour();
+        }
     }
 
     public void Stop()
@@ -642,6 +648,7 @@ sealed class CapsayApp
         menu.Items.Add(new Forms.ToolStripSeparator());
         Item("Skip Cleanup (Fastest)", settings.BypassCleanup, () => settings.BypassCleanup = !settings.BypassCleanup);
         menu.Items.Add(new Forms.ToolStripSeparator());
+        Item("Show Tour", false, ShowTour);
         Item("Settings...", false, ShowSettings);
         Item($"Check for updates... ({Updater.Current})", false, () => _ = Updater.Check(s => tray.Text = s.Length > 0 ? s : "Capsay"));
         Item("Quit Capsay", false, () => Application.Current.Shutdown());
@@ -652,6 +659,19 @@ sealed class CapsayApp
             item.Click += (_, _) => Ui(action);
             menu.Items.Add(item);
         }
+    }
+
+    TourWindow? tourWindow;
+
+    public void ShowTour()
+    {
+        if (tourWindow == null)
+        {
+            tourWindow = new TourWindow();
+            tourWindow.Closed += (_, _) => tourWindow = null;
+            tourWindow.Show();
+        }
+        tourWindow.Activate();
     }
 
     public void ShowSettings()

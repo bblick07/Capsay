@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
+    private var tourWindow: NSWindow?
     private var subscriptions = Set<AnyCancellable>()
     private var signalSources: [DispatchSourceSignal] = []
 
@@ -98,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         installSignalHandlers()
         AppWatcher.start()
+        if !UserDefaults.standard.bool(forKey: "tourSeen") {
+            UserDefaults.standard.set(true, forKey: "tourSeen")
+            showTour()
+        }
 
         keys.onPress = { [weak self] in self?.beginDictation() }
         keys.onRelease = { [weak self] in self?.endDictation() }
@@ -646,6 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bypass.target = self
         bypass.state = settings.bypassCleanup ? .on : .off
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Show Tour...", action: #selector(showTour), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Check for Updates... (\(Updater.current))", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit Capsay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -661,6 +667,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleMacControl() { settings.macControl.toggle() }
     @objc private func toggleSpeakReplies() { conversation.speakReplies.toggle() }
     @objc private func toggleBypass() { settings.bypassCleanup.toggle() }
+
+    @objc func showTour() {
+        // A menu bar app has no main menu, so Command-V (how dictation is typed) would do nothing in its own windows.
+        if NSApp.mainMenu == nil {
+            let main = NSMenu(), edit = NSMenu(title: "Edit")
+            edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+            edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+            edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+            main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+            NSApp.mainMenu = main
+        }
+        if tourWindow?.isVisible != true { // a reopened tour starts at the beginning
+            let window = NSWindow(contentViewController: NSHostingController(rootView: TourView { [weak self] in self?.tourWindow?.close() }))
+            window.title = "Capsay Tour"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            tourWindow = window
+        }
+        NSApp.activate()
+        tourWindow?.makeKeyAndOrderFront(nil)
+    }
 
     @objc func showSettings() {
         if settingsWindow == nil {
