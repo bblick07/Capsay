@@ -898,7 +898,7 @@ final class ConversationModel: ObservableObject {
         try Task.checkCancellation()
         guard await TabSwitcher.frontURL()?.contains("desmos.com") != false else { return report("Desmos didn't come to the front, so I didn't type anything.") }
         PasteManager().paste(formula)
-        messages.append(ChatMessage(role: .action, text: "Graphed \(formula) in Desmos"))
+        messages.append(ChatMessage(role: .action, text: "Graphed \(SpokenMath.readable(formula)) in Desmos"))
         if speakReplies { speaker.add("Graphed.\n") }
         try await Task.sleep(for: .milliseconds(600)) // the clipboard is put back after the paste
     }

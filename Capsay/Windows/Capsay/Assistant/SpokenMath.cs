@@ -25,6 +25,26 @@ static class SpokenMath
         return Latex(formula, last);
     }
 
+    /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
+    public static string Readable(string latex)
+    {
+        var s = latex.Replace("\\left", "").Replace("\\right", "").Replace("\\cdot ", "·").Replace("\\pi ", "π").Replace("\\frac{d}{dx}", "d/dx ");
+        s = Regex.Replace(s, @"\\(sin|cos|tan|ln|log)", "$1");
+        static string Group(string part) => Regex.IsMatch(part, @"^[\p{L}\p{N}.√]+$") ? part : $"({part})";
+        const string digits = "0123456789-", raised = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻";
+        // Innermost first, until no braces are left to open.
+        var pattern = new Regex(@"\^\{([^{}]*)\}|\\sqrt\{([^{}]*)\}|\\frac\{([^{}]*)\}\{([^{}]*)\}");
+        while (pattern.IsMatch(s))
+            s = pattern.Replace(s, m =>
+            {
+                if (m.Groups[1].Success)
+                    return m.Groups[1].Value.All(digits.Contains) ? new string(m.Groups[1].Value.Select(c => raised[digits.IndexOf(c)]).ToArray()) : "^" + Group(m.Groups[1].Value);
+                if (m.Groups[2].Success) return "√" + Group(m.Groups[2].Value);
+                return Group(m.Groups[3].Value) + "/" + Group(m.Groups[4].Value);
+            }, 1);
+        return s;
+    }
+
     static readonly (string Pattern, string Symbol)[] Words =
     [
         (@"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative)", ""), // "y equals the square root of x"

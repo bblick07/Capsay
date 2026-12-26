@@ -207,6 +207,10 @@ final class SpokenMathTests: XCTestCase {
         for name in ["dismos", "Des Moines", "desmose", "dismiss"] {
             XCTAssertEqual(SpokenMath.request("graph y equals the absolute value of x squared in \(name)."), "y=\\left|x^{2}\\right|", name)
         }
+        for (latex, shown) in [("\\left|x^{3}\\right|", "|x³|"), ("y=\\frac{1}{x}", "y=1/x"), ("\\sqrt{x+1}", "√(x+1)"),
+                               ("\\frac{x^{2}}{2}", "x²/2"), ("e^{x}", "e^x"), ("\\sin\\left(x\\right)", "sin(x)")] {
+            XCTAssertEqual(SpokenMath.readable(latex), shown, latex)
+        }
         XCTAssertEqual(SpokenMath.request("open dismos and graph 1 over x"), "\\frac{1}{x}")
         XCTAssertEqual(SpokenMath.request("open Desmos and plot y equals x squared"), "y=x^{2}")
         XCTAssertEqual(SpokenMath.request("type 2x plus 1", onDesmos: true), "2x+1")

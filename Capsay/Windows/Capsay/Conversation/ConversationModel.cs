@@ -723,7 +723,7 @@ sealed class ConversationModel
         }
         token.ThrowIfCancellationRequested();
         await new PasteManager().Paste(formula);
-        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"Graphed {formula} in Desmos" });
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"Graphed {SpokenMath.Readable(formula)} in Desmos" });
         if (SpeakReplies) speaker.Add("Graphed.\n");
         await Task.Delay(600, token);
     }

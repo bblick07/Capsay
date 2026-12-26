@@ -21,6 +21,27 @@ enum SpokenMath {
         return latex(formula, last: last)
     }
 
+    /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
+    static func readable(_ latex: String) -> String {
+        var s = latex
+        for (from, to) in [("\\left", ""), ("\\right", ""), ("\\cdot ", "·"), ("\\pi ", "π"), ("\\frac{d}{dx}", "d/dx ")] { s = s.replacingOccurrences(of: from, with: to) }
+        s = s.replacingOccurrences(of: #"\\(sin|cos|tan|ln|log)"#, with: "$1", options: .regularExpression)
+        func group(_ part: String) -> String { part.range(of: #"^[\p{L}\p{N}.√]+$"#, options: .regularExpression) != nil ? part : "(\(part))" }
+        let raised: [Character: Character] = ["0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻"]
+        // Innermost first, until no braces are left to open.
+        let pattern = #"\^\{([^{}]*)\}|\\sqrt\{([^{}]*)\}|\\frac\{([^{}]*)\}\{([^{}]*)\}"#
+        while let r = s.range(of: pattern, options: .regularExpression) {
+            let parts = s[r].dropLast().split(separator: "{", omittingEmptySubsequences: false)
+                .dropFirst().map { String($0.hasSuffix("}") ? $0.dropLast() : $0) }
+            let new: String
+            if s[r].hasPrefix("^") { new = parts[0].allSatisfy { raised[$0] != nil } ? String(parts[0].compactMap { raised[$0] }) : "^" + group(parts[0]) }
+            else if parts.count == 1 { new = "√" + group(parts[0]) }
+            else { new = group(parts[0]) + "/" + group(parts[1]) }
+            s.replaceSubrange(r, with: new)
+        }
+        return s
+    }
+
     /// `last` is what "that" or "it" stands for: the formula graphed before.
     static func latex(_ spoken: String, last: String? = nil) -> String? {
         var s = " " + spoken.lowercased().replacingOccurrences(of: "’", with: "'") + " "
