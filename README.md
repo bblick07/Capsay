@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bblick07/Capsay/blob/main/.github/assets/capsay-demo.mp4"><img src=".github/assets/demo.jpg" width="80%" alt="Watch the Capsay demo"></a><br>
-  <a href="https://github.com/bblick07/Capsay/blob/main/.github/assets/capsay-demo.mp4"><b>▶ Watch the demo</b></a> (52 seconds)
+  <a href="https://github.com/bblick07/Capsay/raw/main/.github/assets/capsay-demo.mp4"><img src=".github/assets/demo.jpg" width="80%" alt="Watch the Capsay demo"></a><br>
+  <a href="https://github.com/bblick07/Capsay/raw/main/.github/assets/capsay-demo.mp4"><b>▶ Watch the demo</b></a> (52 seconds, downloads to your computer)
 </p>
 
 <p align="center">
