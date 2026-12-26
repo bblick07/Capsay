@@ -4,14 +4,15 @@
 
 <p align="center">
   <b>Hold Caps Lock, talk, release.</b><br>
-  Voice typing and a voice assistant that run entirely on your own computer.
+  Voice typing and a voice assistant that run entirely on your own computer.<br>
+  Offline by default. Add your own AI when you want more power.
 </p>
 
 <p align="center">
   <img alt="macOS 15+ on Apple Silicon" src="https://img.shields.io/badge/macOS-15%2B%20·%20Apple%20Silicon-000000?logo=apple&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20·%2011-0078D4?logo=windows&logoColor=white">
   <img alt="Linux x86-64" src="https://img.shields.io/badge/Linux-Ubuntu%20·%20Fedora%20·%20Arch-E95420?logo=linux&logoColor=white">
-  <img alt="Runs offline" src="https://img.shields.io/badge/runs-100%25%20offline-2ea44f">
+  <img alt="Offline by default" src="https://img.shields.io/badge/offline-by%20default-2ea44f">
   <img alt="No account or subscription" src="https://img.shields.io/badge/no%20account-no%20subscription-f5a623">
 </p>
 
@@ -32,7 +33,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 ## Features
 
-**Use another AI server:** in Settings, under **Other AI server**, enter the address (and API key, if it needs one) of LM Studio, llama.cpp or another OpenAI-compatible server. It replaces Ollama for Ask AI, commands and tasks. Only addresses on your computer or home network are accepted, so Capsay stays offline.
+**Offline by default, your own AI if you want it:** Capsay runs on your computer. If you want a different or stronger model, open **Settings** and, under **Other AI server**, enter the address, model and API key of an OpenAI-compatible server: one on your computer or home network (such as LM Studio or llama.cpp), or an online service you have a key for. It replaces Ollama for Ask AI, commands and tasks; voice typing stays on your computer.
 
 **Change the keys:** in Settings, under **Keys**, pick another key to hold instead of Caps Lock (Right Command, Right Option or Right Control on a Mac; Right Ctrl, Right Alt, F8 or F9 on Windows and Linux), and which key you tap twice for hands-free.
 
@@ -52,15 +53,15 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 5.0.1 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v5.0.1) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
-| **Windows** | 5.0.1 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v5.0.1) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
-| **Linux** | 5.0.1 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v5.0.1) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
+| **Mac** | 5.1.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v5.1.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Windows** | 5.1.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v5.1.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Linux** | 5.1.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v5.1.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v5.0.1) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v5.1.0) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
@@ -75,7 +76,7 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 ## Install on Windows
 
-1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v5.0.1).
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v5.1.0).
 2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
 3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
 4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.
@@ -89,7 +90,7 @@ If dictation says the microphone is blocked, go to Windows **Settings → Privac
 
 ## Install on Linux
 
-1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v5.0.1) and extract it somewhere permanent, such as your home folder:
+1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v5.1.0) and extract it somewhere permanent, such as your home folder:
    ```bash
    tar -xzf Capsay-Linux.tar.gz
    ```
@@ -118,7 +119,8 @@ Each download includes a `Read Me First.txt` with the full guide.
 
 ## Privacy
 
-- **Offline.** After the first model download, the only network traffic is between Capsay and Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The exceptions are the check for a new version on GitHub (at startup and daily) and feedback you choose to send.
+- **Offline by default.** After the first model download, the AI runs through Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The other exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add.
+- **If you add an online AI service,** what you ask, the chat so far and app names are sent to it. Screen text, screenshots and saved memories are sent only if you turn each on; both are off by default. Your API key is kept in your system's keychain (on Linux without one, in an unencrypted file, only if you agree).
 - **Nothing stored without asking.** Conversations stay in memory until you quit or clear them. Screenshots are never saved. Capsay writes to its memory only when you say "remember".
 - **No account, no telemetry, no subscription.**
 

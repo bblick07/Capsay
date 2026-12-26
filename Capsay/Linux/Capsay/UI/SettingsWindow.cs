@@ -163,10 +163,34 @@ sealed class SettingsWindow : Window
         var server = new TextBox { Text = s.ServerAddress };
         var serverModel = new TextBox { Text = s.ServerModel };
         var warning = Note("");
-        void Warn() => warning.Text = s.ServerAddress.Trim().Length > 0 && LocalServer.Url(s.ServerAddress) == null
-            ? "Only addresses on this computer or your home network work. Capsay is using Ollama." : "";
-        var key = new TextBox { Text = s.ServerKey };
-        key.LostFocus += (_, _) => s.ServerKey = key.Text ?? "";
+        var shareScreen = Check("Allow sending screen text & screenshots to remote endpoint", s.ServerShareScreen, v => s.ServerShareScreen = v);
+        var shareMemory = Check("Allow sending saved memories to remote endpoint", s.ServerShareMemory, v => s.ServerShareMemory = v);
+        var testStatus = Note("");
+        ServerKey.Migrate();
+        var key = new TextBox { PasswordChar = '•' };
+        var storePlain = Row(Capsay.Theme.Button("Store the key unencrypted anyway", () =>
+        {
+            if (LocalServer.Url(s.ServerAddress) is { } address && ServerKey.Set(key.Text ?? "", LocalServer.Account(address), allowPlain: true))
+                testStatus.Text = "Key stored in a file only your account can read. It is not encrypted.";
+        }));
+        storePlain.IsVisible = false;
+        void Warn()
+        {
+            var url = LocalServer.Url(s.ServerAddress);
+            var remote = url != null && !LocalServer.IsLocal(url);
+            warning.Text = s.ServerAddress.Trim().Length == 0 ? "" : url == null ? "That address can't be used (online servers need https). Capsay is using Ollama." : remote ? LocalServer.Warning : "";
+            shareScreen.IsVisible = remote;
+            shareMemory.IsVisible = remote;
+            key.Text = url == null ? "" : ServerKey.Get(LocalServer.Account(url));
+            testStatus.Text = "";
+        }
+        key.LostFocus += (_, _) =>
+        {
+            if (LocalServer.Url(s.ServerAddress) is not { } url || (key.Text ?? "") == ServerKey.Get(LocalServer.Account(url))) return;
+            var saved = ServerKey.Set(key.Text ?? "", LocalServer.Account(url));
+            testStatus.Text = saved ? "" : "This system has no working keyring, so the key can't be encrypted. It is kept until Capsay quits.";
+            storePlain.IsVisible = !saved;
+        };
         server.LostFocus += (_, _) => { s.ServerAddress = server.Text ?? ""; Warn(); };
         serverModel.LostFocus += (_, _) => s.ServerModel = serverModel.Text ?? "";
         Warn();
@@ -184,9 +208,17 @@ sealed class SettingsWindow : Window
             Section("Other AI server (optional)",
                 Field("Address (e.g. localhost:1234)", server), warning,
                 Field("API key (only if the server needs one)", key),
-                Field("Model (empty: the first it lists)", serverModel),
+                storePlain,
+                Field("Model (needed for an online server)", serverModel),
                 Check("This model can read pictures", s.ServerSees, v => s.ServerSees = v),
-                Note("For LM Studio, llama.cpp and other OpenAI-compatible servers on this computer or your home network. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices are then ignored.")),
+                shareScreen, shareMemory,
+                Row(Capsay.Theme.Button("Test Connection", async () =>
+                {
+                    testStatus.Text = "Testing...";
+                    var (passed, message) = await LocalServer.Test();
+                    testStatus.Text = (passed ? "Passed: " : "Failed: ") + message;
+                })), testStatus,
+                Note("For LM Studio, llama.cpp and other OpenAI-compatible servers, including online services. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices are then ignored.")),
             Section("Voice",
                 Check("Speak AI replies by default", s.SpeakRepliesByDefault, v => s.SpeakRepliesByDefault = v),
                 Check("Butler style: prefers a British man's voice and answers calmly, with dry wit", s.Butler, v => { s.Butler = v; addressRow.IsVisible = v; FillVoices(); }),

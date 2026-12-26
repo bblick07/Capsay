@@ -91,6 +91,7 @@ sealed class CapsayApp
 
     public void Start()
     {
+        ServerKey.Migrate();
         SetUpTray();
         Updater.Watch(t => tray.Tip(t.Length > 0 ? t : "Capsay"));
         keys.OnPress = BeginDictation;

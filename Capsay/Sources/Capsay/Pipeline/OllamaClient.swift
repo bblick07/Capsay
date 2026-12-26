@@ -128,30 +128,28 @@ enum OllamaClient {
     /// A whole reply, in Ollama's shape whichever program answered.
     static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         guard LocalServer.handles(request) else { return try await URLSession.shared.data(for: request) }
-        let (data, response) = try await LocalServer.session.data(for: request)
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard let shaped = object.flatMap(LocalServer.ollamaShape) else {
-            throw Failure.server("Your AI server returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0).")
-        }
-        return (try JSONSerialization.data(withJSONObject: shaped), response)
+        var reply = ""
+        for try await line in try await LocalServer.open(request).lines { reply += line }
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any],
+              let shaped = LocalServer.ollamaShape(object) else { throw Failure.server("Your AI server sent a reply Capsay can't read.") }
+        return (try JSONSerialization.data(withJSONObject: shaped), URLResponse())
     }
 
     static func stream(_ request: URLRequest, onLine: ([String: Any]) async throws -> Void) async throws {
+        if LocalServer.handles(request) {
+            // Server-sent events: "data: {...}", then "data: [DONE]".
+            for try await line in try await LocalServer.open(request).lines where line.hasPrefix("data:") {
+                let json = Data(line.dropFirst(5).trimmingCharacters(in: .whitespaces).utf8)
+                if let object = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+                   let shaped = LocalServer.ollamaShape(object) { try await onLine(shaped) }
+            }
+            return
+        }
         let bytes: URLSession.AsyncBytes, response: URLResponse
-        let server = LocalServer.handles(request)
-        do { (bytes, response) = try await (server ? LocalServer.session : URLSession.shared).bytes(for: request) } catch let error as URLError
+        do { (bytes, response) = try await URLSession.shared.bytes(for: request) } catch let error as URLError
             where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         for try await var line in bytes.lines {
-            if server {
-                // Server-sent events: "data: {...}", then "data: [DONE]".
-                guard status == 200 else { break }
-                guard line.hasPrefix("data:") else { continue }
-                line = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                if let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-                   let shaped = LocalServer.ollamaShape(object) { try await onLine(shaped) }
-                continue
-            }
             guard let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             if let message = object["error"] as? String { throw Failure.server(message) }
             guard status == 200 else { throw Failure.http(status) }

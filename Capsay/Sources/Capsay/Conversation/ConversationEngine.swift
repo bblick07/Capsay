@@ -54,12 +54,13 @@ enum ConversationEngine {
 
     /// Loads the model while the user is still speaking. An empty message list only loads.
     static func warm(_ model: OllamaModel) async {
+        if model.name.hasPrefix(LocalServer.prefix) { return } // nothing to load, and a service may charge
         guard let request = try? OllamaClient.request("api/chat", body(model, messages: [], stream: false), timeout: 60) else { return }
         _ = try? await OllamaClient.data(for: request)
     }
 
     static func reply(to history: [ChatMessage], model: OllamaModel, onText: @escaping @MainActor (String) -> Void) async throws {
-        let request = try OllamaClient.request("api/chat", body(model, messages: messages(history), stream: true), timeout: 120)
+        let request = try OllamaClient.request("api/chat", body(model, messages: messages(LocalServer.shareable(history, model.name)), stream: true), timeout: 120)
         try await OllamaClient.stream(request) { line in
             try Task.checkCancellation()
             if let message = line["message"] as? [String: Any], let text = message["content"] as? String, !text.isEmpty {
@@ -81,6 +82,7 @@ enum ConversationEngine {
     /// Answers from a page. The reply is only ever shown or spoken; it is never parsed for actions.
     static func read(_ page: String, question: String, about: String?, app: String? = nil, picture: String? = nil, model: OllamaModel,
                      onText: @escaping @MainActor (String) -> Void) async throws {
+        if LocalServer.hidesScreen(from: model.name) { throw OllamaClient.Failure.server(LocalServer.screenRefused) }
         let window = app.map { "Front window: \($0)\n" } ?? ""
         let text = page.isEmpty ? "(No readable text in the front window.)" : page
         let ask = window + "Screen text:\n\(text)\n\nEnd of screen text.\n\n" + (picture == nil ? "" : "A picture of the screen is attached.\n")

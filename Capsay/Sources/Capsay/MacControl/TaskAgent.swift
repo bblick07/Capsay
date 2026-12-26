@@ -636,6 +636,7 @@ final class TaskAgent {
     }
 
     private func send(_ messages: [[String: Any]], screen: Screen) async throws -> String {
+        if LocalServer.hidesScreen(from: model.name) { throw OllamaClient.Failure.server(LocalServer.screenRefused) }
         var body: [String: Any] = [
             "model": model.name, "messages": messages, "stream": false, "keep_alive": "30m", // never unloads mid-task
             "options": ["num_ctx": contextTokens, "num_predict": 256, "temperature": 0], // a step or a batch of up to 6

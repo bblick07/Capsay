@@ -483,6 +483,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     async Task<string> Send(Screen screen, CancellationToken token)
     {
+        if (LocalServer.HidesScreen(model.Name)) throw new SayException(LocalServer.ScreenRefused);
         var body = new JsonObject
         {
             ["model"] = model.Name, ["messages"] = conversation.DeepClone(), ["stream"] = false, ["keep_alive"] = "30m", // never unloads mid-task

@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 5.0.1** (build 72), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 5.1.0** (build 73), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -131,7 +131,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 
 ## 6. Privacy and safety
 
-- **Offline:** after the first model download, the only network traffic is to Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily) and feedback you choose to send.
+- **Offline:** after the first model download, the only network traffic is to Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add.
 - **Nothing stored without asking:** conversations stay in memory until you quit or clear them. Screenshots are never saved. Memory is written only when you say "remember".
 - **Always asks first:** sending messages or email, deleting, quitting apps, buying or paying, anything in System Settings or password managers, typing in terminals, and pressing Return or several lines in chat apps.
 - **Refuses:** password fields, macOS permission and login prompts, controlling Capsay itself, and non-web links.
@@ -280,3 +280,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **4.6.0** | Can use an OpenAI-compatible AI server (LM Studio, llama.cpp) on this computer or home network instead of Ollama. |
 | **5.0.0** | Milestone release bringing together feedback inside Capsay, new-update notices, remappable keys and local AI servers. |
 | **5.0.1** | Settings on Mac is split into General, Dictation, Ask AI and Control tabs. |
+| **5.1.0** | Offline by default; you can add your own AI, including an online service with your API key. Screen contents and memories stay private unless allowed; the key is kept in the system keychain; Test Connection button. Fixes copy and paste in Mac Settings. |

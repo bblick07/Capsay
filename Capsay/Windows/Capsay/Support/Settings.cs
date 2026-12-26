@@ -129,6 +129,9 @@ sealed class Settings : INotifyPropertyChanged
     public string ServerModel { get => serverModel; set => Set(ref serverModel, value); }
     string serverKey = "";
     public string ServerKey { get => serverKey; set => Set(ref serverKey, value); }
+    bool serverShareScreen, serverShareMemory;
+    public bool ServerShareScreen { get => serverShareScreen; set => Set(ref serverShareScreen, value); }
+    public bool ServerShareMemory { get => serverShareMemory; set => Set(ref serverShareMemory, value); }
     public bool ServerSees { get => serverSees; set => Set(ref serverSees, value); }
 
     public SttModel SttModel { get => sttModel; set => Set(ref sttModel, value); }

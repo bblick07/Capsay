@@ -49,11 +49,12 @@ static class ConversationEngine
     /// Loads the model while the user is still speaking. An empty message list only loads.
     public static async Task Warm(OllamaModel model)
     {
+        if (model.Name.StartsWith(LocalServer.Prefix)) return; // nothing to load, and a service may charge
         try { await OllamaClient.Post("api/chat", Body(model, [], false), TimeSpan.FromSeconds(60)); } catch { }
     }
 
     public static Task Reply(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token) =>
-        OllamaClient.Stream("api/chat", Body(model, Messages(history), true), TimeSpan.FromSeconds(120), line =>
+        OllamaClient.Stream("api/chat", Body(model, Messages(LocalServer.Shareable(history, model.Name)), true), TimeSpan.FromSeconds(120), line =>
         {
             token.ThrowIfCancellationRequested();
             if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text) onText(text);
@@ -73,6 +74,7 @@ static class ConversationEngine
     public static Task Read(string page, string question, string? about, OllamaModel model, Action<string> onText, CancellationToken token,
         string? app = null, string? picture = null)
     {
+        if (LocalServer.HidesScreen(model.Name)) throw new SayException(LocalServer.ScreenRefused);
         var window = app != null ? $"Front window: {app}\n" : "";
         var text = page.Length == 0 ? "(No readable text in the front window.)" : page;
         var ask = window + $"Screen text:\n{text}\n\nEnd of screen text.\n\n" + (picture != null ? "A picture of the screen is attached.\n" : "")
@@ -179,6 +181,7 @@ static class ActionEngine
 
     public static async Task Warm(OllamaModel model)
     {
+        if (model.Name.StartsWith(LocalServer.Prefix)) return; // nothing to load, and a service may charge
         try { await OllamaClient.Post("api/chat", Body(model, Primer(), false, 1), TimeSpan.FromSeconds(90)); } catch { }
     }
 
@@ -186,7 +189,7 @@ static class ActionEngine
     {
         var messages = Primer();
         messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = "Ready." });
-        messages.Add(new JsonObject { ["role"] = "user", ["content"] = Question(history) });
+        messages.Add(new JsonObject { ["role"] = "user", ["content"] = Question(LocalServer.Shareable(history, model.Name)) });
         var steps = new List<JsonObject>();
         await OllamaClient.Stream("api/chat", Body(model, messages, true, 400), TimeSpan.FromSeconds(120), line =>
         {

@@ -17,7 +17,10 @@ struct SettingsView: View {
     @AppStorage("serverAddress") private var serverAddress = ""
     @AppStorage("serverModel") private var serverModel = ""
     @AppStorage("serverSees") private var serverSees = false
-    @AppStorage("serverKey") private var serverKey = ""
+    @AppStorage("serverShareScreen") private var serverShareScreen = false
+    @AppStorage("serverShareMemory") private var serverShareMemory = false
+    @State private var serverKey = ""
+    @State private var serverStatus: (passed: Bool, message: String)?
 
     var body: some View {
         TabView {
@@ -214,17 +217,44 @@ struct SettingsView: View {
         Section("Other AI server (optional)") {
             TextField("Address", text: $serverAddress, prompt: Text("localhost:1234"))
             if !serverAddress.isEmpty {
-                if LocalServer.url(serverAddress) == nil {
-                    Text("Only addresses on this computer or your home network work. Capsay is using Ollama.")
-                        .font(.caption).foregroundStyle(.red)
+                if let url = LocalServer.url(serverAddress) {
+                    if !LocalServer.isLocal(url) {
+                        Text(LocalServer.warning).font(.caption).foregroundStyle(.red)
+                        Toggle("Allow sending screen text & screenshots to remote endpoint", isOn: $serverShareScreen)
+                        Toggle("Allow sending saved memories to remote endpoint", isOn: $serverShareMemory)
+                    }
+                } else {
+                    Text("That address can't be used (online servers need https). Capsay is using Ollama.").font(.caption).foregroundStyle(.red)
                 }
                 SecureField("API key", text: $serverKey, prompt: Text("only if the server needs one"))
-                TextField("Model", text: $serverModel, prompt: Text("the first one it lists"))
+                TextField("Model", text: $serverModel, prompt: Text("needed for an online server"))
                 Toggle("This model can read pictures", isOn: $serverSees)
+                HStack {
+                    Button("Test Connection") {
+                        serverStatus = (true, "Testing...")
+                        Task { serverStatus = await LocalServer.test() }
+                    }
+                    if let serverStatus {
+                        Text(serverStatus.message).font(.caption).foregroundStyle(serverStatus.passed ? .green : .red)
+                    }
+                }
             }
-            Text("For LM Studio, llama.cpp and other OpenAI-compatible servers on this computer or your home network. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices below are then ignored.")
+            Text("For LM Studio, llama.cpp, online services and other OpenAI-compatible servers. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices below are then ignored.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        .onAppear { loadServerKey() }
+        .onChange(of: serverAddress) { loadServerKey() }
+        .onChange(of: serverKey) {
+            if let url = LocalServer.url(serverAddress), !ServerKey.set(serverKey, LocalServer.account(url)) {
+                serverStatus = (false, "The Keychain didn't save the key.")
+            }
+        }
+        .onChange(of: serverModel) { serverStatus = nil }
+    }
+
+    private func loadServerKey() {
+        serverKey = LocalServer.url(serverAddress).map { ServerKey.get(LocalServer.account($0)) } ?? ""
+        serverStatus = nil
     }
 
     @ViewBuilder private var controlSections: some View {

@@ -59,12 +59,13 @@ enum ActionEngine {
     private static let primed = primer + [["role": "assistant", "content": "Ready."]]
 
     static func warm(_ model: OllamaModel) async {
+        if model.name.hasPrefix(LocalServer.prefix) { return } // nothing to load, and a service may charge
         guard let request = try? OllamaClient.request("api/chat", body(model, messages: primer, stream: false, tokens: 1), timeout: 90) else { return }
         _ = try? await OllamaClient.data(for: request)
     }
 
     static func reply(to history: [ChatMessage], model: OllamaModel, context: String = "", onText: @escaping @MainActor (String) -> Void) async throws {
-        let messages = primed + [["role": "user", "content": question(history, context: context)]]
+        let messages = primed + [["role": "user", "content": question(LocalServer.shareable(history, model.name), context: context)]]
         let request = try OllamaClient.request("api/chat", body(model, messages: messages, stream: true, tokens: 400), timeout: 120)
         var steps: [[String: Any]] = []
         try await OllamaClient.stream(request) { line in

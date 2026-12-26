@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Every Accessibility request Capsay makes waits at most a second. Only the app element had
         // a limit; requests about a busy page's elements could wait macOS's default of about 6 s.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+        ServerKey.migrate()
         setUpStatusItem()
         installSignalHandlers()
         AppWatcher.start()
@@ -725,6 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func showSettings() {
+        addEditMenu()
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
             window.title = "Capsay Settings"

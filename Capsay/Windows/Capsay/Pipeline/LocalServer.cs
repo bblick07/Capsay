@@ -7,8 +7,8 @@ using System.Text.Json.Nodes;
 namespace Capsay;
 
 /// Another AI program with an OpenAI-compatible API (LM Studio, llama.cpp...), used in place of
-/// Ollama for Ask AI, commands and tasks. Only this computer or the home network is accepted,
-/// so nothing goes over the internet.
+/// Ollama for Ask AI, commands and tasks. An address outside this computer and home network
+/// is allowed, with a warning in Settings, since requests then go over the internet.
 static class LocalServer
 {
     /// Marks a model name as the server's, so requests for it are sent there.
@@ -17,19 +17,28 @@ static class LocalServer
     /// No redirects and no proxy: either could carry a request (and key) somewhere else.
     public static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    /// The address if it is local, else null. A trailing /v1 is fine either way.
+    /// The API's root (".../v1" or the provider's equivalent), else null. With no scheme typed, an
+    /// internet address gets https; plain http is refused there, since the key would travel unencrypted.
     public static string? Url(string text)
     {
         text = text.Trim();
-        if (text.Length > 0 && !text.Contains("://")) text = "http://" + text;
+        if (text.Length > 0 && !text.Contains("://")) text = (IsLocal("http://" + text) ? "http://" : "https://") + text;
         text = text.TrimEnd('/');
-        if (text.EndsWith("/v1")) text = text[..^3];
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) return null;
-        return IsLocal(url.Host.Trim('[', ']').ToLowerInvariant()) ? text : null;
+        if (text.EndsWith("/chat/completions")) text = text[..^"/chat/completions".Length];
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")
+            || url.UserInfo.Length > 0 || url.Host.Length == 0 || (url.Scheme == "http" && !IsLocal(text))) return null;
+        var path = url.AbsolutePath.TrimEnd('/');
+        if (url.Host == "generativelanguage.googleapis.com" && path is "" or "/v1" or "/v1beta") path = "/v1beta/openai";
+        else if (path.Length == 0 || path.EndsWith("/api")) path += "/v1";
+        return url.GetLeftPart(UriPartial.Authority) + path;
     }
 
-    static bool IsLocal(string host)
+    public const string Warning = "This server is online: what you ask is sent over the internet to it. Screen contents and memories stay here unless you allow them below.";
+
+    public static bool IsLocal(string address)
     {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var url)) return false;
+        var host = url.Host.Trim('[', ']').ToLowerInvariant();
         if (host == "localhost" || host.EndsWith(".local")) return true;
         if (!IPAddress.TryParse(host, out var ip)) return false;
         if (IPAddress.IsLoopback(ip)) return true;
@@ -40,14 +49,36 @@ static class LocalServer
 
     public static string? Base => Url(Settings.Shared.ServerAddress);
 
-    static Exception BadAddress() => new SayException("That AI server address isn't on this network.");
+    static Exception BadAddress() => new SayException("That AI server address isn't valid.");
+
+    public static string Account(string address) => new Uri(address).Authority.ToLowerInvariant();
+
+    static string Key => Base is { } address ? ServerKey.Get(Account(address)) : "";
+
+    static bool Remote => Base is { } address && !IsLocal(address);
+    public static bool SharesScreen => !Remote || Settings.Shared.ServerShareScreen;
+    public static bool SharesMemory => !Remote || Settings.Shared.ServerShareMemory;
+    public static bool HidesScreen(string model) => model.StartsWith(Prefix) && !SharesScreen;
+
+    public const string ScreenRefused = "Your online AI server isn't allowed to see the screen, which this needs. Allow it in Settings under Ask AI, or clear the server's address.";
+
+    /// Answers read off a page, and task results, came from the screen: left out when it's private.
+    public static List<ChatMessage> Shareable(List<ChatMessage> history, string model) =>
+        HidesScreen(model) ? history.Where(m => !m.FromPage && m.Role != ChatMessage.Roles.Action).ToList() : history;
+
+    /// Takes every remembered fact out of outgoing text.
+    public static string Scrub(string text, IEnumerable<string> facts)
+    {
+        text = string.Join("\n", text.Split('\n').Where(l => !l.StartsWith("The user asked you to remember: ") && !l.StartsWith("Known about me: ")));
+        foreach (var fact in facts.Where(f => f.Length > 2)) text = text.Replace(fact, "[private]", StringComparison.OrdinalIgnoreCase);
+        return text;
+    }
 
     static void Authorize(HttpRequestMessage request)
     {
-        var key = Settings.Shared.ServerKey.Trim();
+        var key = Key;
         if (key.Length > 0) request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
     }
-
     /// The model picked in Settings, else the first the server lists.
     public static async Task<OllamaModel> Model(CancellationToken token = default)
     {
@@ -55,11 +86,13 @@ static class LocalServer
         var name = Settings.Shared.ServerModel.Trim();
         if (name.Length == 0)
         {
+            // An online service lists hundreds of models at different prices: never pick one for the user.
+            if (!IsLocal(address)) throw new SayException("Enter a model name for your online AI server in Settings.");
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 cts.CancelAfter(5000);
-                using var listing = new HttpRequestMessage(HttpMethod.Get, address + "/v1/models");
+                using var listing = new HttpRequestMessage(HttpMethod.Get, address + "/models");
                 Authorize(listing);
                 using var reply = await Http.SendAsync(listing, cts.Token);
                 var list = JsonNode.Parse(await reply.Content.ReadAsStringAsync(cts.Token));
@@ -70,7 +103,7 @@ static class LocalServer
             if (name.Length == 0) throw new SayException("Your AI server isn't answering. Start it, or clear its address in Settings.");
         }
         // Some servers (Ollama among them) also pass requests on to hosted models.
-        if (name.EndsWith("cloud")) throw OllamaClient.NotLocal(name);
+        if (IsLocal(address) && name.EndsWith("cloud")) throw OllamaClient.NotLocal(name);
         return new OllamaModel(Prefix + name, 0, Settings.Shared.ServerSees ? ["completion", "vision"] : ["completion"]);
     }
 
@@ -80,16 +113,19 @@ static class LocalServer
     public static HttpRequestMessage Request(JsonObject body)
     {
         var address = Base ?? throw BadAddress();
+        var pictures = SharesScreen && Settings.Shared.ServerSees;
+        var facts = SharesMemory ? null : MemoryStore.Facts();
         var messages = new JsonArray();
         foreach (var message in body["messages"]?.AsArray() ?? [])
         {
-            var copy = (JsonObject)message!.DeepClone();
-            if (copy["images"] is JsonArray images)
+            var text = message!["content"]?.GetValue<string>() ?? "";
+            if (facts != null) text = Scrub(text, facts);
+            var copy = new JsonObject { ["role"] = message["role"]?.GetValue<string>() ?? "user", ["content"] = text };
+            if (pictures && message["images"] is JsonArray { Count: > 0 } images)
             {
-                var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = copy["content"]?.GetValue<string>() ?? "" } };
+                var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = text } };
                 foreach (var image in images)
                     parts.Add(new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = "data:image/jpeg;base64," + image!.GetValue<string>() } });
-                copy.Remove("images");
                 copy["content"] = parts;
             }
             messages.Add(copy);
@@ -101,8 +137,8 @@ static class LocalServer
         };
         if (body["options"]?["num_predict"] is { } limit) result["max_tokens"] = limit.DeepClone();
         if (body["options"]?["temperature"] is { } temperature) result["temperature"] = temperature.DeepClone();
-        if (body["think"]?.GetValue<bool>() == false) result["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
-        var request = new HttpRequestMessage(HttpMethod.Post, address + "/v1/chat/completions")
+        if (body["think"]?.GetValue<bool>() == false && IsLocal(address)) result["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+        var request = new HttpRequestMessage(HttpMethod.Post, address + "/chat/completions")
         { Content = new StringContent(result.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
         Authorize(request);
         return request;
@@ -120,32 +156,98 @@ static class LocalServer
         catch (JsonException) { return null; }
     }
 
-    static Exception NoAnswer() => new SayException("Your AI server isn't answering. Start it, or clear its address in Settings.");
+    /// The body with whatever the server's refusal names changed or dropped, else null.
+    public static JsonObject? Adjusted(JsonObject body, string refusal)
+    {
+        var result = (JsonObject)body.DeepClone();
+        bool Named(string name) => result.ContainsKey(name) && refusal.Contains(name);
+        void Rename(string from, string to) { var v = result[from]!.DeepClone(); result.Remove(from); result[to] = v; }
+        if (Named("max_tokens")) Rename("max_tokens", "max_completion_tokens");
+        else if (Named("max_completion_tokens")) Rename("max_completion_tokens", "max_tokens");
+        else if (Named("temperature")) result.Remove("temperature");
+        else if (Named("chat_template_kwargs")) result.Remove("chat_template_kwargs");
+        else return null;
+        return result;
+    }
+
+    /// What to tell the user about a failed request. The server's own words can echo the key, so
+    /// they are left out for a refused key and blanked otherwise.
+    public static string Explain(int status, string body, string key)
+    {
+        if (status is 401 or 403) return $"Your AI server refused the API key (HTTP {status}). Check it in Settings.";
+        if (status == 404) return "Your AI server didn't find that model or address (HTTP 404). Check both in Settings.";
+        if (status == 429) return "Your AI server says too many requests, or no credit left (HTTP 429). Wait, or check your account.";
+        if (status >= 500) return $"Your AI server had a problem (HTTP {status}). Try again shortly.";
+        var said = "";
+        try
+        {
+            var node = JsonNode.Parse(body);
+            if (node is JsonArray { Count: > 0 } list) node = list[0]; // Gemini wraps errors in a list
+            said = node?["error"]?["message"]?.GetValue<string>() ?? "";
+        }
+        catch (Exception) { }
+        if (key.Length > 0) said = said.Replace(key, "[key]");
+        return $"Your AI server returned HTTP {status}." + (said.Length == 0 ? "" : " " + (said.Length > 200 ? said[..200] : said));
+    }
+
+    /// Sends a request, retrying once per parameter the server refuses.
+    static async Task<HttpResponseMessage> Open(JsonObject body, CancellationToken token)
+    {
+        using var first = Request(body);
+        var address = first.RequestUri!;
+        var sent = JsonNode.Parse(await first.Content!.ReadAsStringAsync(token))!.AsObject();
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, address)
+            { Content = new StringContent(sent.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
+            Authorize(request);
+            HttpResponseMessage response;
+            try { response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token); }
+            catch (HttpRequestException) { throw new SayException("Couldn't reach your AI server. Check the address and your connection."); }
+            if (response.IsSuccessStatusCode) return response;
+            using (response)
+            {
+                var said = await response.Content.ReadAsStringAsync(token);
+                var status = (int)response.StatusCode;
+                if (status is 400 or 422 && attempt < 3 && Adjusted(sent, said) is { } next) { sent = next; continue; }
+                throw new SayException(Explain(status, said, Key));
+            }
+        }
+    }
 
     public static async Task<string> Post(JsonObject body, CancellationToken token)
     {
-        using var request = Request(body);
-        HttpResponseMessage response;
-        try { response = await Http.SendAsync(request, token); }
-        catch (HttpRequestException) { throw NoAnswer(); }
-        using (response)
-            return OllamaShape(await response.Content.ReadAsStringAsync(token))?.ToJsonString()
-                ?? throw new SayException($"Your AI server returned HTTP {(int)response.StatusCode}.");
+        using var response = await Open(body, token);
+        return OllamaShape(await response.Content.ReadAsStringAsync(token))?.ToJsonString()
+            ?? throw new SayException("Your AI server sent a reply Capsay can't read.");
     }
 
     public static async Task Stream(JsonObject body, Func<JsonNode, Task> onLine, CancellationToken token)
     {
-        using var request = Request(body);
-        HttpResponseMessage response;
-        try { response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token); }
-        catch (HttpRequestException) { throw NoAnswer(); }
-        using (response)
+        using var response = await Open(body, token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
+        // Server-sent events: "data: {...}", then "data: [DONE]".
+        while (await reader.ReadLineAsync(token) is { } line)
+            if (line.StartsWith("data:") && OllamaShape(line[5..].Trim()) is { } shaped) await onLine(shaped);
+    }
+
+    /// A tiny text-only request: no screen, no memories.
+    public static async Task<(bool Passed, string Message)> Test()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
         {
-            if (!response.IsSuccessStatusCode) throw new SayException($"Your AI server returned HTTP {(int)response.StatusCode}.");
-            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
-            // Server-sent events: "data: {...}", then "data: [DONE]".
-            while (await reader.ReadLineAsync(token) is { } line)
-                if (line.StartsWith("data:") && OllamaShape(line[5..].Trim()) is { } shaped) await onLine(shaped);
+            var model = await Model(cts.Token);
+            var body = new JsonObject
+            {
+                ["model"] = model.Name, ["options"] = new JsonObject { ["num_predict"] = 64 },
+                ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "Reply with OK." }),
+            };
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await Post(body, cts.Token);
+            return (true, $"Connected to {model.Name[Prefix.Length..]} in {watch.ElapsedMilliseconds} ms.");
         }
+        catch (OperationCanceledException) { return (false, "Your AI server took too long to answer."); }
+        catch (Exception e) { return (false, e.Message); }
     }
 }
