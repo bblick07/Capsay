@@ -32,7 +32,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 ## Features
 
-**Use another AI server:** in Settings, under **Other AI server**, enter the address (and API key, if it needs one) of LM Studio, llama.cpp or another OpenAI-compatible server. It replaces Ollama for Ask AI, commands and tasks. If the server isn't on your computer or home network, what you ask and your screen's text and pictures are sent to it over the internet, and Settings warns you.
+**Use another AI server:** in Settings, under **Other AI server**, enter the address (and API key, if it needs one) of LM Studio, llama.cpp or another OpenAI-compatible server. It replaces Ollama for Ask AI, commands and tasks. Only addresses on your computer or home network are accepted, so Capsay stays offline.
 
 **Change the keys:** in Settings, under **Keys**, pick another key to hold instead of Caps Lock (Right Command, Right Option or Right Control on a Mac; Right Ctrl, Right Alt, F8 or F9 on Windows and Linux), and which key you tap twice for hands-free.
 
@@ -118,7 +118,7 @@ Each download includes a `Read Me First.txt` with the full guide.
 
 ## Privacy
 
-- **Offline.** After the first model download, the only network traffic is between Capsay and Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add.
+- **Offline.** After the first model download, the only network traffic is between Capsay and Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The exceptions are the check for a new version on GitHub (at startup and daily) and feedback you choose to send.
 - **Nothing stored without asking.** Conversations stay in memory until you quit or clear them. Screenshots are never saved. Capsay writes to its memory only when you say "remember".
 - **No account, no telemetry, no subscription.**
 

@@ -131,7 +131,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 
 ## 6. Privacy and safety
 
-- **Offline:** after the first model download, the only network traffic is to Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add.
+- **Offline:** after the first model download, the only network traffic is to Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily) and feedback you choose to send.
 - **Nothing stored without asking:** conversations stay in memory until you quit or clear them. Screenshots are never saved. Memory is written only when you say "remember".
 - **Always asks first:** sending messages or email, deleting, quitting apps, buying or paying, anything in System Settings or password managers, typing in terminals, and pressing Return or several lines in chat apps.
 - **Refuses:** password fields, macOS permission and login prompts, controlling Capsay itself, and non-web links.
@@ -277,4 +277,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **4.3.0** | Send Feedback is a window inside Capsay, with optional screenshots or video; it goes privately to the developer by email, only when Send is pressed. |
 | **4.4.0** | Capsay says when a new update is available (checks at startup and daily) and installs it only if you agree. |
 | **4.5.0** | Hotkeys can be changed in Settings: the key held to talk, and the key tapped twice for hands-free. |
-| **4.6.0** | Can use an OpenAI-compatible AI server (LM Studio, llama.cpp or an online service) instead of Ollama, with a warning when it is not on this computer or home network. |
+| **4.6.0** | Can use an OpenAI-compatible AI server (LM Studio, llama.cpp) on this computer or home network instead of Ollama. |

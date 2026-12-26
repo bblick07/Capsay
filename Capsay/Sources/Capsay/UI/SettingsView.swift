@@ -78,16 +78,15 @@ struct SettingsView: View {
             Section("Other AI server (optional)") {
                 TextField("Address", text: $serverAddress, prompt: Text("localhost:1234"))
                 if !serverAddress.isEmpty {
-                    if let url = LocalServer.url(serverAddress) {
-                        if !LocalServer.isLocal(url) { Text(LocalServer.warning).font(.caption).foregroundStyle(.red) }
-                    } else {
-                        Text("That address isn't valid. Capsay is using Ollama.").font(.caption).foregroundStyle(.red)
+                    if LocalServer.url(serverAddress) == nil {
+                        Text("Only addresses on this computer or your home network work. Capsay is using Ollama.")
+                            .font(.caption).foregroundStyle(.red)
                     }
                     SecureField("API key", text: $serverKey, prompt: Text("only if the server needs one"))
                     TextField("Model", text: $serverModel, prompt: Text("the first one it lists"))
                     Toggle("This model can read pictures", isOn: $serverSees)
                 }
-                Text("For LM Studio, llama.cpp, online services and other OpenAI-compatible servers. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices below are then ignored.")
+                Text("For LM Studio, llama.cpp and other OpenAI-compatible servers on this computer or your home network. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices below are then ignored.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

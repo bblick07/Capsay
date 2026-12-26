@@ -163,11 +163,8 @@ sealed class SettingsWindow : Window
         var server = new TextBox { Text = s.ServerAddress };
         var serverModel = new TextBox { Text = s.ServerModel };
         var warning = Note("");
-        void Warn()
-        {
-            var url = LocalServer.Url(s.ServerAddress);
-            warning.Text = s.ServerAddress.Trim().Length == 0 ? "" : url == null ? "That address isn't valid. Capsay is using Ollama." : LocalServer.IsLocal(url) ? "" : LocalServer.Warning;
-        }
+        void Warn() => warning.Text = s.ServerAddress.Trim().Length > 0 && LocalServer.Url(s.ServerAddress) == null
+            ? "Only addresses on this computer or your home network work. Capsay is using Ollama." : "";
         var key = new TextBox { Text = s.ServerKey };
         key.LostFocus += (_, _) => s.ServerKey = key.Text ?? "";
         server.LostFocus += (_, _) => { s.ServerAddress = server.Text ?? ""; Warn(); };
@@ -189,7 +186,7 @@ sealed class SettingsWindow : Window
                 Field("API key (only if the server needs one)", key),
                 Field("Model (empty: the first it lists)", serverModel),
                 Check("This model can read pictures", s.ServerSees, v => s.ServerSees = v),
-                Note("For LM Studio, llama.cpp and other OpenAI-compatible servers, including online services. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices are then ignored.")),
+                Note("For LM Studio, llama.cpp and other OpenAI-compatible servers on this computer or your home network. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices are then ignored.")),
             Section("Voice",
                 Check("Speak AI replies by default", s.SpeakRepliesByDefault, v => s.SpeakRepliesByDefault = v),
                 Check("Butler style: prefers a British man's voice and answers calmly, with dry wit", s.Butler, v => { s.Butler = v; addressRow.IsVisible = v; FillVoices(); }),

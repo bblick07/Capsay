@@ -1,24 +1,20 @@
 import Foundation
 
 /// Another AI program with an OpenAI-compatible API (LM Studio, llama.cpp...), used in place of
-/// Ollama for Ask AI, commands and tasks. An address outside this computer and home network
-/// is allowed, with a warning in Settings, since requests then go over the internet.
+/// Ollama for Ask AI, commands and tasks. Only this computer or the home network is accepted,
+/// so nothing goes over the internet.
 enum LocalServer {
     /// Marks a model name as the server's, so requests for it are sent there.
     static let prefix = "server:"
 
-    /// The address as a URL, else nil. A trailing /v1 is fine either way; with no scheme typed,
-    /// an internet address gets https.
+    /// The address if it is local, else nil. A trailing /v1 is fine either way.
     static func url(_ text: String) -> URL? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty, !text.contains("://") {
-            let local = URL(string: "http://" + text)?.host(percentEncoded: false).map { isLocal($0.lowercased()) } ?? false
-            text = (local ? "http://" : "https://") + text
-        }
+        if !text.isEmpty, !text.contains("://") { text = "http://" + text }
         while text.hasSuffix("/") { text.removeLast() }
         if text.hasSuffix("/v1") { text.removeLast(3) }
         guard let url = URL(string: text), ["http", "https"].contains(url.scheme), url.user == nil,
-              url.host(percentEncoded: false)?.isEmpty == false else { return nil }
+              let host = url.host(percentEncoded: false)?.lowercased(), isLocal(host) else { return nil }
         return url
     }
 
@@ -29,10 +25,6 @@ enum LocalServer {
         guard parts.count == 4, let a = parts[0], let b = parts[1], parts[2] != nil, parts[3] != nil else { return false }
         return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b)) || (a == 169 && b == 254)
     }
-
-    static func isLocal(_ url: URL) -> Bool { isLocal(url.host(percentEncoded: false)?.lowercased() ?? "") }
-
-    static let warning = "This server isn't on your computer or home network. What you ask, the text and pictures of your screen, and what Capsay remembers are sent over the internet to it."
 
     private static var key: String { (UserDefaults.standard.string(forKey: "serverKey") ?? "").trimmingCharacters(in: .whitespaces) }
 
@@ -57,7 +49,7 @@ enum LocalServer {
     /// The model picked in Settings, else the first the server lists.
     static func model() async throws -> OllamaModel {
         struct List: Decodable { struct Model: Decodable { let id: String }; let data: [Model] }
-        guard let base else { throw OllamaClient.Failure.server("That AI server address isn't valid.") }
+        guard let base else { throw OllamaClient.Failure.server("That AI server address isn't on this network.") }
         var name = (UserDefaults.standard.string(forKey: "serverModel") ?? "").trimmingCharacters(in: .whitespaces)
         if name.isEmpty {
             var listing = URLRequest(url: base.appendingPathComponent("v1/models"), timeoutInterval: 5)
@@ -69,14 +61,14 @@ enum LocalServer {
             name = first
         }
         // Some servers (Ollama among them) also pass requests on to hosted models.
-        if isLocal(base), name.hasSuffix("cloud") { throw OllamaClient.Failure.notLocal(name) }
+        if name.hasSuffix("cloud") { throw OllamaClient.Failure.notLocal(name) }
         let sees = UserDefaults.standard.bool(forKey: "serverSees")
         return OllamaModel(name: prefix + name, size: 0, capabilities: sees ? ["completion", "vision"] : ["completion"])
     }
 
     /// Ollama's /api/chat body as an OpenAI chat request.
     static func request(_ body: [String: Any], timeout: TimeInterval) throws -> URLRequest {
-        guard let base, let name = body["model"] as? String else { throw OllamaClient.Failure.server("That AI server address isn't valid.") }
+        guard let base, let name = body["model"] as? String else { throw OllamaClient.Failure.server("That AI server address isn't on this network.") }
         let messages: [[String: Any]] = (body["messages"] as? [[String: Any]] ?? []).map { message in
             guard let images = message["images"] as? [String] else { return message }
             var parts: [[String: Any]] = [["type": "text", "text": message["content"] as? String ?? ""]]
@@ -85,10 +77,9 @@ enum LocalServer {
         }
         let options = body["options"] as? [String: Any] ?? [:]
         var out: [String: Any] = ["model": String(name.dropFirst(prefix.count)), "messages": messages, "stream": body["stream"] ?? false]
-        // OpenAI itself refuses the older name.
-        if let limit = options["num_predict"] { out[base.host() == "api.openai.com" ? "max_completion_tokens" : "max_tokens"] = limit }
+        if let limit = options["num_predict"] { out["max_tokens"] = limit }
         if let temperature = options["temperature"] { out["temperature"] = temperature }
-        if body["think"] as? Bool == false, isLocal(base) { out["chat_template_kwargs"] = ["enable_thinking": false] }
+        if body["think"] as? Bool == false { out["chat_template_kwargs"] = ["enable_thinking": false] }
         var request = URLRequest(url: base.appendingPathComponent("v1/chat/completions"), timeoutInterval: timeout)
         request.httpMethod = "POST"
         authorize(&request)

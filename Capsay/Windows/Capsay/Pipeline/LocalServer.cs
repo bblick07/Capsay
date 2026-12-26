@@ -7,8 +7,8 @@ using System.Text.Json.Nodes;
 namespace Capsay;
 
 /// Another AI program with an OpenAI-compatible API (LM Studio, llama.cpp...), used in place of
-/// Ollama for Ask AI, commands and tasks. An address outside this computer and home network
-/// is allowed, with a warning in Settings, since requests then go over the internet.
+/// Ollama for Ask AI, commands and tasks. Only this computer or the home network is accepted,
+/// so nothing goes over the internet.
 static class LocalServer
 {
     /// Marks a model name as the server's, so requests for it are sent there.
@@ -17,24 +17,19 @@ static class LocalServer
     /// No redirects and no proxy: either could carry a request (and key) somewhere else.
     public static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    /// The address cleaned up, else null. A trailing /v1 is fine either way; with no scheme typed,
-    /// an internet address gets https.
+    /// The address if it is local, else null. A trailing /v1 is fine either way.
     public static string? Url(string text)
     {
         text = text.Trim();
-        if (text.Length > 0 && !text.Contains("://")) text = (IsLocal("http://" + text) ? "http://" : "https://") + text;
+        if (text.Length > 0 && !text.Contains("://")) text = "http://" + text;
         text = text.TrimEnd('/');
         if (text.EndsWith("/v1")) text = text[..^3];
         if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) return null;
-        return url.Host.Length > 0 ? text : null;
+        return IsLocal(url.Host.Trim('[', ']').ToLowerInvariant()) ? text : null;
     }
 
-    public const string Warning = "This server isn't on your computer or home network. What you ask, the text and pictures of your screen, and what Capsay remembers are sent over the internet to it.";
-
-    public static bool IsLocal(string address)
+    static bool IsLocal(string host)
     {
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var url)) return false;
-        var host = url.Host.Trim('[', ']').ToLowerInvariant();
         if (host == "localhost" || host.EndsWith(".local")) return true;
         if (!IPAddress.TryParse(host, out var ip)) return false;
         if (IPAddress.IsLoopback(ip)) return true;
@@ -45,7 +40,7 @@ static class LocalServer
 
     public static string? Base => Url(Settings.Shared.ServerAddress);
 
-    static Exception BadAddress() => new SayException("That AI server address isn't valid.");
+    static Exception BadAddress() => new SayException("That AI server address isn't on this network.");
 
     static void Authorize(HttpRequestMessage request)
     {
@@ -75,7 +70,7 @@ static class LocalServer
             if (name.Length == 0) throw new SayException("Your AI server isn't answering. Start it, or clear its address in Settings.");
         }
         // Some servers (Ollama among them) also pass requests on to hosted models.
-        if (IsLocal(address) && name.EndsWith("cloud")) throw OllamaClient.NotLocal(name);
+        if (name.EndsWith("cloud")) throw OllamaClient.NotLocal(name);
         return new OllamaModel(Prefix + name, 0, Settings.Shared.ServerSees ? ["completion", "vision"] : ["completion"]);
     }
 
@@ -104,9 +99,9 @@ static class LocalServer
             ["model"] = body["model"]!.GetValue<string>()[Prefix.Length..], ["messages"] = messages,
             ["stream"] = body["stream"]?.GetValue<bool>() ?? false,
         };
-        if (body["options"]?["num_predict"] is { } limit) result[address.Contains("//api.openai.com") ? "max_completion_tokens" : "max_tokens"] = limit.DeepClone(); // OpenAI refuses the older name
+        if (body["options"]?["num_predict"] is { } limit) result["max_tokens"] = limit.DeepClone();
         if (body["options"]?["temperature"] is { } temperature) result["temperature"] = temperature.DeepClone();
-        if (body["think"]?.GetValue<bool>() == false && IsLocal(address)) result["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+        if (body["think"]?.GetValue<bool>() == false) result["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
         var request = new HttpRequestMessage(HttpMethod.Post, address + "/v1/chat/completions")
         { Content = new StringContent(result.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
         Authorize(request);
