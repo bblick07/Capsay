@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Hold Caps Lock, talk, release.</b><br>
-  Voice typing and a voice assistant that run entirely on your own computer.<br>
+  Voice typing and a voice assistant that run on your own computer.<br>
   Offline by default. Add your own AI when you want more power.
 </p>
 
@@ -29,7 +29,7 @@
 
 ---
 
-Capsay turns Caps Lock into a voice key for your whole computer. Hold it and speak, and your words are typed, cleaned up, wherever your cursor is. Add Shift and you're talking to an AI that answers questions, runs commands, and works through multi-step jobs on screen while you watch. Your voice, your screen and your text never leave your computer.
+Capsay turns Caps Lock into a voice key for your whole computer. Hold it and speak, and your words are typed, cleaned up, wherever your cursor is. Add Shift and you're talking to an AI that answers questions, runs commands, and works through multi-step jobs on screen while you watch. By default, your voice, your screen and your text stay on your computer.
 
 ## Features
 
