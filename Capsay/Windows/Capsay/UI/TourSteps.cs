@@ -14,6 +14,6 @@ static class TourSteps
         new("Voice commands", "In the chat, tell your computer what to do. This needs PC Control, which you can switch on in the tray menu.", ["Open the browser", "Volume down", "Set a timer for ten minutes", "Play a cooking video"]),
         new("Screen tasks", "Capsay can work through a website or app step by step. Press Esc twice to stop. It asks before sending, buying or deleting, so you can answer \"yes\" or \"no\" out loud. It can make mistakes, so watch it.", ["Go to Wikipedia and look up the Eiffel Tower."]),
         new("Hands-free and wake word", $"Press Ctrl + Shift + {Hotkeys.Name} to keep listening without holding a key. Or turn on \"Listen for Hey Jarvis\" in the tray menu and just say the name before each request.", ["Jarvis, what time is it?"]),
-        new("You're ready", "Open this tour again any time from the tray menu (Show Tour). Settings lets you change models, voice, vocabulary and more. The speech and AI models run on your computer.", []),
+        new("You're ready", "Open this tour again any time from the tray menu (Show Tour). Settings lets you change models, voice, vocabulary and more. By default, the speech and AI models run on your computer.", []),
     ];
 }

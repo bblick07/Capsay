@@ -204,7 +204,7 @@ sealed class SettingsWindow : Window
         return Page(
             Section("Model",
                 Field("Ask AI model", askModel),
-                Note("Ask AI uses Ollama on this computer (install.sh installs it). \"Automatic\" uses Qwen3-VL 4B (Speed): one model answers questions, does PC Control and can see the screen. It downloads the first time (about 3.3 GB).")),
+                Note("Ask AI uses Ollama on this computer (install.sh installs it) unless you set another AI server below. \"Automatic\" uses Qwen3-VL 4B (Speed): one model answers questions, does PC Control and can see the screen. It downloads the first time (about 3.3 GB).")),
             Section("Other AI server (optional)",
                 Field("Address (e.g. localhost:1234)", server), warning,
                 Field("API key (only if the server needs one)", key),

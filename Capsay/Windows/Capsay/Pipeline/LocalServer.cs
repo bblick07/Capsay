@@ -33,7 +33,7 @@ static class LocalServer
         return url.GetLeftPart(UriPartial.Authority) + path;
     }
 
-    public const string Warning = "This server is online: what you ask is sent over the internet to it. Screen contents and memories stay here unless you allow them below.";
+    public const string Warning = "This server is online: what you ask is sent over the internet to it. Screen contents (including calendar, reminder, mail and file answers) and memories stay here unless you allow them below.";
 
     public static bool IsLocal(string address)
     {

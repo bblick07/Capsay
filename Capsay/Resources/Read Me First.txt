@@ -1,4 +1,5 @@
-CAPSAY: voice typing and a voice assistant for your Mac. Everything runs on your Mac.
+CAPSAY: voice typing and a voice assistant for your Mac. It runs on your Mac and is offline by
+default. In Settings you can add your own AI, including an online service.
 
 NEEDS
   - An Apple Silicon Mac (M1 or newer) with macOS 15 or later.
@@ -34,7 +35,8 @@ USE IT
   and you can answer out loud with "yes" or "no".
 
   The first time you use the AI chat it downloads its model (3.3 GB),
-  and opens Ollama in the background for you. After that it's offline.
+  and opens Ollama in the background for you. After that it's offline unless
+  you add an online AI.
 
   Settings > AI Power > Priority: Speed (default) or Skills. Both use one
   Qwen3-VL model for everything, so it never reloads. Speed (4B, about

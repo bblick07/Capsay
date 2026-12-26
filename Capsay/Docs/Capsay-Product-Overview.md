@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 5.1.0** (build 73), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 5.1.1** (build 74), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -16,7 +16,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 4. **Screen tasks:** longer jobs like "add AA batteries to my Amazon cart", "fill in this form" or "find the dentist time in my notes and text it to Mom". Capsay works through them step by step while you watch, and you can pause, steer or stop.
 
 **What makes it different:**
-- **Private and offline:** no account, no cloud AI, no subscription. Voice, screen and text stay on the Mac.
+- **Private and offline by default:** no account, no subscription. Voice, screen and text stay on the Mac unless you add an online AI of your own.
 - **One key:** Caps Lock does everything, and a quick tap is still a normal Caps Lock.
 - **Safety in code, not left to the AI:** risky actions always ask first.
 
@@ -131,7 +131,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 
 ## 6. Privacy and safety
 
-- **Offline:** after the first model download, the only network traffic is to Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add.
+- **Offline by default:** after the first model download, the AI runs through Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add. With an online one, requests, chat history and app names are sent; screen contents (including calendar, reminder, mail and file answers) and memories only if you allow each.
 - **Nothing stored without asking:** conversations stay in memory until you quit or clear them. Screenshots are never saved. Memory is written only when you say "remember".
 - **Always asks first:** sending messages or email, deleting, quitting apps, buying or paying, anything in System Settings or password managers, typing in terminals, and pressing Return or several lines in chat apps.
 - **Refuses:** password fields, macOS permission and login prompts, controlling Capsay itself, and non-web links.
@@ -281,3 +281,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **5.0.0** | Milestone release bringing together feedback inside Capsay, new-update notices, remappable keys and local AI servers. |
 | **5.0.1** | Settings on Mac is split into General, Dictation, Ask AI and Control tabs. |
 | **5.1.0** | Offline by default; you can add your own AI, including an online service with your API key. Screen contents and memories stay private unless allowed; the key is kept in the system keychain; Test Connection button. Fixes copy and paste in Mac Settings. |
+| **5.1.1** | Wording in the app and guides now matches offline by default with an optional online AI. |

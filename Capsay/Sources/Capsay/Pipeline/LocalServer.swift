@@ -37,7 +37,7 @@ enum LocalServer {
 
     static func account(_ url: URL) -> String { (url.host(percentEncoded: false)?.lowercased() ?? "") + (url.port.map { ":\($0)" } ?? "") }
 
-    static let warning = "This server is online: what you ask is sent over the internet to it. Screen contents and memories stay here unless you allow them below."
+    static let warning = "This server is online: what you ask is sent over the internet to it. Screen contents (including calendar, reminder, mail and file answers) and memories stay here unless you allow them below."
 
     static var base: URL? { url(UserDefaults.standard.string(forKey: "serverAddress") ?? "") }
 

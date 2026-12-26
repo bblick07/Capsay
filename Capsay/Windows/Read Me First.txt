@@ -1,4 +1,5 @@
-CAPSAY FOR WINDOWS: voice typing and a voice assistant. Everything runs on your PC.
+CAPSAY FOR WINDOWS: voice typing and a voice assistant. It runs on your PC and is offline by
+default. In Settings you can add your own AI, including an online service.
 
 NEEDS
   - Windows 10 (version 2004 or later) or Windows 11, 64-bit.
@@ -39,7 +40,8 @@ USE IT
 
   The first time you use the AI chat it downloads Qwen3-VL 4B (about 3.3 GB)
   through Ollama, and starts Ollama in the background for you. That one model
-  answers questions, does PC Control and can see the screen. After that it's offline.
+  answers questions, does PC Control and can see the screen. After that it's offline unless
+  you add an online AI.
 
   Web actions and live lookups (weather, scores) use your default browser.
   Spotify playlists: copy a playlist's link (Share > Copy link), then say

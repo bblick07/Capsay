@@ -141,7 +141,7 @@ struct SettingsView: View {
                     Text("\(settings.askModel) (not installed)").tag(settings.askModel)
                 }
             }
-            Text("Any model you've downloaded in Ollama works (\"ollama pull <name>\" adds one). Answering about your screen uses the action model. Cloud models are hidden so nothing leaves this Mac.")
+            Text("Any model you've downloaded in Ollama works (\"ollama pull <name>\" adds one). Answering about your screen uses the action model. Ollama's cloud models are hidden.")
                 .font(.caption).foregroundStyle(.secondary)
             if let ollamaError { Text(ollamaError).font(.caption).foregroundStyle(.red) }
             Toggle("Speak AI replies by default", isOn: $settings.speakRepliesByDefault)

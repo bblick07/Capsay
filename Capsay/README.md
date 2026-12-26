@@ -1,6 +1,6 @@
 # Capsay
 
-Hold Caps Lock, talk, release. Your words are transcribed, cleaned up and pasted where your cursor is. Everything runs on this Mac.
+Hold Caps Lock, talk, release. Your words are transcribed, cleaned up and pasted where your cursor is. It runs on this Mac, offline by default; you can add your own AI, including an online service.
 
 Needs Apple Silicon, macOS 15+, and Xcode 26+ to build.
 
@@ -66,7 +66,7 @@ It is on by default and automatic: `CommandRouter.swift` decides whether you are
   - Refuses: password fields, macOS permission and login prompts, Capsay itself, anything but http(s) links.
   - Has no tool for: deleting files, running shell commands, sending mail.
 - **Texting:** "text Dad I'm on my way" finds the number in Contacts, opens a draft in Messages, and sends only after you confirm and the draft still matches. It never types into Messages, so an open chat cannot receive anything. Needs Contacts permission the first time. If two contacts match, it stops and asks for the full name.
-- Button names are compared on this Mac and never sent to a model. Page text goes to the local model only when you ask about the page or a live fact; that answer cannot trigger actions, ignores instructions in the page, and is kept out of the model that can act.
+- Button names are compared on this Mac and never sent to a model. Page text goes to the model only when you ask about the page or a live fact (an online one only if you allow screen sharing); that answer cannot trigger actions, ignores instructions in the page, and is kept out of the model that can act.
 - **Live facts** (weather, scores, prices, news) are looked up on Google in the default browser and answered from the results page, never from memory. The time and date come from the Mac.
 - The first dark mode, music, note or reminder command makes macOS ask for Automation permission.
 

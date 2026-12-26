@@ -12,7 +12,7 @@ struct TourView: View {
         Step(title: "Voice commands", text: "In the chat, tell your Mac what to do. This needs Mac Control, which you can switch on in the menu.", say: ["Open Safari", "Volume down", "Set a timer for ten minutes", "Play a cooking video"]),
         Step(title: "Screen tasks", text: "Capsay can work through a website or app step by step. Move the mouse to pause, hold \(TalkKey.name) to change course, press Esc twice to stop. It asks before sending, buying or deleting, so you can answer \"yes\" or \"no\" out loud. It can make mistakes, so watch it.", say: ["Go to Wikipedia and look up the Eiffel Tower."]),
         Step(title: "Hands-free and wake word", text: "Press Cmd + Shift + \(TalkKey.name) to keep listening without holding a key. Or turn on \"Listen for Hey Jarvis\" in the menu and just say the name before each request.", say: ["Jarvis, what time is it?"]),
-        Step(title: "You're ready", text: "Open this tour again any time from the Capsay menu (Show Tour). Settings lets you change models, voice, vocabulary and more. The speech and AI models run on your Mac."),
+        Step(title: "You're ready", text: "Open this tour again any time from the Capsay menu (Show Tour). Settings lets you change models, voice, vocabulary and more. By default, the speech and AI models run on your Mac."),
     ] }
 
     let close: () -> Void

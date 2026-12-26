@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>5.1.0</string>
+	<string>5.1.1</string>
 	<key>CFBundleVersion</key>
-	<string>75</string>
+	<string>76</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -34,15 +34,15 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Mac Control uses this for dark mode, music, notes and reminders when you ask for them.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Capsay reads and adds events when you ask. Your calendar stays on this Mac.</string>
+	<string>Capsay reads and adds events when you ask. Your calendar stays on this Mac unless you allow an online AI to see your screen.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Capsay looks up a person's number when you ask it to text them. Contacts stay on this Mac.</string>
+	<string>Capsay looks up a person's number when you ask it to text them. Contacts stay on this Mac unless you allow an online AI to see your screen.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Capsay records while you hold Caps Lock and transcribes on this Mac. Audio is never saved or sent anywhere.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Capsay reads and adds reminders when you ask. They stay on this Mac.</string>
+	<string>Capsay reads and adds reminders when you ask. They stay on this Mac unless you allow an online AI to see your screen.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
