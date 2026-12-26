@@ -7,6 +7,8 @@ import os
 final class KeyMonitor {
     var onPress: (@MainActor () -> Void)?
     var onRelease: (@MainActor () -> Void)?
+    /// The press turned out to be half of Shift + talk key: forget it.
+    var onCancel: (@MainActor () -> Void)?
     var onToggleConversation: (@MainActor () -> Void)?
     var onToggleHandsFree: (@MainActor () -> Void)?
     /// Command tapped twice by itself.
@@ -180,6 +182,7 @@ final class KeyMonitor {
         switch action {
         case .press: handler = onPress
         case .release: handler = onRelease
+        case .cancel: handler = onCancel
         case .toggleConversation: handler = onToggleConversation
         case .toggleHandsFree: handler = onToggleHandsFree
         case .escape: handler = onEscape
@@ -215,14 +218,17 @@ final class KeyMonitor {
                 return nil
             }
             let key: KeyStateMachine.Key
-            if code == triggerKey { key = .trigger } else if code == Int64(kVK_Escape) { key = .escape } else { return pass }
+            if code == triggerKey { key = .trigger } else {
+                if type == .keyDown { machine.typed() }
+                if code == Int64(kVK_Escape) { key = .escape } else { return pass }
+            }
             let flags = event.flags
             let outcome = machine.handle(
                 key, down: type == .keyDown,
                 isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
                 shift: flags.contains(.maskShift), command: flags.contains(.maskCommand),
                 otherModifiers: !flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]),
-                conversationOpen: conversationOpen)
+                conversationOpen: conversationOpen, now: ProcessInfo.processInfo.systemUptime)
             if let action = outcome.action { send(action) }
             return outcome.consume ? nil : pass
 
@@ -235,6 +241,9 @@ final class KeyMonitor {
         case .flagsChanged:
             if event.getIntegerValueField(.eventSourceUserData) == InputInjector.tag { return pass }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
+            if code == Int64(kVK_Shift) || code == Int64(kVK_RightShift), event.flags.contains(.maskShift) {
+                machine.shiftDown(command: event.flags.contains(.maskCommand), now: ProcessInfo.processInfo.systemUptime).forEach(send)
+            }
             let tap = TapKey.current
             guard tap.keyCodes.contains(code) else { doubleTap.reset(); return pass }
             let now = ProcessInfo.processInfo.systemUptime

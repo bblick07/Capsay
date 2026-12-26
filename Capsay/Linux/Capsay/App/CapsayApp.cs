@@ -95,6 +95,7 @@ sealed class CapsayApp
         SetUpTray();
         Updater.Watch(t => tray.Tip(t.Length > 0 ? t : "Capsay"));
         keys.OnPress = BeginDictation;
+        keys.OnCancel = CancelDictation;
         keys.OnRelease = EndDictation;
         keys.OnToggleConversation = ToggleConversation;
         keys.OnToggleHandsFree = ToggleHandsFree;
@@ -291,6 +292,26 @@ sealed class CapsayApp
         holdLimit.Start();
     }
 
+    DateTime tapToggledAt;
+
+    /// Shift followed the talk key: throw away what was being recorded.
+    void CancelDictation()
+    {
+        // A quick tap had already switched Caps Lock; switch it back.
+        if (DateTime.Now - tapToggledAt < TimeSpan.FromSeconds(0.5)) CapsLock.Toggle();
+        tapToggledAt = default;
+        if (phase != Phase.Recording) return;
+        session++;
+        autoRecording = false;
+        previewStop?.Cancel();
+        holdLimit?.Stop();
+        _ = recorder.Stop();
+        phase = Phase.Idle;
+        if (target == Target.Conversation) conversation.ListeningStopped();
+        else hud.Hide();
+        RefreshStatus();
+    }
+
     async void EndDictation()
     {
         if (phase != Phase.Recording) return;
@@ -303,7 +324,11 @@ sealed class CapsayApp
         autoRecording = false;
         var tooShort = DateTime.Now - pressedAt < MinimumHold;
         // A quick tap is the normal Caps Lock (not in the AI panel, where Caps Lock is for talking).
-        if (tooShort && target == Target.Paste && !automatic && Settings.Shared.TalkKey == TalkKey.CapsLock) CapsLock.Toggle();
+        if (tooShort && target == Target.Paste && !automatic && Settings.Shared.TalkKey == TalkKey.CapsLock)
+        {
+            CapsLock.Toggle();
+            tapToggledAt = DateTime.Now;
+        }
         if (!tooShort)
         {
             SetStatus("Processing");

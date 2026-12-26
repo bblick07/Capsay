@@ -9,6 +9,9 @@ enum SpokenMath {
         text = text.replacingOccurrences(of: #"(?i)^(?:(?:ok|okay|now|please|hey|and|can you|could you)[,]?\s+)+"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"(?i),?\s+please$"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"(?i)^(?:open|go to|pull up)\s+desmos\s+(?:and\s+(?:then\s+)?|then\s+)"#, with: "", options: .regularExpression)
+        // Speech recognition writes "Desmos" as "dismos", "Des Moines" and the like.
+        text = text.replacingOccurrences(of: #"(?i)\b((?:in|on|using|into|to|open|go to|pull up)\s+)(?:d[ei][sz] ?m[aou]s{1,2}e?|des ?moines|dismiss)(?=$|\s+(?:and|then)\b)"#, with: "$1desmos", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)^(?:open|go to|pull up)\s+desmos\s+(?:and\s+(?:then\s+)?|then\s+)"#, with: "", options: .regularExpression)
         let named = text.range(of: #"(?i)\bdesmos\b"#, options: .regularExpression) != nil
         text = text.replacingOccurrences(of: #"(?i)\s+(?:in|on|using|into|to)\s+desmos$"#, with: "", options: .regularExpression)
         let verbs = named || onDesmos ? "graph|plot|type(?: in)?|enter|put(?: in)?|add" : "graph|plot"
@@ -30,6 +33,7 @@ enum SpokenMath {
     }
 
     private static let words: [(String, String)] = [
+        (#"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative)"#, ""), // "y equals the square root of x"
         (#"\b(?:raised )?to the power(?: of)?\b"#, " ^ "), (#"\b(?:raised )?to the\b"#, " ^ "), (#"\bpower\b"#, " "),
         (#"\bsquare root(?: of)?\b"#, " sqrt "), (#"√"#, " sqrt "), (#"\bdivided by\b|\bover\b|÷"#, " / "),
         (#"\bmultiplied by\b|\btimes\b|×|·"#, " * "), (#"\bplus\b"#, " + "), (#"\bminus\b|\bnegative\b|−"#, " - "),

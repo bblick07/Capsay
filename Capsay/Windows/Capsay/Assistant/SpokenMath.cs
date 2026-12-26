@@ -13,6 +13,9 @@ static class SpokenMath
         text = Regex.Replace(text, @"(?i)^(?:(?:ok|okay|now|please|hey|and|can you|could you)[,]?\s+)+", "");
         text = Regex.Replace(text, @"(?i),?\s+please$", "");
         text = Regex.Replace(text, @"(?i)^(?:open|go to|pull up)\s+desmos\s+(?:and\s+(?:then\s+)?|then\s+)", "");
+        // Speech recognition writes "Desmos" as "dismos", "Des Moines" and the like.
+        text = Regex.Replace(text, @"(?i)\b((?:in|on|using|into|to|open|go to|pull up)\s+)(?:d[ei][sz] ?m[aou]s{1,2}e?|des ?moines|dismiss)(?=$|\s+(?:and|then)\b)", "${1}desmos");
+        text = Regex.Replace(text, @"(?i)^(?:open|go to|pull up)\s+desmos\s+(?:and\s+(?:then\s+)?|then\s+)", "");
         var named = Regex.IsMatch(text, @"(?i)\bdesmos\b");
         text = Regex.Replace(text, @"(?i)\s+(?:in|on|using|into|to)\s+desmos$", "");
         var verbs = named || onDesmos ? "graph|plot|type(?: in)?|enter|put(?: in)?|add" : "graph|plot";
@@ -24,6 +27,7 @@ static class SpokenMath
 
     static readonly (string Pattern, string Symbol)[] Words =
     [
+        (@"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative)", ""), // "y equals the square root of x"
         (@"\b(?:raised )?to the power(?: of)?\b", " ^ "), (@"\b(?:raised )?to the\b", " ^ "), (@"\bpower\b", " "),
         (@"\bsquare root(?: of)?\b", " sqrt "), ("√", " sqrt "), (@"\bdivided by\b|\bover\b|÷", " / "),
         (@"\bmultiplied by\b|\btimes\b|×|·", " * "), (@"\bplus\b", " + "), (@"\bminus\b|\bnegative\b|−", " - "),

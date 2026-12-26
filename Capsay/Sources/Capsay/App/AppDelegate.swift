@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keys.onPress = { [weak self] in self?.beginDictation() }
         keys.onRelease = { [weak self] in self?.endDictation() }
         keys.onToggleConversation = { [weak self] in self?.toggleConversation() }
+        keys.onCancel = { [weak self] in self?.cancelDictation() }
         keys.onToggleHandsFree = { [weak self] in self?.toggleHandsFree() }
         keys.onDoubleCommand = { [weak self] in self?.doubleCommand() }
         keys.onEscape = { [weak self] in self?.exitConversation() }
@@ -308,6 +309,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if target == .paste { DispatchQueue.main.async { [paster] in paster.prepare() } }
     }
 
+    private var tapToggledAt: ContinuousClock.Instant?
+
+    /// Shift followed the talk key: throw away what was being recorded.
+    private func cancelDictation() {
+        // A quick tap had already switched Caps Lock; switch it back.
+        if let at = tapToggledAt, ContinuousClock.now - at < .seconds(0.5) { CapsLockState.toggle() }
+        tapToggledAt = nil
+        guard phase == .recording else { return }
+        session += 1
+        autoRecording = false
+        preview?.cancel()
+        holdLimit?.cancel()
+        Task { _ = await recorder.stop() }
+        phase = .idle
+        if target == .conversation { conversation.listeningStopped() } else { hud.hide() }
+        refreshStatus()
+    }
+
     private func endDictation() {
         guard phase == .recording else { return }
         phase = .processing
@@ -319,7 +338,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoRecording = false
         let tooShort = released - pressedAt < Self.minimumHold
         // A quick tap is the normal Caps Lock (not in the AI panel, where Caps Lock is for talking).
-        if tooShort, target == .paste, !automatic, TalkKey.current == .capsLock { CapsLockState.toggle() }
+        if tooShort, target == .paste, !automatic, TalkKey.current == .capsLock {
+            CapsLockState.toggle()
+            tapToggledAt = .now
+        }
         if !tooShort {
             state.status = .processing
             switch target {

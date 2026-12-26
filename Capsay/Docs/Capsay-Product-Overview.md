@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 5.1.3** (build 84), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 5.1.4** (build 85), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -284,3 +284,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **5.1.1** | Wording in the app and guides now matches offline by default with an optional online AI. |
 | **5.1.2** | The Mac tour explains each permission before asking for it. |
 | **5.1.3** | "Summarize the article" covers the whole page, not only what is on screen. |
+| **5.1.4** | Shift + Caps Lock works when the two are pressed up to half a second apart; Desmos graphing understands mishearings of "Desmos". |

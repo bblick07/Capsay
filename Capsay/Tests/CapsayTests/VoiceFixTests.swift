@@ -204,6 +204,10 @@ final class SpokenMathTests: XCTestCase {
 
     func testOnlyMathIsGraphed() {
         XCTAssertEqual(SpokenMath.request("graph 1 over x in Desmos"), "\\frac{1}{x}")
+        for name in ["dismos", "Des Moines", "desmose", "dismiss"] {
+            XCTAssertEqual(SpokenMath.request("graph y equals the absolute value of x squared in \(name)."), "y=\\left|x^{2}\\right|", name)
+        }
+        XCTAssertEqual(SpokenMath.request("open dismos and graph 1 over x"), "\\frac{1}{x}")
         XCTAssertEqual(SpokenMath.request("open Desmos and plot y equals x squared"), "y=x^{2}")
         XCTAssertEqual(SpokenMath.request("type 2x plus 1", onDesmos: true), "2x+1")
         XCTAssertNil(SpokenMath.request("type 2x plus 1"))

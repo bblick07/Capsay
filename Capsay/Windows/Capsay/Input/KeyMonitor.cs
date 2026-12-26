@@ -19,7 +19,7 @@ enum LastInput { Text, Space, Other }
 /// toggles the lock, so its light and state never change while Capsay runs.
 sealed class KeyMonitor
 {
-    public Action? OnPress, OnRelease, OnToggleConversation, OnToggleHandsFree, OnDoubleControl, OnEscape;
+    public Action? OnPress, OnRelease, OnCancel, OnToggleConversation, OnToggleHandsFree, OnDoubleControl, OnEscape;
     /// Enter approves the confirmation card. Set from the UI thread while one is showing.
     public volatile bool Confirming;
     public Action? OnConfirm;
@@ -131,7 +131,7 @@ sealed class KeyMonitor
             bool repeat = down && talk ? talkDown : down && escDown;
             if (talk) talkDown = down; else escDown = down;
             var key = talk ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape;
-            var outcome = machine.Handle(key, down, repeat, shift, control, other, ConversationOpen);
+            var outcome = machine.Handle(key, down, repeat, shift, control, other, ConversationOpen, clock.Elapsed.TotalSeconds);
             doubleTap.Reset();
             switch (outcome.Action)
             {
@@ -147,6 +147,13 @@ sealed class KeyMonitor
 
         if (!injected && down && WatchInput && (DateTime.UtcNow - InputInjector.LastPosted).TotalSeconds > 0.4)
             Post(() => OnTakeover?.Invoke("keys"));
+
+        if (!injected && vk is Native.VK_SHIFT or Native.VK_LSHIFT or Native.VK_RSHIFT)
+        {
+            if (down && !shiftHeld) Late(machine.ShiftDown(Down(Native.VK_CONTROL), clock.Elapsed.TotalSeconds));
+            shiftHeld = down;
+        }
+        else if (!injected && down) machine.Typed();
 
         if (!injected)
         {
@@ -168,7 +175,13 @@ sealed class KeyMonitor
         return Native.CallNextHookEx(keyboardHook, code, wParam, lParam);
     }
 
-    bool talkDown, escDown, tapHeld, capsPassThrough;
+    bool talkDown, escDown, tapHeld, capsPassThrough, shiftHeld;
+
+    void Late(KeyStateMachine.Action[] actions)
+    {
+        foreach (var action in actions)
+            Post(action == KeyStateMachine.Action.Cancel ? OnCancel : action == KeyStateMachine.Action.ToggleHandsFree ? OnToggleHandsFree : OnToggleConversation);
+    }
 
     void Track(ushort vk)
     {

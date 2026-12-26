@@ -18,7 +18,7 @@ enum LastInput { Text, Space, Other }
 /// runs. If Capsay quits or crashes, Linux gives the keyboards back at once.
 sealed class KeyMonitor
 {
-    public Action? OnPress, OnRelease, OnToggleConversation, OnToggleHandsFree, OnDoubleControl, OnEscape;
+    public Action? OnPress, OnRelease, OnCancel, OnToggleConversation, OnToggleHandsFree, OnDoubleControl, OnEscape;
     public volatile bool Confirming;
     public Action? OnConfirm;
     bool swallowEnterUp;
@@ -230,7 +230,7 @@ sealed class KeyMonitor
             bool isTalk = code == TalkCode;
             bool again = repeat || (down && (isTalk ? talkDown : escDown));
             if (isTalk) talkDown = down; else escDown = down;
-            var outcome = machine.Handle(isTalk ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape, down, again, shift, control, other, ConversationOpen);
+            var outcome = machine.Handle(isTalk ? KeyStateMachine.Key.Trigger : KeyStateMachine.Key.Escape, down, again, shift, control, other, ConversationOpen, clock.Elapsed.TotalSeconds);
             doubleTap.Reset();
             switch (outcome.Action)
             {
@@ -245,6 +245,14 @@ sealed class KeyMonitor
 
         if (down && !repeat && WatchInput && (DateTime.UtcNow - InputInjector.LastPosted).TotalSeconds > 0.4)
             Post(() => OnTakeover?.Invoke("keys"));
+
+        if (code is Evdev.KEY_LEFTSHIFT or Evdev.KEY_RIGHTSHIFT)
+        {
+            if (down && !repeat)
+                foreach (var action in machine.ShiftDown(IsDown(Native.VK_CONTROL), clock.Elapsed.TotalSeconds))
+                    Post(action == KeyStateMachine.Action.Cancel ? OnCancel : action == KeyStateMachine.Action.ToggleHandsFree ? OnToggleHandsFree : OnToggleConversation);
+        }
+        else if (down) machine.Typed();
 
         if (IsTap(code))
         {
