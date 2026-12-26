@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 5.1.1** (build 74), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 5.1.2** (build 75), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -282,3 +282,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **5.0.1** | Settings on Mac is split into General, Dictation, Ask AI and Control tabs. |
 | **5.1.0** | Offline by default; you can add your own AI, including an online service with your API key. Screen contents and memories stay private unless allowed; the key is kept in the system keychain; Test Connection button. Fixes copy and paste in Mac Settings. |
 | **5.1.1** | Wording in the app and guides now matches offline by default with an optional online AI. |
+| **5.1.2** | The Mac tour explains each permission before asking for it. |

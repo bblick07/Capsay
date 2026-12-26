@@ -180,7 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] in self?.conversation.speakReplies = $0 }.store(in: &subscriptions)
 
         refreshStatus()
-        if !permissions.allGranted { showSettings() }
+        // The first launch asks for them in the tour, with the reasons.
+        if !permissions.allGranted, tourWindow == nil { showSettings() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -700,7 +701,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showTour() {
         addEditMenu()
         if tourWindow?.isVisible != true { // a reopened tour starts at the beginning
-            let window = NSWindow(contentViewController: NSHostingController(rootView: TourView { [weak self] in self?.tourWindow?.close() }))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: TourView { [weak self] in
+                self?.tourWindow?.close()
+                if self?.permissions.allGranted == false { self?.showSettings() }
+            }))
             window.title = "Capsay Tour"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
