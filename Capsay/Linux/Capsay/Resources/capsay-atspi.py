@@ -333,7 +333,8 @@ def m_page(a):
     page = document(root)
     doc = page or root
     pieces = []
-    for acc, r, _ in walk(doc, 8000, time.monotonic() + 4, True):
+    whole = a.get("whole")
+    for acc, r, _ in walk(doc, 30000 if whole else 8000, time.monotonic() + (9 if whole else 4), True):
         if r == "edit" and acc.get_role_name() == "password text":
             continue
         t = text_of(acc, 2000)

@@ -534,7 +534,7 @@ sealed class ConversationModel
         // Qwen3-VL can look: a window with no text (a photo, a video) is still worth a picture.
         var look = QuestionKind.WantsPicture(text);
         PageReader.Page page;
-        try { page = await Executor.ReadFront(token); }
+        try { page = await Executor.ReadFront(token, QuestionKind.WantsWholePage(text)); }
         catch (SayException e) when (look && e.Message.StartsWith("I couldn't read any text")) { page = new PageReader.Page("", ""); }
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
@@ -587,8 +587,8 @@ sealed class ConversationModel
         string? app = null, string? picture = null)
     {
         token.ThrowIfCancellationRequested();
-        SetStatus(new Status.Thinking());
-        var excerpt = PageFocus.Excerpt(page.Text, question, lastPage);
+        SetStatus(page.Text.Length > PageFocus.Most + 400 ? new Status.Preparing("Reading the whole page...") : new Status.Thinking());
+        var excerpt = QuestionKind.WantsWholePage(question) ? page.Text : PageFocus.Excerpt(page.Text, question, lastPage);
         lastPage = new PageFocus.Sent(page.Text, excerpt);
         ChatMessage? bubble = null;
         var ui = System.Windows.Application.Current.Dispatcher;

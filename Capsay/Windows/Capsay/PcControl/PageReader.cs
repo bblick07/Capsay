@@ -11,8 +11,10 @@ static class PageReader
     public sealed record Page(string Text, string Url);
 
     const int Limit = 5200; // characters; fits the model's context with room for the answer
+    // A summary samples the whole page in about 2,000 tokens.
+    const int LongLimit = 8000;
 
-    public static Page? Read(IntPtr hWnd)
+    public static Page? Read(IntPtr hWnd, bool whole = false)
     {
         var window = UiaScanner.Window(hWnd);
         if (window == null) return null;
@@ -36,8 +38,9 @@ static class PageReader
             }
             if (biggest != null && biggest.TryGetCurrentPattern(TextPattern.Pattern, out var p))
             {
-                var text = ((TextPattern)p).DocumentRange.GetText(Limit * 3);
-                var clean = Assemble(text.Split('\n').Select(l => Text.Collapse(l)).Where(l => l.Length > 0));
+                var text = ((TextPattern)p).DocumentRange.GetText(whole ? 40 * LongLimit : Limit * 3);
+                var lines = text.Split('\n').Select(l => Text.Collapse(l)).Where(l => l.Length > 0);
+                var clean = whole ? Whole(lines) : Assemble(lines);
                 if (clean.Length > 0) return new Page(clean, url);
             }
         }
@@ -59,6 +62,7 @@ static class PageReader
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem)));
             var onScreen = new List<string>();
             var offScreen = new List<string>();
+            var inOrder = new List<string>();
             foreach (AutomationElement e in found)
             {
                 if ((bool)e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty)) continue;
@@ -66,22 +70,53 @@ static class PageReader
                 if (name.Length == 0) continue;
                 var box = (Rect)e.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
                 (frame.IntersectsWith(box) ? onScreen : offScreen).Add(name);
+                inOrder.Add(name);
             }
-            var all = Assemble(onScreen.Concat(offScreen));
+            var all = whole ? Whole(inOrder) : Assemble(onScreen.Concat(offScreen));
             return all.Length == 0 ? null : new Page(all, url);
         }
         catch { return null; }
     }
 
+    static string Whole(IEnumerable<string> pieces) => Spread(Assemble(Trim(pieces), 40 * LongLimit), LongLimit);
+
+    /// Without the reference list and what follows it, and without long passages a second time.
+    static IEnumerable<string> Trim(IEnumerable<string> pieces)
+    {
+        var seen = new HashSet<string>();
+        int before = 0;
+        foreach (var piece in pieces)
+        {
+            if (piece == "References" && before > 3000) yield break;
+            if (piece.Length >= 40 && !seen.Add(piece)) continue;
+            before += piece.Length;
+            yield return piece;
+        }
+    }
+
+    /// The opening, which says what it is, then the start of each of twelve equal stretches of the
+    /// rest, from a sentence on, so the end is covered too.
+    static string Spread(string text, int limit)
+    {
+        if (text.Length <= limit) return text;
+        int head = limit / 4, stretch = (text.Length - head) / 12, take = (limit - head) / 12 - 3;
+        return string.Join("\n…\n", new[] { text[..head] }.Concat(Enumerable.Range(0, 12).Select(i =>
+        {
+            int start = head + i * stretch, dot = text.IndexOf('.', start, Math.Max(0, stretch - take));
+            if (dot >= 0) start = dot + 1;
+            return text.Substring(start, take).Trim();
+        })));
+    }
+
     /// Joins fragments, dropping immediate repeats and stopping at the limit.
-    public static string Assemble(IEnumerable<string> pieces)
+    public static string Assemble(IEnumerable<string> pieces, int limit = Limit)
     {
         var output = new StringBuilder();
         var last = "";
         foreach (var piece in pieces)
         {
             if (piece == last) continue;
-            if (output.Length + piece.Length + 1 > Limit) break;
+            if (output.Length + piece.Length + 1 > limit) break;
             if (output.Length > 0) output.Append(piece.Length > 28 || last.Length > 28 ? "\n" : " ");
             output.Append(piece);
             last = piece;

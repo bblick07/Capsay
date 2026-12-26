@@ -89,12 +89,16 @@ enum ConversationEngine {
             + (about.map { "I searched for: \($0)\n" } ?? "") + "Question: \(question)"
         let detail = QuestionKind.wantsDetail(question)
         let hint = detail ? "\n\nTake the terms or problems from the screen text and answer each from your own knowledge, one per line, as \"term: what it means\". Do not just list them." : ""
-        var user: [String: Any] = ["role": "user", "content": ask + hint]
+        // Longer than a screenful: the answer has to reach the end of it.
+        let long = page.count > PageFocus.most + 400
+        let cover = long && !detail ? "\n\nThose are passages from all through the page. Cover it from the beginning to the end, in three to five sentences." : ""
+        var user: [String: Any] = ["role": "user", "content": ask + hint + cover]
         if let picture { user["images"] = [picture] }
         let messages: [[String: Any]] = [["role": "system", "content": readingPrompt + (manner.map { "\n" + $0 } ?? "")], user]
         var request = body(model, messages: [], stream: true)
         request["messages"] = messages
-        request["options"] = ["num_ctx": model.thinks ? ActionEngine.contextTokens : contextTokens, "num_predict": detail ? 700 : 160, "temperature": 0, "presence_penalty": 0] as [String: Any]
+        request["options"] = ["num_ctx": model.thinks ? ActionEngine.contextTokens : contextTokens,
+                              "num_predict": detail ? 700 : long ? 220 : 160, "temperature": 0, "presence_penalty": 0] as [String: Any]
         try await OllamaClient.stream(try OllamaClient.request("api/chat", request, timeout: 120)) { line in
             try Task.checkCancellation()
             if let message = line["message"] as? [String: Any], let text = message["content"] as? String, !text.isEmpty { await onText(text) }

@@ -547,9 +547,10 @@ final class ConversationModel: ObservableObject {
            (try? await executor.run(.click(person))) != nil {
             try await Task.sleep(for: .milliseconds(600))
         }
+        let whole = QuestionKind.wantsWholePage(text)
         let page: PageReader.Page
         do {
-            page = try await executor.readFront()
+            page = try await executor.readFront(whole: whole)
         } catch ActionExecutor.Failure.refused(let why) where look && why.hasPrefix("I couldn't read any text") {
             page = PageReader.Page(text: "", url: "")
         } catch is CancellationError {
@@ -614,8 +615,8 @@ final class ConversationModel: ObservableObject {
     private func answer(from page: PageReader.Page, question: String, about: String?, app: String? = nil, picture: String? = nil,
                         model: OllamaModel) async throws {
         try Task.checkCancellation()
-        status = .thinking
-        let excerpt = PageFocus.excerpt(page.text, question: question, after: lastPage)
+        status = page.text.count > PageFocus.most + 400 ? .preparing("Reading the whole page...") : .thinking
+        let excerpt = QuestionKind.wantsWholePage(question) ? page.text : PageFocus.excerpt(page.text, question: question, after: lastPage)
         lastPage = PageFocus.Sent(page: page.text, text: excerpt)
         let partial = excerpt != page.text
         var bubble: UUID?

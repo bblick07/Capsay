@@ -6,20 +6,22 @@ enum PageReader {
     struct Page: Sendable { let text: String; let url: String }
 
     private static let limit = 5200 // characters; fits the model's context with room for the answer
+    /// A summary samples the whole page in about 2,000 tokens: the model reads those in a few seconds.
+    static let longLimit = 8000
     private static let maxNodes = 12_000
     private static let maxSeconds = 2.0
 
     /// What is on screen first, then the rest of the page while it fits.
-    static func read(pid: pid_t) -> Page? {
+    static func read(pid: pid_t, whole: Bool = false) -> Page? {
         guard let window = AXScanner.window(pid) else { return nil }
         if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.MobileSMS" { return messages(window) }
         let frame = AXScanner.frame(window)
         let names = [kAXRoleAttribute, kAXValueAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute, "AXSubrole", kAXURLAttribute] as CFArray
-        let deadline = Date().addingTimeInterval(maxSeconds)
-        var stack: [(AXUIElement, Bool)] = [(window, false)]
-        var pieces: [(text: String, onScreen: Bool, web: Bool)] = []
+        let deadline = Date().addingTimeInterval(whole ? 3 * maxSeconds : maxSeconds)
+        var stack: [(AXUIElement, Bool, Bool)] = [(window, false, false)]
+        var pieces: [(text: String, onScreen: Bool, web: Bool, main: Bool)] = []
         var visited = 0, url = ""
-        while let (element, inWeb) = stack.popLast(), visited < maxNodes, Date() < deadline {
+        while let (element, inWeb, inMain) = stack.popLast(), visited < (whole ? 4 * maxNodes : maxNodes), Date() < deadline {
             visited += 1
             var raw: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(), &raw) == .success,
@@ -28,16 +30,25 @@ enum PageReader {
             if v[5] as? String == (kAXSecureTextFieldSubrole as String) { continue } // passwords
             if role == "AXWebArea", url.isEmpty { url = (v[6] as? URL)?.absoluteString ?? v[6] as? String ?? "" }
             let web = inWeb || role == "AXWebArea"
+            let main = inMain || v[5] as? String == "AXLandmarkMain"
             if role == "AXStaticText" || (role == "AXTextArea" && !web), let text = v[1] as? String {
                 let clean = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                if !clean.isEmpty { pieces.append((clean, frame.intersects(AXScanner.rectangle(v[3], v[4])), web)) }
+                if !clean.isEmpty { pieces.append((clean, frame.intersects(AXScanner.rectangle(v[3], v[4])), web, main)) }
                 continue
             }
-            for child in (v[2] as? [AXUIElement] ?? []).reversed() { stack.append((child, web)) } // first child on top
+            for child in (v[2] as? [AXUIElement] ?? []).reversed() { stack.append((child, web, main)) } // first child on top
         }
         // On a web page, the browser's own labels are noise.
         let body = pieces.contains { $0.web } ? pieces.filter(\.web) : pieces
-        let text = assemble(body.filter(\.onScreen).map(\.text) + body.filter { !$0.onScreen }.map(\.text))
+        let text: String
+        if whole {
+            // In reading order, and only the article when the page says which part that is.
+            let main = body.filter(\.main).map(\.text)
+            let article = main.reduce(0) { $0 + $1.count } > 1500 ? main : body.map(\.text)
+            text = spread(assemble(trim(article), limit: 40 * longLimit), limit: longLimit)
+        } else {
+            text = assemble(body.filter(\.onScreen).map(\.text) + body.filter { !$0.onScreen }.map(\.text))
+        }
         return text.isEmpty ? nil : Page(text: text, url: url)
     }
 
@@ -89,8 +100,33 @@ enum PageReader {
         return Page(text: text, url: "")
     }
 
+    /// Without the reference list and what follows it, and without long passages a second time
+    /// (some browsers hand over the whole page twice).
+    static func trim(_ pieces: [String]) -> [String] {
+        var before = 0, seen = Set<String>(), out: [String] = []
+        for piece in pieces {
+            if piece == "References", before > 3000 { break }
+            if piece.count >= 40, !seen.insert(piece).inserted { continue }
+            before += piece.count
+            out.append(piece)
+        }
+        return out
+    }
+
+    /// The opening, which says what it is, then the start of each of twelve equal stretches of the
+    /// rest, from a sentence on, so the end is covered too.
+    static func spread(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let all = Array(text), head = limit / 4, stretch = (all.count - head) / 12, take = (limit - head) / 12 - 3
+        return ([String(all[..<head])] + (0..<12).map { i in
+            var start = head + i * stretch
+            if let dot = all[start ..< start + max(0, stretch - take)].firstIndex(of: ".") { start = dot + 1 }
+            return String(all[start ..< start + take]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }).joined(separator: "\n…\n")
+    }
+
     /// Joins fragments, dropping immediate repeats and stopping at the limit.
-    static func assemble(_ pieces: [String]) -> String {
+    static func assemble(_ pieces: [String], limit: Int = limit) -> String {
         var out = "", last = ""
         for piece in pieces where piece != last {
             if out.count + piece.count + 1 > limit { break }

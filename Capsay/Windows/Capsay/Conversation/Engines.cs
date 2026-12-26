@@ -81,13 +81,16 @@ static class ConversationEngine
             + (about != null ? $"I searched for: {about}\n" : "") + $"Question: {question}";
         var manner = Manner.Prompt(Settings.Shared.Butler);
         var detail = QuestionKind.WantsDetail(question);
-        var user = new JsonObject { ["role"] = "user", ["content"] = ask + (detail ? "\n\nTake the terms or problems from the screen text and answer each from your own knowledge, one per line, as \"term: what it means\". Do not just list them." : "") };
+        // Longer than a screenful: the answer has to reach the end of it.
+        var isLong = page.Length > PageFocus.Most + 400;
+        var cover = isLong && !detail ? "\n\nThose are passages from all through the page. Cover it from the beginning to the end, in three to five sentences." : "";
+        var user = new JsonObject { ["role"] = "user", ["content"] = ask + (detail ? "\n\nTake the terms or problems from the screen text and answer each from your own knowledge, one per line, as \"term: what it means\". Do not just list them." : "") + cover };
         if (picture != null) user["images"] = new JsonArray(picture);
         var messages = new JsonArray(
             new JsonObject { ["role"] = "system", ["content"] = ReadingPrompt + (manner != null ? "\n" + manner : "") },
             user);
         var body = Body(model, messages, true);
-        body["options"] = new JsonObject { ["num_ctx"] = ContextTokens, ["num_predict"] = detail ? 700 : 160, ["temperature"] = 0, ["presence_penalty"] = 0 };
+        body["options"] = new JsonObject { ["num_ctx"] = ContextTokens, ["num_predict"] = detail ? 700 : isLong ? 220 : 160, ["temperature"] = 0, ["presence_penalty"] = 0 };
         return OllamaClient.Stream("api/chat", body, TimeSpan.FromSeconds(120), line =>
         {
             token.ThrowIfCancellationRequested();

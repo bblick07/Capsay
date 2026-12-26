@@ -28,6 +28,7 @@ enum QuestionKind: Equatable {
             || has(#"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$"#)
             || has(#"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b"#)
             || aboutScreen(text)
+            || (wantsWholePage(text) && has(#"^(?!how (?:do|can|to)\b).*\b(?:this|the|my) (?:whole |entire |full )?(?:page|article|site|website|document|pdf|blog post)\b"#))
             || has(#"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b"#)
             || has(#"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b"#)
             // Messages and email on screen: "what did my dad send me?", "read my last text".
@@ -55,6 +56,13 @@ enum QuestionKind: Equatable {
     static func aboutScreen(_ utterance: String) -> Bool {
         utterance.replacingOccurrences(of: #"(?i)^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please|(?:can|could|would) you|tell me)[,.]?\s+)+"#, with: "", options: .regularExpression)
             .range(of: #"(?i)^(?!how (?:do|can|to)\b)(?:what|which|who|where|when|why|how|is|are|does|do|define|explain|summari[sz]e|list|give|help|read|describe|answer|solve)\b.*\b(?:(?:based on|according to|from|on|in|using|off(?: of)?) (?:my|this) (?:screen|page|pdf|document|article|site|website|guide|slide|slides|assignment)|(?:based on|according to|from|on) the (?:screen|page|pdf|document|article|guide))\b"#, options: .regularExpression) != nil
+    }
+
+    /// A summary of all of it, including what has not been scrolled to.
+    static func wantsWholePage(_ utterance: String) -> Bool {
+        func has(_ pattern: String) -> Bool { utterance.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        return !has(#"\b(?:screen|messages|texts|emails|dms)\b"#)
+            && has(#"\b(?:summar\w*|tl;?dr|gist|main (?:points?|ideas?)|takeaways?|key points?|(?:whole|entire|full|rest of (?:the|this)) (?:page|article|thing|site|website|document|post|pdf)|all of (?:this|the) (?:page|article|document)|(?:page|article|site|website|document|pdf) about)\b"#)
     }
 
     /// Asks for things on screen to be defined or worked out: a longer answer, partly from what the model knows.

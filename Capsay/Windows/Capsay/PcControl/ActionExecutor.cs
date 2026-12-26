@@ -125,7 +125,7 @@ sealed class ActionExecutor
     // Reading
 
     /// Text of the front window. Refuses system prompts, password managers and Capsay itself.
-    public async Task<PageReader.Page> ReadFront(CancellationToken token)
+    public async Task<PageReader.Page> ReadFront(CancellationToken token, bool whole = false)
     {
         // The app the person was in, even if Capsay's panel has just taken focus.
         var app = AppWatcher.ForReading ?? throw new SayException("No app is in front.");
@@ -136,7 +136,7 @@ sealed class ActionExecutor
         for (int i = 0; i < (app.IsChromium ? 10 : 2); i++)
         {
             token.ThrowIfCancellationRequested();
-            page = await Task.Run(() => PageReader.Read(app.Window), token);
+            page = await Task.Run(() => PageReader.Read(app.Window, whole), token);
             if (page != null && (!app.IsBrowser || page.Text.Length > 200)) return page;
             await Task.Delay(300, token);
         }

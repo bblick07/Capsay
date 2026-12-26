@@ -195,6 +195,7 @@ abstract record QuestionKind
             || Has(@"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$")
             || Has(@"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b")
             || AboutScreen(text)
+            || (WantsWholePage(text) && Has(@"^(?!how (?:do|can|to)\b).*\b(?:this|the|my) (?:whole |entire |full )?(?:page|article|site|website|document|pdf|blog post)\b"))
             || Has(@"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b")
             || Has(@"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b")
             // Messages and email on screen: "what did my dad send me?", "read my last text".
@@ -223,6 +224,11 @@ abstract record QuestionKind
     public static bool AboutScreen(string utterance) => Regex.IsMatch(
         Regex.Replace(utterance, @"^(?:(?:ok|okay|hey|so|and|now|well|um|uh|please|(?:can|could|would) you|tell me)[,.]?\s+)+", "", RegexOptions.IgnoreCase),
         @"^(?!how (?:do|can|to)\b)(?:what|which|who|where|when|why|how|is|are|does|do|define|explain|summari[sz]e|list|give|help|read|describe|answer|solve)\b.*\b(?:(?:based on|according to|from|on|in|using|off(?: of)?) (?:my|this) (?:screen|page|pdf|document|article|site|website|guide|slide|slides|assignment)|(?:based on|according to|from|on) the (?:screen|page|pdf|document|article|guide))\b", RegexOptions.IgnoreCase);
+
+    /// A summary of all of it, including what has not been scrolled to.
+    public static bool WantsWholePage(string utterance) =>
+        !Regex.IsMatch(utterance, @"\b(?:screen|messages|texts|emails|dms)\b", RegexOptions.IgnoreCase)
+        && Regex.IsMatch(utterance, @"\b(?:summar\w*|tl;?dr|gist|main (?:points?|ideas?)|takeaways?|key points?|(?:whole|entire|full|rest of (?:the|this)) (?:page|article|thing|site|website|document|post|pdf)|all of (?:this|the) (?:page|article|document)|(?:page|article|site|website|document|pdf) about)\b", RegexOptions.IgnoreCase);
 
     /// Asks for things on screen to be defined or worked out: a longer answer, partly from what the model knows.
     public static bool WantsDetail(string utterance) => Regex.IsMatch(utterance, @"\b(?:define|definitions?|explain|meaning|mean|solve|answers?)\b", RegexOptions.IgnoreCase);

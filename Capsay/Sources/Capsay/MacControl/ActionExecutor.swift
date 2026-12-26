@@ -208,7 +208,7 @@ final class ActionExecutor {
     // MARK: Reading
 
     /// Text of the front window. Refuses system prompts, password managers and Capsay itself.
-    func readFront() async throws -> PageReader.Page {
+    func readFront(whole: Bool = false) async throws -> PageReader.Page {
         _ = try front()
         guard let app = AppWatcher.forReading else { throw Failure.nothingInFront }
         let id = app.bundleIdentifier ?? ""
@@ -221,7 +221,7 @@ final class ActionExecutor {
         for _ in 0..<(chromium ? 14 : 2) {
             try Task.checkCancellation()
             let previous = page?.text
-            page = await Task.detached { PageReader.read(pid: pid) }.value
+            page = await Task.detached { PageReader.read(pid: pid, whole: whole) }.value
             if let page, !chromium || (!page.url.isEmpty && page.text.count > 200) { return page }
             // The same text twice: the page has finished loading what it has, short or not.
             if let page, !page.text.isEmpty, page.text == previous { return page }

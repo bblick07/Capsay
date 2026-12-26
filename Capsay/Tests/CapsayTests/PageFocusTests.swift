@@ -35,6 +35,19 @@ final class PageFocusTests: XCTestCase {
         XCTAssertEqual(PageFocus.pick("short page", question: "what's due?"), "short page")
     }
 
+    func testSummariesReachTheEndOfALongPage() {
+        XCTAssertTrue(QuestionKind.wantsWholePage("summarize the article"))
+        XCTAssertFalse(QuestionKind.wantsWholePage("summarize what's on my screen"))
+        XCTAssertFalse(QuestionKind.wantsWholePage("when is it due?"))
+        let long = String(repeating: "Some sentence here. ", count: 2000) + "The very last words."
+        let sample = PageReader.spread(long, limit: 8000)
+        XCTAssertLessThanOrEqual(sample.count, 8100)
+        XCTAssertTrue(PageReader.spread(String(repeating: "a", count: 9000), limit: 8000).count <= 8100)
+        XCTAssertEqual(PageReader.spread("short", limit: 8000), "short")
+        let passage = "This sentence is long enough to count as a passage."
+        XCTAssertEqual(PageReader.trim([passage, passage, String(repeating: "b", count: 3000), "References", "cited"]).count, 2)
+    }
+
     func testFollowUpsKeepWhatWasRead() {
         let first = PageFocus.excerpt(Self.page, question: "when is my final project proposal due?", after: nil)
         let next = PageFocus.excerpt(Self.page, question: "where are office hours?", after: .init(page: Self.page, text: first))
