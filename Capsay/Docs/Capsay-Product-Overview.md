@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 4.6.0** (build 69), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
+**Version 5.0.0** (build 71), December 2026 · macOS menu-bar app · Swift · runs fully on your Mac
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -278,3 +278,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **4.4.0** | Capsay says when a new update is available (checks at startup and daily) and installs it only if you agree. |
 | **4.5.0** | Hotkeys can be changed in Settings: the key held to talk, and the key tapped twice for hands-free. |
 | **4.6.0** | Can use an OpenAI-compatible AI server (LM Studio, llama.cpp) on this computer or home network instead of Ollama. |
+| **5.0.0** | Milestone release bringing together feedback inside Capsay, new-update notices, remappable keys and local AI servers. |
