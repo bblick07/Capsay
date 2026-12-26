@@ -153,6 +153,19 @@ sealed class SettingsWindow : Window
 
     UIElement AskAi()
     {
+        var server = new TextBox { Text = s.ServerAddress };
+        var serverModel = new TextBox { Text = s.ServerModel };
+        var warning = Note("");
+        void Warn()
+        {
+            var url = LocalServer.Url(s.ServerAddress);
+            warning.Text = s.ServerAddress.Trim().Length == 0 ? "" : url == null ? "That address isn't valid. Capsay is using Ollama." : LocalServer.IsLocal(url) ? "" : LocalServer.Warning;
+        }
+        var key = new TextBox { Text = s.ServerKey };
+        key.LostFocus += (_, _) => s.ServerKey = key.Text ?? "";
+        server.LostFocus += (_, _) => { s.ServerAddress = server.Text ?? ""; Warn(); };
+        serverModel.LostFocus += (_, _) => s.ServerModel = serverModel.Text ?? "";
+        Warn();
         askModel.SelectionChanged += (_, _) => { if (askModel.SelectedItem is ComboBoxItem { Tag: string name }) s.AskModel = name; };
         voice.SelectionChanged += (_, _) => { if (voice.SelectedItem is ComboBoxItem { Tag: string id }) s.VoiceId = id; };
         FillVoices();
@@ -164,6 +177,12 @@ sealed class SettingsWindow : Window
             Section("Model",
                 Field("Ask AI model", askModel),
                 Note("Ask AI uses Ollama on this PC. Install it from ollama.com and open it once. \"Automatic\" uses Qwen3-VL 4B (Speed): one model answers questions, does PC Control and can see the screen. It downloads the first time (about 3.3 GB).")),
+            Section("Other AI server (optional)",
+                Field("Address (e.g. localhost:1234)", server), warning,
+                Field("API key (only if the server needs one)", key),
+                Field("Model (empty: the first it lists)", serverModel),
+                Check("This model can read pictures", s.ServerSees, v => s.ServerSees = v),
+                Note("For LM Studio, llama.cpp and other OpenAI-compatible servers, including online services. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices are then ignored.")),
             Section("Voice",
                 Check("Speak AI replies by default", s.SpeakRepliesByDefault, v => s.SpeakRepliesByDefault = v),
                 Check("Butler style: prefers a British man's voice and answers calmly, with dry wit", s.Butler, v => { s.Butler = v; addressRow.Visibility = v ? Visibility.Visible : Visibility.Collapsed; FillVoices(); }),

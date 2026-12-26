@@ -155,7 +155,7 @@ sealed class ConversationModel
     async Task<OllamaModel?> WarmActionModel()
     {
         var running = await OllamaClient.Running();
-        if (running.Count == 0) return null;
+        if (running.Count == 0 || LocalServer.Base != null) return null;
         List<OllamaModel> installed;
         try { installed = await OllamaClient.LocalModels(); } catch { return null; }
         var chosen = CustomModels.AiName ?? settings.ActionModel;
@@ -170,7 +170,8 @@ sealed class ConversationModel
         var model = await Resolve(kind, token);
         token.ThrowIfCancellationRequested();
         var running = await OllamaClient.Running();
-        if (!running.Contains(model.Name))
+        // A local server loads its own model.
+        if (!running.Contains(model.Name) && !model.Name.StartsWith(LocalServer.Prefix))
         {
             var other = await ResolveInstalled(kind == Kind.Act ? Kind.Ask : Kind.Act);
             if (other != null && other != model.Name && running.Contains(other)) await OllamaClient.Unload(other);

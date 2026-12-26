@@ -19,6 +19,7 @@ enum ActionEngine {
     }
 
     static func resolve(_ choice: String, progress: @escaping ProgressFn) async throws -> OllamaModel {
+        if LocalServer.base != nil { return try await LocalServer.model() }
         let installed = try await OllamaClient.installedModels().filter(\.canChat)
         if !choice.isEmpty {
             guard let model = installed.first(where: { $0.name == choice }) else { throw OllamaClient.Failure.notLocal(choice) }
@@ -59,7 +60,7 @@ enum ActionEngine {
 
     static func warm(_ model: OllamaModel) async {
         guard let request = try? OllamaClient.request("api/chat", body(model, messages: primer, stream: false, tokens: 1), timeout: 90) else { return }
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await OllamaClient.data(for: request)
     }
 
     static func reply(to history: [ChatMessage], model: OllamaModel, context: String = "", onText: @escaping @MainActor (String) -> Void) async throws {

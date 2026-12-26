@@ -138,7 +138,7 @@ final class ConversationModel: ObservableObject {
 
     private func warmActionModel() async -> OllamaModel? {
         let running = await OllamaClient.running()
-        guard !running.isEmpty, let installed = try? await OllamaClient.localModels() else { return nil }
+        guard LocalServer.base == nil, !running.isEmpty, let installed = try? await OllamaClient.localModels() else { return nil }
         let model = settings.actionModel.isEmpty ? ActionEngine.automatic(from: installed) : installed.first { $0.name == settings.actionModel }
         return model.flatMap { running.contains($0.name) ? $0 : nil }
     }
@@ -149,7 +149,8 @@ final class ConversationModel: ObservableObject {
         let model = try await resolve(kind)
         try Task.checkCancellation()
         let running = await OllamaClient.running()
-        if !running.contains(model.name) {
+        // A local server loads its own model.
+        if !running.contains(model.name), !model.name.hasPrefix(LocalServer.prefix) {
             let other = try await resolveInstalled(kind == .act ? .ask : .act)
             if let other, other != model.name, running.contains(other) { await OllamaClient.unload(other) }
             // After switching between Standard and Gemma E4B, the other tier's model may still be loaded.

@@ -12,12 +12,12 @@ sealed record OllamaModel(string Name, long Size, string[] Capabilities)
     /// Qwen and other reasoning models must be told not to think out loud.
     public bool Thinks => Capabilities.Contains("thinking") || Name.Contains("qwen", StringComparison.OrdinalIgnoreCase);
     /// Takes pictures (Qwen3-VL and other vision models).
-    public bool CanSee => Capabilities.Contains("vision") || Name.Contains("-vl", StringComparison.OrdinalIgnoreCase) || Name.StartsWith("llava", StringComparison.OrdinalIgnoreCase);
+    public bool CanSee => Capabilities.Contains("vision") || !Name.StartsWith(LocalServer.Prefix) && (Name.Contains("-vl", StringComparison.OrdinalIgnoreCase) || Name.StartsWith("llava", StringComparison.OrdinalIgnoreCase));
     /// S1-mini only normalizes transcripts; embedding models cannot chat.
     public bool CanChat => !Name.Contains("s1-mini", StringComparison.OrdinalIgnoreCase) && (Capabilities.Length == 0 || Capabilities.Contains("completion"));
 }
 
-/// Ollama on this PC, and nothing else.
+/// Ollama on this PC, or the local server picked in Settings (LocalServer). Nothing else.
 static class OllamaClient
 {
     public const string Base = "http://localhost:11434";
@@ -114,6 +114,7 @@ static class OllamaClient
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(timeout);
+        if (LocalServer.Handles(body)) return await LocalServer.Post(body, cts.Token);
         using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         HttpResponseMessage response;
         try { response = await Http.PostAsync($"{Base}/{path}", content, cts.Token); }
@@ -140,6 +141,7 @@ static class OllamaClient
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(timeout);
+        if (LocalServer.Handles(body)) { await LocalServer.Stream(body, onLine, cts.Token); return; }
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{Base}/{path}") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
         HttpResponseMessage response;
         try { response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token); }
@@ -178,6 +180,7 @@ static class OllamaClient
     /// Frees a model now instead of after its idle time.
     public static async Task Unload(string model)
     {
+        if (model.StartsWith(LocalServer.Prefix)) return;
         try { await Post("api/generate", new JsonObject { ["model"] = model, ["keep_alive"] = 0 }, TimeSpan.FromSeconds(10)); } catch { }
     }
 

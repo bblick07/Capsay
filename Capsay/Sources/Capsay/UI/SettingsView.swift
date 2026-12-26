@@ -14,6 +14,10 @@ struct SettingsView: View {
     @ObservedObject private var routines = RoutineStore.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @AppStorage("serverAddress") private var serverAddress = ""
+    @AppStorage("serverModel") private var serverModel = ""
+    @AppStorage("serverSees") private var serverSees = false
+    @AppStorage("serverKey") private var serverKey = ""
 
     var body: some View {
         Form {
@@ -69,6 +73,22 @@ struct SettingsView: View {
                 Text("Memory is used only while Ask AI is open, and freed after 5 idle minutes.")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section("Other AI server (optional)") {
+                TextField("Address", text: $serverAddress, prompt: Text("localhost:1234"))
+                if !serverAddress.isEmpty {
+                    if let url = LocalServer.url(serverAddress) {
+                        if !LocalServer.isLocal(url) { Text(LocalServer.warning).font(.caption).foregroundStyle(.red) }
+                    } else {
+                        Text("That address isn't valid. Capsay is using Ollama.").font(.caption).foregroundStyle(.red)
+                    }
+                    SecureField("API key", text: $serverKey, prompt: Text("only if the server needs one"))
+                    TextField("Model", text: $serverModel, prompt: Text("the first one it lists"))
+                    Toggle("This model can read pictures", isOn: $serverSees)
+                }
+                Text("For LM Studio, llama.cpp, online services and other OpenAI-compatible servers. Leave the address empty to use Ollama. Load the model with at least 8,000 tokens of context. The model choices below are then ignored.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {

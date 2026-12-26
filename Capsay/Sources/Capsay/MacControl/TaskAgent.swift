@@ -645,7 +645,7 @@ final class TaskAgent {
            let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) { try? data.write(to: URL(fileURLWithPath: dump)) }
         let request = try OllamaClient.request("api/chat", body, timeout: 120)
         let asked = Date()
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, _) = try await OllamaClient.data(for: request)
         modelCalls += 1
         modelSeconds += Date().timeIntervalSince(asked)
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -819,7 +819,7 @@ final class TaskAgent {
         if model.thinks { body["think"] = false }
         let asked = Date()
         guard let request = try? OllamaClient.request("api/chat", body, timeout: 60),
-              let (data, _) = try? await URLSession.shared.data(for: request) else { return [goal] }
+              let (data, _) = try? await OllamaClient.data(for: request) else { return [goal] }
         modelCalls += 1
         modelSeconds += Date().timeIntervalSince(asked)
         try Task.checkCancellation()

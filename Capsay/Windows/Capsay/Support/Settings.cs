@@ -122,6 +122,15 @@ sealed class Settings : INotifyPropertyChanged
     public TalkKey TalkKey { get => talkKey; set => Set(ref talkKey, value); }
     public TapKey TapKey { get => tapKey; set => Set(ref tapKey, value); }
 
+    string serverAddress = "", serverModel = "";
+    bool serverSees;
+    /// An OpenAI-compatible server on this computer or network, used instead of Ollama. Empty means Ollama.
+    public string ServerAddress { get => serverAddress; set => Set(ref serverAddress, value); }
+    public string ServerModel { get => serverModel; set => Set(ref serverModel, value); }
+    string serverKey = "";
+    public string ServerKey { get => serverKey; set => Set(ref serverKey, value); }
+    public bool ServerSees { get => serverSees; set => Set(ref serverSees, value); }
+
     public SttModel SttModel { get => sttModel; set => Set(ref sttModel, value); }
     public CleanupModel CleanupModel { get => cleanupModel; set => Set(ref cleanupModel, value); }
     public S1Styling S1Styling { get => s1Styling; set => Set(ref s1Styling, value); }

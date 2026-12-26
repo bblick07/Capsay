@@ -19,7 +19,7 @@ struct OllamaModel: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Ollama on this Mac, and nothing else.
+/// Ollama on this Mac, or the local server picked in Settings (LocalServer). Nothing else.
 enum OllamaClient {
     static let base = URL(string: "http://localhost:11434")!
     static let appID = "com.electron.ollama"
@@ -86,6 +86,9 @@ enum OllamaClient {
     }
 
     static func request(_ path: String, _ body: [String: Any], timeout: TimeInterval) throws -> URLRequest {
+        if path == "api/chat", (body["model"] as? String)?.hasPrefix(LocalServer.prefix) == true {
+            return try LocalServer.request(body, timeout: timeout)
+        }
         var request = URLRequest(url: base.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
@@ -122,12 +125,33 @@ enum OllamaClient {
     }
 
     /// Calls `onLine` for each JSON object of a streaming reply.
+    /// A whole reply, in Ollama's shape whichever program answered.
+    static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard LocalServer.handles(request) else { return try await URLSession.shared.data(for: request) }
+        let (data, response) = try await LocalServer.session.data(for: request)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard let shaped = object.flatMap(LocalServer.ollamaShape) else {
+            throw Failure.server("Your AI server returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0).")
+        }
+        return (try JSONSerialization.data(withJSONObject: shaped), response)
+    }
+
     static func stream(_ request: URLRequest, onLine: ([String: Any]) async throws -> Void) async throws {
         let bytes: URLSession.AsyncBytes, response: URLResponse
-        do { (bytes, response) = try await URLSession.shared.bytes(for: request) } catch let error as URLError
+        let server = LocalServer.handles(request)
+        do { (bytes, response) = try await (server ? LocalServer.session : URLSession.shared).bytes(for: request) } catch let error as URLError
             where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        for try await line in bytes.lines {
+        for try await var line in bytes.lines {
+            if server {
+                // Server-sent events: "data: {...}", then "data: [DONE]".
+                guard status == 200 else { break }
+                guard line.hasPrefix("data:") else { continue }
+                line = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                if let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                   let shaped = LocalServer.ollamaShape(object) { try await onLine(shaped) }
+                continue
+            }
             guard let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             if let message = object["error"] as? String { throw Failure.server(message) }
             guard status == 200 else { throw Failure.http(status) }
@@ -146,6 +170,7 @@ enum OllamaClient {
 
     /// Frees a model now instead of after its idle time.
     static func unload(_ model: String) async {
+        if model.hasPrefix(LocalServer.prefix) { return }
         guard let request = try? request("api/generate", ["model": model, "keep_alive": 0], timeout: 10) else { return }
         _ = try? await URLSession.shared.data(for: request)
     }

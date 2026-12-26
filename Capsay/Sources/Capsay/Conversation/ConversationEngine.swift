@@ -32,6 +32,7 @@ enum ConversationEngine {
     /// The model to use: the one picked in Settings, else the best small one installed, else `gemma3:1b`, pulled.
     /// In Gemma E4B, the one larger model answers too.
     static func resolve(_ choice: String, progress: @escaping ProgressFn) async throws -> OllamaModel {
+        if LocalServer.base != nil { return try await LocalServer.model() }
         if choice.isEmpty, ModelTier.current.oneModel { return try await ActionEngine.resolve("", progress: progress) }
         let installed = try await OllamaClient.installedModels().filter(\.canChat)
         if !choice.isEmpty {
@@ -54,7 +55,7 @@ enum ConversationEngine {
     /// Loads the model while the user is still speaking. An empty message list only loads.
     static func warm(_ model: OllamaModel) async {
         guard let request = try? OllamaClient.request("api/chat", body(model, messages: [], stream: false), timeout: 60) else { return }
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await OllamaClient.data(for: request)
     }
 
     static func reply(to history: [ChatMessage], model: OllamaModel, onText: @escaping @MainActor (String) -> Void) async throws {

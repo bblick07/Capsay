@@ -32,6 +32,7 @@ static class ConversationEngine
     /// The model to use: the one set in Settings, else Qwen3-VL 4B, pulled the first time.
     public static async Task<OllamaModel> Resolve(string choice, Action<double> progress, CancellationToken token)
     {
+        if (LocalServer.Base != null) return await LocalServer.Model(token);
         await OllamaClient.EnsureRunning();
         // A model set in Settings > Models wins over the pickers.
         await CustomModels.Prepare(token);
@@ -157,6 +158,7 @@ static class ActionEngine
 
     public static async Task<OllamaModel> Resolve(string choice, Action<double> progress, CancellationToken token)
     {
+        if (LocalServer.Base != null) return await LocalServer.Model(token);
         await OllamaClient.EnsureRunning();
         // A model set in Settings > Models wins over the pickers.
         await CustomModels.Prepare(token);
