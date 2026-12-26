@@ -9,6 +9,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/bblick07/Capsay/blob/main/.github/assets/capsay-demo.mp4"><img src=".github/assets/demo.jpg" width="80%" alt="Watch the Capsay demo"></a><br>
+  <a href="https://github.com/bblick07/Capsay/blob/main/.github/assets/capsay-demo.mp4"><b>▶ Watch the demo</b></a> (52 seconds)
+</p>
+
+<p align="center">
   <img alt="macOS 15+ on Apple Silicon" src="https://img.shields.io/badge/macOS-15%2B%20·%20Apple%20Silicon-000000?logo=apple&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20·%2011-0078D4?logo=windows&logoColor=white">
   <img alt="Linux x86-64" src="https://img.shields.io/badge/Linux-Ubuntu%20·%20Fedora%20·%20Arch-E95420?logo=linux&logoColor=white">
