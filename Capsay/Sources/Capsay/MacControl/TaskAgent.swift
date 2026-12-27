@@ -40,6 +40,22 @@ final class TaskAgent {
         }
     }
 
+    /// On a search results page, the first Add to cart button for exactly the item asked for. Left
+    /// to the model, it clicked a "Recent searches" link with the item's name over and over.
+    /// Nil when the choice needs judging (cheapest, best, under a price) or nothing fits.
+    nonisolated static func readyCartButton(for goal: String, among controls: [AXScanner.Node], title: String, url: String) -> AXScanner.Node? {
+        guard wantsCart(goal), url.range(of: #"/(?:s\?|sch/|search)"#, options: .regularExpression) != nil,
+              goal.range(of: #"(?i)\b(?:cheap\w*|best|top|lowest|highest|under|below|less than|rated|reviews?|and)\b|\$"#, options: .regularExpression) == nil else { return nil }
+        let wanted = keywords(goal).subtracting(["cart", "card", "basket", "bag", "amazon", "ebay", "walmart", "target", "website", "site",
+                                                 "shopping", "some", "pack", "one", "more", "put", "place", "throw", "double", "triple", "com"])
+        guard !wanted.isEmpty else { return nil }
+        return controls.first { n in
+            guard isAddToCart(n.labels.first ?? "") else { return false }
+            let item = keywords(cartItem(for: n, among: controls, title: title, url: url))
+            return wanted.allSatisfy { w in item.contains(w) || (w.count > 4 && item.contains { $0.hasPrefix(w.dropLast(3)) }) }
+        }
+    }
+
     /// What an Add to Cart button would add, as far as the page shows: its own name, else the
     /// product link just above it, else the page's title.
     nonisolated static func cartItem(for button: AXScanner.Node, among controls: [AXScanner.Node], title: String, url: String) -> String {
@@ -186,6 +202,7 @@ final class TaskAgent {
         var falseClaims = 0
         var emptyCartDones = 0
         var lastError = ""
+        var triedReady = false
         for _ in 0..<15 {
             stepsTaken += 1
             if stepsTaken > maxSteps { return .stopped("That was taking too many steps, so I stopped. Tell me what to do next.") }
@@ -209,7 +226,16 @@ final class TaskAgent {
             if screen.recognized { timing["text_recognition"] = 1 }
             onStep(screen.picture == nil ? "Thinking" : "Looking at the screen", nil)
             let asked = Date()
-            let reply = try await ask(goal: goal, screen: screen)
+            // The right button already on screen needs no model. Tried once; if it fails, the model takes over.
+            var ready: String?
+            if !triedReady, !addedToCart, partIndex == parts.count - 1,
+               let button = Self.readyCartButton(for: whole, among: screen.controls, title: screen.title, url: screen.url),
+               let index = screen.controls.firstIndex(where: { $0.order == button.order }) {
+                triedReady = true
+                ready = #"{"do":"click","id":\#(index + 1)}"#
+            }
+            let reply: String
+            if let ready { reply = ready } else { reply = try await ask(goal: goal, screen: screen) }
             timing["llm_ms"] = Date().timeIntervalSince(asked) * 1000
             timing.merge(lastStats) { $1 }
             try await waitIfPaused()

@@ -103,6 +103,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         var failed = new Dictionary<string, int>();
         var didSomething = false; // beyond opening an app or waiting, in this part
         var lastError = "";
+        var triedReady = false;
         for (int round = 0; round < 15; round++)
         {
             if (++stepsTaken > MaxSteps) return new Outcome.Stopped("That was taking too many steps, so I stopped. Tell me what to do next.");
@@ -122,7 +123,11 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             if (screen.SaysAddedToCart) addedToCart = true;
             OnStep(screen.Picture == null ? "Thinking" : "Looking at the screen", null);
             var asked = Stopwatch.StartNew();
-            var reply = await Ask(goal, screen, token);
+            // The right button already on screen needs no model. Tried once; if it fails, the model takes over.
+            var button = !triedReady && !addedToCart && partIndex == parts.Count - 1
+                ? ReadyCartButton(whole, screen.Controls, screen.Title, screen.Url) : null;
+            triedReady |= button != null;
+            var reply = button != null ? $"{{\"do\":\"click\",\"id\":{screen.Controls.IndexOf(button) + 1}}}" : await Ask(goal, screen, token);
             Log.Info($"task step read={readMs}ms model={asked.ElapsedMilliseconds}ms{(screen.Picture != null ? " picture" : "")}{(screen.Recognized ? " text_recognition" : "")}");
             await WaitIfPaused(token);
             if (Parse(reply) is not { } step)
@@ -714,6 +719,25 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         var item = CartItem(node, all, screen.Title, screen.Url);
         if (!ItemMatches(item, whole))
             throw new SayException($"That Add to cart is for a different item (“{Cut(item, 60, "")}”). Search for the item asked for and use the button beside it.");
+    }
+
+    /// On a search results page, the first Add to cart button for exactly the item asked for. Left
+    /// to the model, it clicked a "Recent searches" link with the item's name over and over.
+    /// Null when the choice needs judging (cheapest, best, under a price) or nothing fits.
+    static UiaScanner.TaskNode? ReadyCartButton(string goal, List<UiaScanner.TaskNode> controls, string title, string url)
+    {
+        if (!WantsCart(goal) || !Regex.IsMatch(url, @"/(?:s\?|sch/|search)")
+            || Regex.IsMatch(goal, @"(?i)\b(?:cheap\w*|best|top|lowest|highest|under|below|less than|rated|reviews?|and)\b|\$")) return null;
+        HashSet<string> ignore = ["cart", "card", "basket", "bag", "amazon", "ebay", "walmart", "target", "website", "site", "shopping",
+            "some", "pack", "one", "more", "put", "place", "throw", "double", "triple", "com"];
+        var wanted = Keywords(goal).Where(w => !ignore.Contains(w)).ToList();
+        if (wanted.Count == 0) return null;
+        return controls.FirstOrDefault(n =>
+        {
+            if (!IsAddToCart(n.Labels.FirstOrDefault() ?? "")) return false;
+            var item = Keywords(CartItem(n, controls, title, url));
+            return wanted.All(w => item.Contains(w) || (w.Length > 4 && item.Any(t => t.StartsWith(w[..^3]))));
+        });
     }
 
     /// What an Add to Cart button would add, as far as the page shows: its own name, else the

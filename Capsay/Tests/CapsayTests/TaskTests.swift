@@ -490,4 +490,22 @@ final class ShortURLTests: XCTestCase {
         XCTAssertEqual(TaskAgent.shortURL("https://www.amazon.com/s?k=AA+batteries&crid=2X&sprefix=aa%2Caps&ref=nb_sb_noss_1"), "https://www.amazon.com/s?k=AA+batteries")
         XCTAssertEqual(TaskAgent.shortURL("https://www.amazon.com/Amazon-Basics/dp/B00MNV8E0C/ref=sr_1_3?dib=eyJ2&qid=17"), "https://www.amazon.com/Amazon-Basics/dp/B00MNV8E0C/ref=sr_1_3")
     }
+
+    func testReadyCartButtonSkipsRecentSearches() {
+        let el = AXUIElementCreateSystemWide()
+        let nodes = [("AXLink", "Double A Batteriesdouble A Batteries", 300.0), ("AXLink", "Duracell Coppertop AA 24 Count", 500),
+                     ("AXButton", "Add to cart", 650), ("AXLink", "Amazon Basics 36-Pack AA Alkaline Batteries", 720),
+                     ("AXButton", "Add to cart", 950)].enumerated().map { i, n in
+            AXScanner.Node(element: el, role: n.0, labels: [n.1], box: CGRect(x: 600, y: n.2, width: 200, height: 30), url: nil, inWeb: true, inHeading: false, order: i)
+        }
+        let url = "https://www.amazon.com/s?k=AA+batteries"
+        func pick(_ goal: String, _ url: String = url) -> Int? {
+            TaskAgent.readyCartButton(for: goal, among: nodes, title: "Amazon", url: url)?.order
+        }
+        XCTAssertEqual(pick("add double A batteries to my cart on Amazon"), 4)
+        XCTAssertEqual(pick("add Duracell AA to my cart on Amazon"), 2)
+        XCTAssertNil(pick("add the cheapest AA batteries to my cart"))
+        XCTAssertNil(pick("add a headset to my cart"))
+        XCTAssertNil(pick("add AA batteries to my cart", "https://www.amazon.com/"))
+    }
 }
