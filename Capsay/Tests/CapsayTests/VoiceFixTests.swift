@@ -264,4 +264,15 @@ final class ClosedTabTests: XCTestCase {
             XCTAssertEqual(QuickCommand.parse(said, appExists: { _ in true }), .shortcut(Shortcut(["cmd", "w"])!), said)
         }
     }
+
+    func testIntegralsAndTheOriginalFunction() {
+        let derivative = #"\frac{d}{dx}\left(\frac{1}{x}\right)"#
+        XCTAssertEqual(SpokenMath.latex("derivative of one over x"), derivative)
+        XCTAssertEqual(SpokenMath.request("graph the integral of the original function", last: derivative), #"\int_{1}^{x}\frac{1}{t}dt"#)
+        XCTAssertEqual(SpokenMath.request("graph the antiderivative of x squared"), #"\int_{0}^{x}t^{2}dt"#)
+        XCTAssertEqual(SpokenMath.request("graph the integral of the square root of x dx"), #"\int_{0}^{x}\sqrt{t}dt"#)
+        XCTAssertEqual(SpokenMath.request("graph the integral of that function", last: "x^{2}"), #"\int_{0}^{x}t^{2}dt"#)
+        XCTAssertEqual(SpokenMath.request("graph the original function", last: #"\int_{0}^{x}\sqrt{t}dt"#), #"\left(\sqrt{x}\right)"#)
+        XCTAssertEqual(SpokenMath.readable(#"\int_{1}^{x}\frac{1}{t}dt"#), "∫1/t dt from 1 to x")
+    }
 }

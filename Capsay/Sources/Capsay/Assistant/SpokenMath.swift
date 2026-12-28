@@ -23,7 +23,7 @@ enum SpokenMath {
 
     /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
     static func readable(_ latex: String) -> String {
-        var s = latex
+        var s = latex.replacingOccurrences(of: #"\\int_\{(\d)\}\^\{x\}(.*)dt"#, with: "∫$2 dt from $1 to x", options: .regularExpression)
         for (from, to) in [("\\left", ""), ("\\right", ""), ("\\cdot ", "·"), ("\\pi ", "π"), ("\\frac{d}{dx}", "d/dx ")] { s = s.replacingOccurrences(of: from, with: to) }
         s = s.replacingOccurrences(of: #"\\(sin|cos|tan|ln|log)"#, with: "$1", options: .regularExpression)
         func group(_ part: String) -> String { part.range(of: #"^[\p{L}\p{N}.√]+$"#, options: .regularExpression) != nil ? part : "(\(part))" }
@@ -47,14 +47,18 @@ enum SpokenMath {
         var s = " " + spoken.lowercased().replacingOccurrences(of: "’", with: "'") + " "
         for (pattern, symbol) in words { s = s.replacingOccurrences(of: pattern, with: symbol, options: .regularExpression) }
         let earlier = last.map { $0.replacingOccurrences(of: #"^y="#, with: "", options: .regularExpression) }
-        if earlier != nil { s = s.replacingOccurrences(of: #"\b(?:that|it|this)\b"#, with: " § ", options: .regularExpression) }
+        if earlier != nil {
+            // "the original function" is what a derivative or integral was taken of.
+            s = s.replacingOccurrences(of: #"\boriginal(?: (?:function|equation|one|graph))?\b|\bfirst (?:function|equation|one|graph)\b"#, with: " ¶ ", options: .regularExpression)
+                .replacingOccurrences(of: #"\b(?:that|it|this)(?: (?:function|equation|graph))?\b"#, with: " § ", options: .regularExpression)
+        }
         guard var parser = Parser(s, earlier: earlier), let result = parser.equation(), parser.done else { return nil }
         // A lone number or letter is more likely a misheard word than something to graph.
         return result.count > 1 ? result : nil
     }
 
     private static let words: [(String, String)] = [
-        (#"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative)"#, ""), // "y equals the square root of x"
+        (#"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative|integral|antiderivative|original|first)"#, ""), // "y equals the square root of x"
         (#"\b(?:raised )?to the power(?: of)?\b"#, " ^ "), (#"\b(?:raised )?to the\b"#, " ^ "), (#"\bpower\b"#, " "),
         (#"\bsquare root(?: of)?\b"#, " sqrt "), (#"√"#, " sqrt "), (#"\bdivided by\b|\bover\b|÷"#, " / "),
         (#"\bmultiplied by\b|\btimes\b|×|·"#, " * "), (#"\bplus\b"#, " + "), (#"\bminus\b|\bnegative\b|−"#, " - "),
@@ -62,6 +66,7 @@ enum SpokenMath {
         (#"\bopen (?:parenthesis|parentheses|paren|bracket)\b"#, " ( "), (#"\bclosed? (?:parenthesis|parentheses|paren|bracket)\b"#, " ) "),
         (#"\bsine(?: of)?\b|\bsin of\b"#, " sin "), (#"\bcosine(?: of)?\b|\bcos of\b"#, " cos "), (#"\btangent(?: of)?\b|\btan of\b"#, " tan "),
         (#"\bnatural log(?:arithm)?(?: of)?\b"#, " ln "), (#"\blog(?:arithm)?(?: of)?\b"#, " log "), (#"\babsolute value(?: of)?\b"#, " abs "), (#"\bderivative(?: of)?\b"#, " deriv "),
+        (#"\b(?:(?:indefinite )?integral|anti-?derivative)(?: of)?\b"#, " integ "), (#"\bd ?x\b"#, " "),
         (#"\bwhy\b"#, " y "), (#"\bex\b"#, " x "), (#"\bpie\b|π"#, " pi "),
         (#"\bzero\b"#, "0"), (#"\bone\b"#, "1"), (#"\btwo\b"#, "2"), (#"\bthree\b"#, "3"), (#"\b(?:four|fourth)\b"#, "4"), (#"\b(?:five|fifth)\b"#, "5"),
         (#"\bsix(?:th)?\b"#, "6"), (#"\bseven(?:th)?\b"#, "7"), (#"\beight(?:h)?\b"#, "8"), (#"\b(?:nine|ninth)\b"#, "9"), (#"\bten(?:th)?\b"#, "10"),
@@ -71,7 +76,7 @@ enum SpokenMath {
         private var tokens: [String] = []
         private var i = 0
         private let earlier: String?
-        private static let functions: Set<String> = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs", "deriv"]
+        private static let functions: Set<String> = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs", "deriv", "integ"]
         private static let letters: Set<Character> = ["x", "y", "a", "b", "c", "m", "n", "t", "r", "e"]
 
         init?(_ text: String, earlier: String?) {
@@ -80,7 +85,7 @@ enum SpokenMath {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text) else { continue }
                 let token = String(text[range])
-                if token.first!.isNumber || "-+*/^=()§".contains(token) || Self.functions.contains(token) || token == "pi" { tokens.append(token) }
+                if token.first!.isNumber || "-+*/^=()§¶".contains(token) || Self.functions.contains(token) || token == "pi" { tokens.append(token) }
                 // "xy" is x times y; any other word means this isn't a formula.
                 else if token.allSatisfy(Self.letters.contains), token.count == 1 || token.allSatisfy({ $0 == "x" || $0 == "y" }) { tokens += token.map(String.init) }
                 else { return nil }
@@ -94,6 +99,21 @@ enum SpokenMath {
             guard next == token else { return false }
             i += 1
             return true
+        }
+
+        /// Renames the variable, leaving commands such as \left and \sqrt alone.
+        static func renamed(_ latex: String, _ from: String, _ to: String) -> String {
+            latex.replacingOccurrences(of: #"(\\[a-z]+)|"# + from, with: "\u{1}$1", options: .regularExpression)
+                .replacingOccurrences(of: "\u{1}(?!\\\\)", with: to, options: .regularExpression)
+                .replacingOccurrences(of: "\u{1}", with: "")
+        }
+
+        static func original(_ latex: String) -> String {
+            if latex.hasPrefix("\\frac{d}{dx}\\left("), latex.hasSuffix("\\right)") { return String(latex.dropFirst(18).dropLast(7)) }
+            if latex.hasPrefix("\\int_{"), latex.hasSuffix("dt"), let body = latex.range(of: "^{x}") {
+                return renamed(String(latex[body.upperBound...].dropLast(2)), "t", "x")
+            }
+            return latex
         }
 
         mutating func equation() -> String? {
@@ -126,7 +146,7 @@ enum SpokenMath {
                     i += 1
                     guard let f = factor() else { return nil }
                     out += "\\cdot " + f
-                } else if t == "(" || t == "§" || t == "pi" || Self.functions.contains(t) || t.first!.isLetter {
+                } else if t == "(" || t == "§" || t == "¶" || t == "pi" || Self.functions.contains(t) || t.first!.isLetter {
                     guard let f = factor() else { return nil }
                     out += f
                 } else {
@@ -152,14 +172,21 @@ enum SpokenMath {
             if t.first!.isNumber { return t }
             if t == "pi" { return "\\pi " }
             if t == "§" { return earlier.map { "\\left(\($0)\\right)" } }
+            if t == "¶" { return earlier.map { "\\left(\(Self.original($0))\\right)" } }
             if t == "(" {
                 guard let inside = expression(), take(")") else { return nil }
                 return "\\left(\(inside)\\right)"
             }
             if Self.functions.contains(t) {
-                guard var argument = factor() else { return nil }
+                // A derivative or integral is of everything that follows: "of 1 over x" is of 1/x.
+                guard var argument = t == "deriv" || t == "integ" ? expression() : factor() else { return nil }
                 if argument.hasPrefix("\\left("), argument.hasSuffix("\\right)") { argument = String(argument.dropFirst(6).dropLast(7)) }
                 if t == "deriv" { return "\\frac{d}{dx}\\left(\(argument)\\right)" }
+                if t == "integ" {
+                    // From 0, except where that diverges (1/x, ln x): then from 1.
+                    let from = argument.range(of: #"\\frac\{[^{}]*\}\{[^{}]*x|\\ln|\\log|\^\{-"#, options: .regularExpression) != nil ? 1 : 0
+                    return "\\int_{\(from)}^{x}\(Self.renamed(argument, "x", "t"))dt"
+                }
                 if t == "sqrt" { return "\\sqrt{\(argument)}" }
                 if t == "abs" { return "\\left|\(argument)\\right|" }
                 return "\\\(t)\\left(\(argument)\\right)"

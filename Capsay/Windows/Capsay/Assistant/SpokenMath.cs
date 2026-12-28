@@ -28,6 +28,7 @@ static class SpokenMath
     /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
     public static string Readable(string latex)
     {
+        latex = Regex.Replace(latex, @"\\int_\{(\d)\}\^\{x\}(.*)dt", "∫$2 dt from $1 to x");
         var s = latex.Replace("\\left", "").Replace("\\right", "").Replace("\\cdot ", "·").Replace("\\pi ", "π").Replace("\\frac{d}{dx}", "d/dx ");
         s = Regex.Replace(s, @"\\(sin|cos|tan|ln|log)", "$1");
         static string Group(string part) => Regex.IsMatch(part, @"^[\p{L}\p{N}.√]+$") ? part : $"({part})";
@@ -47,7 +48,7 @@ static class SpokenMath
 
     static readonly (string Pattern, string Symbol)[] Words =
     [
-        (@"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative)", ""), // "y equals the square root of x"
+        (@"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative|integral|antiderivative|original|first)", ""), // "y equals the square root of x"
         (@"\b(?:raised )?to the power(?: of)?\b", " ^ "), (@"\b(?:raised )?to the\b", " ^ "), (@"\bpower\b", " "),
         (@"\bsquare root(?: of)?\b", " sqrt "), ("√", " sqrt "), (@"\bdivided by\b|\bover\b|÷", " / "),
         (@"\bmultiplied by\b|\btimes\b|×|·", " * "), (@"\bplus\b", " + "), (@"\bminus\b|\bnegative\b|−", " - "),
@@ -55,6 +56,7 @@ static class SpokenMath
         (@"\bopen (?:parenthesis|parentheses|paren|bracket)\b", " ( "), (@"\bclosed? (?:parenthesis|parentheses|paren|bracket)\b", " ) "),
         (@"\bsine(?: of)?\b|\bsin of\b", " sin "), (@"\bcosine(?: of)?\b|\bcos of\b", " cos "), (@"\btangent(?: of)?\b|\btan of\b", " tan "),
         (@"\bnatural log(?:arithm)?(?: of)?\b", " ln "), (@"\blog(?:arithm)?(?: of)?\b", " log "), (@"\babsolute value(?: of)?\b", " abs "), (@"\bderivative(?: of)?\b", " deriv "),
+        (@"\b(?:(?:indefinite )?integral|anti-?derivative)(?: of)?\b", " integ "), (@"\bd ?x\b", " "),
         (@"\bwhy\b", " y "), (@"\bex\b", " x "), (@"\bpie\b|π", " pi "),
         (@"\bzero\b", "0"), (@"\bone\b", "1"), (@"\btwo\b", "2"), (@"\bthree\b", "3"), (@"\b(?:four|fourth)\b", "4"), (@"\b(?:five|fifth)\b", "5"),
         (@"\bsix(?:th)?\b", "6"), (@"\bseven(?:th)?\b", "7"), (@"\beight(?:h)?\b", "8"), (@"\b(?:nine|ninth)\b", "9"), (@"\bten(?:th)?\b", "10"),
@@ -66,12 +68,17 @@ static class SpokenMath
         var s = " " + spoken.ToLowerInvariant().Replace("’", "'") + " ";
         foreach (var (pattern, symbol) in Words) s = Regex.Replace(s, pattern, symbol);
         var earlier = last == null ? null : Regex.Replace(last, "^y=", "");
-        if (earlier != null) s = Regex.Replace(s, @"\b(?:that|it|this)\b", " § ");
+        if (earlier != null)
+        {
+            // "the original function" is what a derivative or integral was taken of.
+            s = Regex.Replace(s, @"\boriginal(?: (?:function|equation|one|graph))?\b|\bfirst (?:function|equation|one|graph)\b", " ¶ ");
+            s = Regex.Replace(s, @"\b(?:that|it|this)(?: (?:function|equation|graph))?\b", " § ");
+        }
         var tokens = new List<string>();
         foreach (Match m in Regex.Matches(s, @"\d+(?:\.\d+)?|[a-z]+|[-+*/^=()]|\S"))
         {
             var t = m.Value;
-            if (char.IsDigit(t[0]) || "-+*/^=()§".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
+            if (char.IsDigit(t[0]) || "-+*/^=()§¶".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
             // "xy" is x times y; any other word means this isn't a formula.
             else if (t.All(Letters.Contains) && (t.Length == 1 || t.All(c => c is 'x' or 'y'))) tokens.AddRange(t.Select(c => c.ToString()));
             else return null;
@@ -83,7 +90,7 @@ static class SpokenMath
         return result != null && parser.Done && result.Length > 1 ? result : null;
     }
 
-    static readonly HashSet<string> Functions = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs", "deriv"];
+    static readonly HashSet<string> Functions = ["sin", "cos", "tan", "ln", "log", "sqrt", "abs", "deriv", "integ"];
     const string Letters = "xyabcmntre";
 
     sealed class Parser(List<string> tokens, string? earlier)
@@ -96,6 +103,18 @@ static class SpokenMath
             if (Next != token) return false;
             i++;
             return true;
+        }
+
+        /// Renames the variable, leaving commands such as \left and \sqrt alone.
+        static string Renamed(string latex, string from, string to) =>
+            Regex.Replace(latex, @"(\\[a-z]+)|" + from, m => m.Groups[1].Success ? m.Value : to);
+
+        static string Original(string latex)
+        {
+            if (latex.StartsWith("\\frac{d}{dx}\\left(") && latex.EndsWith("\\right)")) return latex[18..^7];
+            var body = latex.IndexOf("^{x}", StringComparison.Ordinal);
+            if (latex.StartsWith("\\int_{") && latex.EndsWith("dt") && body >= 0) return Renamed(latex[(body + 4)..^2], "t", "x");
+            return latex;
         }
 
         public string? Equation()
@@ -137,7 +156,7 @@ static class SpokenMath
                     if (Factor() is not { } f) return null;
                     output += "\\cdot " + f;
                 }
-                else if (t == "(" || t == "§" || t == "pi" || Functions.Contains(t) || char.IsLetter(t[0]))
+                else if (t == "(" || t == "§" || t == "¶" || t == "pi" || Functions.Contains(t) || char.IsLetter(t[0]))
                 {
                     if (Factor() is not { } f) return null;
                     output += f;
@@ -166,6 +185,7 @@ static class SpokenMath
             if (char.IsDigit(t[0])) return t;
             if (t == "pi") return "\\pi ";
             if (t == "§") return earlier == null ? null : $"\\left({earlier}\\right)";
+            if (t == "¶") return earlier == null ? null : $"\\left({Original(earlier)}\\right)";
             if (t == "(")
             {
                 var inside = Expression();
@@ -173,9 +193,16 @@ static class SpokenMath
             }
             if (Functions.Contains(t))
             {
-                if (Factor() is not { } argument) return null;
+                // A derivative or integral is of everything that follows: "of 1 over x" is of 1/x.
+                if ((t is "deriv" or "integ" ? Expression() : Factor()) is not { } argument) return null;
                 if (argument.StartsWith("\\left(") && argument.EndsWith("\\right)")) argument = argument[6..^7];
                 if (t == "deriv") return $"\\frac{{d}}{{dx}}\\left({argument}\\right)";
+                if (t == "integ")
+                {
+                    // From 0, except where that diverges (1/x, ln x): then from 1.
+                    var from = Regex.IsMatch(argument, @"\\frac\{[^{}]*\}\{[^{}]*x|\\ln|\\log|\^\{-") ? 1 : 0;
+                    return $"\\int_{{{from}}}^{{x}}{Renamed(argument, "x", "t")}dt";
+                }
                 if (t == "sqrt") return $"\\sqrt{{{argument}}}";
                 if (t == "abs") return $"\\left|{argument}\\right|";
                 return $"\\{t}\\left({argument}\\right)";
