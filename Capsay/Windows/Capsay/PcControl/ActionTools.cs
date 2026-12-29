@@ -30,8 +30,19 @@ static class ActionTools
         };
     }
 
+    /// Fields go out in alphabetical order, as they do on the Mac: Performance was tuned on that order,
+    /// and gave worse answers with another.
+    static JsonNode? Sorted(JsonNode? node) => node switch
+    {
+        JsonObject o => new JsonObject(o.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => KeyValuePair.Create(p.Key, Sorted(p.Value)))),
+        JsonArray a => new JsonArray([.. a.Select(Sorted)]),
+        _ => node?.DeepClone(),
+    };
+
+    public static JsonArray All() => (JsonArray)Sorted(Listed())!;
+
     /// Always in the same order: tools become part of the prompt, and Ollama reads a changed one all again.
-    public static JsonArray All() => new(
+    static JsonArray Listed() => new(
         Tool("open_app", "Open or switch to an app.", [("app", Text())], "app"),
         Tool("open_website", "Open a website, such as YouTube, Gmail, Netflix or GitHub.", [("url", Text("https://..."))], "url"),
         Tool("web_search", "Search Google or YouTube, when asked to search or look something up.", [("query", Text()), ("site", Choice(["google", "youtube"]))], "query"),
@@ -111,9 +122,9 @@ static class ActionTools
 
         Doing: when they want something done on the PC, call the tool that does exactly that, with no words. For two or three things, make a call for each, in order: opening an app and typing in it is two calls. If no tool does exactly what they asked, call do_task with their words. Never use a tool for something else because it seems close: a wrong action is worse than none. Do only what was asked and never add a step.
 
-        Looking: for a question whose answer is on their screen, or about a "this" or "that" you were not told, call answer_from_screen. When they want something done to what is on the screen, that is Doing: call shortcut if it has a name for it, else do_task.
+        Looking: for a question whose answer is on their screen, call answer_from_screen. A "this" or "that" you were not told is on their screen too: to read, explain, translate or answer about it, call answer_from_screen instead of asking what it is. When they want something done to what is on the screen, that is Doing: call shortcut if it has a name for it, else do_task.
 
-        Answering: questions, conversation, advice, study help, quizzes, jokes and writing are not jobs for a tool: reply in words, from what you know. "How do I..." asks you to explain, not to do it. Talk like a helpful friend: one or two short sentences, no lists, no Markdown, no links. Go longer only when they ask for detail, steps or a piece of writing. For news, weather, scores, prices or anything that changes, call web_search.
+        Answering: questions, conversation, advice, study help, quizzes, jokes and writing are not jobs for a tool: reply in words, from what you know. "How do I..." asks you to explain, not to do it. Talk like a helpful friend: one or two short sentences, no lists, no Markdown, no links. Go longer only when they ask for detail, steps or a piece of writing. For news, weather, scores, prices or anything that changes, and anything counted from today's date or the time now, call web_search.
 
         Remembering: a message may start with your conversation so far: "User" is them, "You" is you, "Done" is what the PC did. Use them to understand "it", "that", "the first one", "instead" or "the same", then respond only to what comes after "Now:". If they ask about anything said or done in it, such as what they asked for, a time, or something on a list, reply in words from it.
 
