@@ -127,30 +127,45 @@ enum OllamaClient {
     /// Calls `onLine` for each JSON object of a streaming reply.
     /// A whole reply, in Ollama's shape whichever program answered.
     static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        guard LocalServer.handles(request) else { return try await URLSession.shared.data(for: request) }
+        guard LocalServer.handles(request) else {
+            let data: Data, response: URLResponse
+            do { (data, response) = try await URLSession.shared.data(for: request) } catch let error as URLError
+                where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
+            if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
+                let said = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
+                throw said.map(Failure.server) ?? Failure.http(status)
+            }
+            return (data, response)
+        }
         var reply = ""
         for try await line in try await LocalServer.open(request).lines { reply += line }
         guard let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any],
-              let shaped = LocalServer.ollamaShape(object) else { throw Failure.server("Your AI server sent a reply Capsay can't read.") }
+              case var whole = LocalServer.Reply(), var shaped = try whole.take(object, key: LocalServer.secret)
+        else { throw Failure.server("Your AI server sent a reply Capsay can't read.") }
+        let calls = try whole.finish()
+        if !calls.isEmpty, var message = shaped["message"] as? [String: Any] { message["tool_calls"] = calls; shaped["message"] = message }
         return (try JSONSerialization.data(withJSONObject: shaped), URLResponse())
     }
 
     static func stream(_ request: URLRequest, onLine: ([String: Any]) async throws -> Void) async throws {
         if LocalServer.handles(request) {
+            var whole = LocalServer.Reply()
             // Server-sent events: "data: {...}", then "data: [DONE]".
             for try await line in try await LocalServer.open(request).lines where line.hasPrefix("data:") {
                 let json = Data(line.dropFirst(5).trimmingCharacters(in: .whitespaces).utf8)
                 if let object = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
-                   let shaped = LocalServer.ollamaShape(object) { try await onLine(shaped) }
+                   let shaped = try whole.take(object, key: LocalServer.secret) { try await onLine(shaped) }
             }
+            let calls = try whole.finish()
+            if !calls.isEmpty { try await onLine(["message": ["content": "", "tool_calls": calls]]) }
             return
         }
         let bytes: URLSession.AsyncBytes, response: URLResponse
         do { (bytes, response) = try await URLSession.shared.bytes(for: request) } catch let error as URLError
             where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        for try await var line in bytes.lines {
-            guard let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+        for try await line in bytes.lines {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
             if let message = object["error"] as? String { throw Failure.server(message) }
             guard status == 200 else { throw Failure.http(status) }
             try await onLine(object)
@@ -160,6 +175,7 @@ enum OllamaClient {
 
     /// Names of the models currently in memory.
     static func running() async -> [String] {
+        if LocalServer.base != nil { return [] } // another server is in use: Ollama isn't asked
         struct Running: Decodable { struct Model: Decodable { let name: String }; let models: [Model] }
         guard let (data, _) = try? await URLSession.shared.data(from: base.appendingPathComponent("api/ps")),
               let list = try? JSONDecoder().decode(Running.self, from: data) else { return [] }

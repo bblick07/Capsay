@@ -76,4 +76,38 @@ final class LocalServerTests: XCTestCase {
         let shaped = LocalServer.ollamaShape(["choices": [["delta": ["content": "hi"]]]])
         XCTAssertEqual((shaped?["message"] as? [String: Any])?["content"] as? String, "hi")
     }
+
+    func testStreamedReplies() throws {
+        func delta(_ d: [String: Any]) -> [String: Any] { ["choices": [["delta": d]]] }
+        var broken = LocalServer.Reply()
+        XCTAssertThrowsError(try broken.take(["error": ["message": "out of memory for sk-abc"]], key: "sk-abc")) {
+            XCTAssertTrue($0.localizedDescription.contains("out of memory")); XCTAssertFalse($0.localizedDescription.contains("sk-abc"))
+        }
+        XCTAssertNotNil(try broken.take(["error": NSNull(), "choices": [["delta": ["content": "hi"]]]], key: ""))
+        var thinking = LocalServer.Reply()
+        _ = try thinking.take(delta(["reasoning_content": "hmm"]), key: "")
+        XCTAssertThrowsError(try thinking.finish())
+        _ = try thinking.take(delta(["content": "Paris"]), key: "")
+        XCTAssertTrue(try thinking.finish().isEmpty)
+        // A tool call arrives in pieces, its arguments as text.
+        var calling = LocalServer.Reply()
+        _ = try calling.take(delta(["tool_calls": [["index": 0, "function": ["name": "open_app", "arguments": "{\"app\":"]]]]), key: "")
+        XCTAssertThrowsError(try calling.finish()) // cut off: never run half a command
+        _ = try calling.take(delta(["tool_calls": [["index": 0, "function": ["arguments": "\"Notes\"}"]]]]), key: "")
+        let function = try XCTUnwrap(calling.finish().first?["function"] as? [String: Any])
+        XCTAssertEqual(function["name"] as? String, "open_app"); XCTAssertEqual((function["arguments"] as? [String: Any])?["app"] as? String, "Notes")
+    }
+
+    func testOnlyOneListedModelIsPickedByItself() {
+        XCTAssertEqual(try? LocalServer.only(["Nomic-Embed-text", "qwen3-8b", "whisper-1"]), "qwen3-8b")
+        XCTAssertThrowsError(try LocalServer.only(["a", "b"])); XCTAssertThrowsError(try LocalServer.only([]))
+    }
+
+    func testHiddenScreenAnswersLeaveWithTheirQuestions() {
+        var page = ChatMessage(role: .assistant, text: "Your balance is $5"); page.fromPage = true
+        let history = [ChatMessage(role: .user, text: "open Spotify"), ChatMessage(role: .action, text: "Opened Spotify"),
+                       ChatMessage(role: .user, text: "what's on my screen"), page, ChatMessage(role: .user, text: "capital of France?")]
+        XCTAssertEqual(ConversationEngine.talk(history, hidesPages: true).map(\.text), ["capital of France?"])
+        XCTAssertEqual(ConversationEngine.talk(history).count, 3)
+    }
 }

@@ -54,13 +54,13 @@ enum ConversationEngine {
 
     /// Loads the model while the user is still speaking. An empty message list only loads.
     static func warm(_ model: OllamaModel) async {
-        if model.name.hasPrefix(LocalServer.prefix) { return } // nothing to load, and a service may charge
+        if model.name.hasPrefix(LocalServer.prefix) { return } // servers refuse a request with no messages
         guard let request = try? OllamaClient.request("api/chat", body(model, messages: [], stream: false), timeout: 60) else { return }
         _ = try? await OllamaClient.data(for: request)
     }
 
     static func reply(to history: [ChatMessage], model: OllamaModel, onText: @escaping @MainActor (String) -> Void) async throws {
-        let request = try OllamaClient.request("api/chat", body(model, messages: messages(LocalServer.shareable(history, model.name)), stream: true), timeout: 120)
+        let request = try OllamaClient.request("api/chat", body(model, messages: messages(history, hidesPages: LocalServer.hidesScreen(from: model.name)), stream: true), timeout: 120)
         try await OllamaClient.stream(request) { line in
             try Task.checkCancellation()
             if let message = line["message"] as? [String: Any], let text = message["content"] as? String, !text.isEmpty {
@@ -135,11 +135,13 @@ enum ConversationEngine {
 
     /// The conversation without Mac Control: a command and what it did are left out together.
     /// A small model shown its own action reports starts answering questions with them.
-    static func talk(_ history: [ChatMessage]) -> [ChatMessage] {
+    /// `hidesPages` also leaves out answers read off the screen, with their questions.
+    static func talk(_ history: [ChatMessage], hidesPages: Bool = false) -> [ChatMessage] {
+        func hidden(_ m: ChatMessage) -> Bool { m.isError || (hidesPages && m.fromPage) }
         var result: [ChatMessage] = []
         for (i, message) in history.enumerated() {
-            if message.role == .action || message.isError || message.text.isEmpty { continue }
-            if message.role == .user, i + 1 < history.count, history[i + 1].role != .assistant || history[i + 1].isError,
+            if message.role == .action || hidden(message) || message.text.isEmpty { continue }
+            if message.role == .user, i + 1 < history.count, history[i + 1].role != .assistant || hidden(history[i + 1]),
                history[i + 1].role != .user { continue }
             result.append(message)
         }
@@ -151,11 +153,11 @@ enum ConversationEngine {
         Manner.prompt(butler: UserDefaults.standard.bool(forKey: "butler"))
     }
 
-    static func messages(_ history: [ChatMessage]) -> [[String: String]] {
+    static func messages(_ history: [ChatMessage], hidesPages: Bool = false) -> [[String: String]] {
         let budget = (contextTokens - replyTokens - 150) * 3 // characters; about 3 per token, on the safe side
         var kept: [ChatMessage] = []
         var used = 0
-        for message in talk(history).reversed() {
+        for message in talk(history, hidesPages: hidesPages).reversed() {
             used += message.text.count + 20
             if used > budget, !kept.isEmpty { break }
             kept.insert(message, at: 0)

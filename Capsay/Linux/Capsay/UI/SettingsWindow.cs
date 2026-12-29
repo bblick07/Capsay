@@ -209,7 +209,7 @@ sealed class SettingsWindow : Window
                 Field("Address (e.g. localhost:1234)", server), warning,
                 Field("API key (only if the server needs one)", key),
                 storePlain,
-                Field("Model (needed for an online server)", serverModel),
+                Field("Model (needed online, or if the server has several)", serverModel),
                 Check("This model can read pictures", s.ServerSees, v => s.ServerSees = v),
                 shareScreen, shareMemory,
                 Row(Capsay.Theme.Button("Test Connection", async () =>

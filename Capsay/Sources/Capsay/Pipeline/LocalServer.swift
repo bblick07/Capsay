@@ -97,16 +97,27 @@ enum LocalServer {
             guard isLocal(base) else { throw failure("Enter a model name for your online AI server in Settings.") }
             var listing = URLRequest(url: base.appendingPathComponent("models"), timeoutInterval: 5)
             authorize(&listing)
-            guard let (data, _) = try? await session.data(for: listing),
-                  let list = try? JSONDecoder().decode(List.self, from: data),
-                  let first = list.data.map(\.id).first(where: { id in !id.hasSuffix("cloud") && !id.contains("embed") && !id.lowercased().contains("s1-mini") })
+            guard let (data, response) = try? await session.data(for: listing)
             else { throw failure("Your AI server isn't answering. Start it, or clear its address in Settings.") }
-            name = first
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { throw failure(explain(status, String(decoding: data, as: UTF8.self), key: key)) }
+            name = try only((try? JSONDecoder().decode(List.self, from: data))?.data.map(\.id) ?? [])
         }
         // Some servers (Ollama among them) also pass requests on to hosted models.
         if isLocal(base), name.hasSuffix("cloud") { throw OllamaClient.Failure.notLocal(name) }
         let sees = UserDefaults.standard.bool(forKey: "serverSees")
         return OllamaModel(name: prefix + name, size: 0, capabilities: sees ? ["completion", "vision"] : ["completion"])
+    }
+
+    /// The one chat model a local server lists. With several, the user picks: the first could be any of them.
+    static func only(_ ids: [String]) throws -> String {
+        let chat = ids.filter { id in
+            let id = id.lowercased()
+            return !id.hasSuffix("cloud") && !["embed", "s1-mini", "whisper", "rerank"].contains(where: id.contains)
+        }
+        guard let first = chat.first else { throw failure("Your AI server lists no chat models. Load one there, or enter a model name in Settings.") }
+        guard chat.count == 1 else { throw failure("Your AI server has \(chat.count) models. Enter the one to use in Settings, for example \(first).") }
+        return first
     }
 
     /// Ollama's /api/chat body as an OpenAI chat request. Private data is removed here, on the way out.
@@ -128,7 +139,7 @@ enum LocalServer {
         var out: [String: Any] = ["model": String(name.dropFirst(prefix.count)), "messages": messages, "stream": body["stream"] ?? false]
         if let limit = options["num_predict"] { out["max_tokens"] = limit }
         if let temperature = options["temperature"] { out["temperature"] = temperature }
-        if body["think"] as? Bool == false, isLocal(base) { out["chat_template_kwargs"] = ["enable_thinking": false] }
+        if isLocal(base) { out["chat_template_kwargs"] = ["enable_thinking": false] }
         var request = URLRequest(url: base.appendingPathComponent("chat/completions"), timeoutInterval: timeout)
         request.httpMethod = "POST"
         authorize(&request)
@@ -200,6 +211,52 @@ enum LocalServer {
             return (true, "Connected to \(model.name.dropFirst(prefix.count)) in \(Int(Date().timeIntervalSince(started) * 1000)) ms.")
         } catch { return (false, error.localizedDescription) }
     }
+
+    /// One reply as it arrives, whole or in pieces: notices errors, and joins what is spread over lines.
+    struct Reply {
+        private var thought = false, answered = false
+        private var calls: [Int: (name: String, arguments: String)] = [:]
+
+        /// The text in this piece, in Ollama's shape.
+        mutating func take(_ object: [String: Any], key: String) throws -> [String: Any]? {
+            if let error = object["error"], !(error is NSNull) {
+                var said = (error as? [String: Any])?["message"] as? String ?? error as? String ?? ""
+                if !key.isEmpty { said = said.replacingOccurrences(of: key, with: "[key]") }
+                throw failure("Your AI server stopped with an error." + (said.isEmpty ? "" : " " + said.prefix(200)))
+            }
+            let choice = (object["choices"] as? [[String: Any]])?.first
+            if let message = (choice?["message"] ?? choice?["delta"]) as? [String: Any] {
+                if let text = message["content"] as? String, !text.allSatisfy(\.isWhitespace) { answered = true }
+                for field in ["reasoning_content", "reasoning"] where (message[field] as? String)?.isEmpty == false { thought = true }
+                for (i, call) in (message["tool_calls"] as? [[String: Any]] ?? []).enumerated() {
+                    let function = call["function"] as? [String: Any], index = call["index"] as? Int ?? i
+                    var joined = calls[index] ?? ("", "")
+                    joined.name += function?["name"] as? String ?? ""
+                    joined.arguments += function?["arguments"] as? String ?? ""
+                    calls[index] = joined
+                }
+            }
+            return ollamaShape(object)
+        }
+
+        /// The tool calls in Ollama's shape once the reply is over, or what to say if there was no answer.
+        func finish() throws -> [[String: Any]] {
+            // Arguments arrive as JSON text; a call cut off halfway doesn't parse and must not run.
+            let whole = calls.sorted { $0.key < $1.key }.compactMap { _, call -> [String: Any]? in
+                let text = call.arguments.isEmpty ? "{}" : call.arguments
+                guard !call.name.isEmpty, let arguments = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
+                return ["function": ["name": call.name, "arguments": arguments]]
+            }
+            if whole.count < calls.count { throw failure("Your AI server's reply was cut off. Try again.") }
+            if thought, !answered, whole.isEmpty {
+                throw failure("Your AI model used up its reply thinking and never answered. Turn off thinking on your server, or pick another model.")
+            }
+            return whole
+        }
+    }
+
+    /// The key, to blank out of what a server says.
+    static var secret: String { key }
 
     /// A reply or streamed line in Ollama's shape, {"message": {"content": ...}}.
     static func ollamaShape(_ object: [String: Any]) -> [String: Any]? {

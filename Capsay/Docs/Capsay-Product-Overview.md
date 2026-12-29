@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 5.2.0** (build 94), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 5.2.1** (build 95), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -289,3 +289,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **5.1.6** | Adding to a cart presses the matching Add to cart button instead of getting stuck on a recent search. |
 | **5.1.7** | Desmos graphs integrals, and understands "the original function". |
 | **5.2.0** | Rewrite selected text by voice (grammar, tone, length, translation), translate pages, days until a date, and Save as PDF. |
+| **5.2.1** | Other AI server fixes: errors and thinking-only replies are explained, tool calls work, local servers warm up, and Capsay asks which model to use when several are listed. |

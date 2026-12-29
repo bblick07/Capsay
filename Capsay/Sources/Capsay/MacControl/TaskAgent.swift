@@ -846,7 +846,7 @@ final class TaskAgent {
         if model.thinks { body["think"] = false }
         let asked = Date()
         guard let request = try? OllamaClient.request("api/chat", body, timeout: 60),
-              let (data, _) = try? await OllamaClient.data(for: request) else { return [goal] }
+              let (data, _) = try? await OllamaClient.data(for: request) else { try Task.checkCancellation(); return [goal] }
         modelCalls += 1
         modelSeconds += Date().timeIntervalSince(asked)
         try Task.checkCancellation()

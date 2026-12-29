@@ -227,7 +227,7 @@ struct SettingsView: View {
                     Text("That address can't be used (online servers need https). Capsay is using Ollama.").font(.caption).foregroundStyle(.red)
                 }
                 SecureField("API key", text: $serverKey, prompt: Text("only if the server needs one"))
-                TextField("Model", text: $serverModel, prompt: Text("needed for an online server"))
+                TextField("Model", text: $serverModel, prompt: Text("needed if the server has several"))
                 Toggle("This model can read pictures", isOn: $serverSees)
                 HStack {
                     Button("Test Connection") {

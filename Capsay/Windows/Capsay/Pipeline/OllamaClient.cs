@@ -168,6 +168,7 @@ static class OllamaClient
     /// Names of the models currently in memory.
     public static async Task<List<string>> Running()
     {
+        if (LocalServer.Base != null) return []; // another server is in use: Ollama isn't asked
         try
         {
             using var cts = new CancellationTokenSource(3000);

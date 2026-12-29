@@ -49,12 +49,12 @@ static class ConversationEngine
     /// Loads the model while the user is still speaking. An empty message list only loads.
     public static async Task Warm(OllamaModel model)
     {
-        if (model.Name.StartsWith(LocalServer.Prefix)) return; // nothing to load, and a service may charge
+        if (model.Name.StartsWith(LocalServer.Prefix)) return; // servers refuse a request with no messages
         try { await OllamaClient.Post("api/chat", Body(model, [], false), TimeSpan.FromSeconds(60)); } catch { }
     }
 
     public static Task Reply(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token) =>
-        OllamaClient.Stream("api/chat", Body(model, Messages(LocalServer.Shareable(history, model.Name)), true), TimeSpan.FromSeconds(120), line =>
+        OllamaClient.Stream("api/chat", Body(model, Messages(history, LocalServer.HidesScreen(model.Name)), true), TimeSpan.FromSeconds(120), line =>
         {
             token.ThrowIfCancellationRequested();
             if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text) onText(text);
@@ -133,27 +133,29 @@ static class ConversationEngine
 
     /// The conversation without PC Control: a command and what it did are left out together.
     /// A small model shown its own action reports starts answering questions with them.
-    public static List<ChatMessage> Talk(List<ChatMessage> history)
+    /// `hidesPages` also leaves out answers read off the screen, with their questions.
+    public static List<ChatMessage> Talk(List<ChatMessage> history, bool hidesPages = false)
     {
+        bool Hidden(ChatMessage m) => m.IsError || (hidesPages && m.FromPage);
         var result = new List<ChatMessage>();
         for (int i = 0; i < history.Count; i++)
         {
             var m = history[i];
-            if (m.Role == ChatMessage.Roles.Action || m.IsError || m.Text.Length == 0) continue;
+            if (m.Role == ChatMessage.Roles.Action || Hidden(m) || m.Text.Length == 0) continue;
             if (m.Role == ChatMessage.Roles.User && i + 1 < history.Count
-                && (history[i + 1].Role != ChatMessage.Roles.Assistant || history[i + 1].IsError) && history[i + 1].Role != ChatMessage.Roles.User) continue;
+                && (history[i + 1].Role != ChatMessage.Roles.Assistant || Hidden(history[i + 1])) && history[i + 1].Role != ChatMessage.Roles.User) continue;
             result.Add(m);
         }
         return result;
     }
 
     /// System prompt plus as many recent turns as fit, oldest dropped first, starting on a user turn.
-    static JsonArray Messages(List<ChatMessage> history)
+    static JsonArray Messages(List<ChatMessage> history, bool hidesPages = false)
     {
         var budget = (ContextTokens - ReplyTokens - 150) * 3; // characters; about 3 per token, on the safe side
         var kept = new List<ChatMessage>();
         int used = 0;
-        foreach (var m in Enumerable.Reverse(Talk(history)))
+        foreach (var m in Enumerable.Reverse(Talk(history, hidesPages)))
         {
             used += m.Text.Length + 20;
             if (used > budget && kept.Count > 0) break;
@@ -204,7 +206,7 @@ static class ActionEngine
 
     public static async Task Warm(OllamaModel model)
     {
-        if (model.Name.StartsWith(LocalServer.Prefix)) return; // nothing to load, and a service may charge
+        if (model.Name.StartsWith(LocalServer.Prefix) && (LocalServer.Base is not { } address || !LocalServer.IsLocal(address))) return; // an online service may charge
         try { await OllamaClient.Post("api/chat", Body(model, Primer(), false, 1), TimeSpan.FromSeconds(90)); } catch { }
     }
 

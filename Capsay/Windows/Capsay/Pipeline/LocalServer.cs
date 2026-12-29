@@ -88,6 +88,7 @@ static class LocalServer
         {
             // An online service lists hundreds of models at different prices: never pick one for the user.
             if (!IsLocal(address)) throw new SayException("Enter a model name for your online AI server in Settings.");
+            int status; string said;
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -95,16 +96,28 @@ static class LocalServer
                 using var listing = new HttpRequestMessage(HttpMethod.Get, address + "/models");
                 Authorize(listing);
                 using var reply = await Http.SendAsync(listing, cts.Token);
-                var list = JsonNode.Parse(await reply.Content.ReadAsStringAsync(cts.Token));
-                name = list?["data"]?.AsArray().Select(m => m?["id"]?.GetValue<string>() ?? "")
-                    .FirstOrDefault(id => id.Length > 0 && !id.EndsWith("cloud") && !id.Contains("embed") && !id.Contains("s1-mini", StringComparison.OrdinalIgnoreCase)) ?? "";
+                (status, said) = ((int)reply.StatusCode, await reply.Content.ReadAsStringAsync(cts.Token));
             }
-            catch (Exception) when (!token.IsCancellationRequested) { }
-            if (name.Length == 0) throw new SayException("Your AI server isn't answering. Start it, or clear its address in Settings.");
+            catch (Exception) when (!token.IsCancellationRequested) { throw new SayException("Your AI server isn't answering. Start it, or clear its address in Settings."); }
+            if (status != 200) throw new SayException(Explain(status, said, Key));
+            List<string> ids = [];
+            try { ids = JsonNode.Parse(said)?["data"]?.AsArray().Select(m => m?["id"]?.GetValue<string>() ?? "").ToList() ?? []; } catch (Exception) { }
+            name = Only(ids);
         }
         // Some servers (Ollama among them) also pass requests on to hosted models.
         if (IsLocal(address) && name.EndsWith("cloud")) throw OllamaClient.NotLocal(name);
         return new OllamaModel(Prefix + name, 0, Settings.Shared.ServerSees ? ["completion", "vision"] : ["completion"]);
+    }
+
+    /// The one chat model a local server lists. With several, the user picks: the first could be any of them.
+    public static string Only(IEnumerable<string> ids)
+    {
+        string[] others = ["embed", "s1-mini", "whisper", "rerank"];
+        var chat = ids.Where(id => id.Length > 0 && !id.EndsWith("cloud", StringComparison.OrdinalIgnoreCase)
+            && !others.Any(o => id.Contains(o, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (chat.Count == 0) throw new SayException("Your AI server lists no chat models. Load one there, or enter a model name in Settings.");
+        if (chat.Count > 1) throw new SayException($"Your AI server has {chat.Count} models. Enter the one to use in Settings, for example {chat[0]}.");
+        return chat[0];
     }
 
     public static bool Handles(JsonObject body) => body["model"]?.GetValue<string>().StartsWith(Prefix) == true;
@@ -137,11 +150,63 @@ static class LocalServer
         };
         if (body["options"]?["num_predict"] is { } limit) result["max_tokens"] = limit.DeepClone();
         if (body["options"]?["temperature"] is { } temperature) result["temperature"] = temperature.DeepClone();
-        if (body["think"]?.GetValue<bool>() == false && IsLocal(address)) result["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+        if (IsLocal(address)) result["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
         var request = new HttpRequestMessage(HttpMethod.Post, address + "/chat/completions")
         { Content = new StringContent(result.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
         Authorize(request);
         return request;
+    }
+
+    /// One reply as it arrives, whole or in pieces: notices errors, and joins what is spread over lines.
+    public sealed class Reply(string key)
+    {
+        bool thought, answered;
+        readonly SortedDictionary<int, (string Name, string Arguments)> calls = [];
+
+        /// The text in this piece, in Ollama's shape.
+        public JsonObject? Take(string json)
+        {
+            JsonObject? node;
+            try { node = JsonNode.Parse(json) as JsonObject; } catch (JsonException) { return null; }
+            if (node?["error"] is { } error)
+            {
+                var said = Text((error as JsonObject)?["message"]) ?? Text(error) ?? "";
+                if (key.Length > 0) said = said.Replace(key, "[key]");
+                throw new SayException("Your AI server stopped with an error." + (said.Length == 0 ? "" : " " + (said.Length > 200 ? said[..200] : said)));
+            }
+            var choice = (node?["choices"] as JsonArray)?.FirstOrDefault() as JsonObject;
+            if ((choice?["message"] ?? choice?["delta"]) is not JsonObject message) return null;
+            if (!string.IsNullOrWhiteSpace(Text(message["content"]))) answered = true;
+            if (Text(message["reasoning_content"]) is { Length: > 0 } || Text(message["reasoning"]) is { Length: > 0 }) thought = true;
+            var i = 0;
+            foreach (var call in message["tool_calls"] as JsonArray ?? [])
+            {
+                var index = call?["index"] is JsonValue v && v.TryGetValue<int>(out var n) ? n : i;
+                var joined = calls.GetValueOrDefault(index, ("", ""));
+                calls[index] = (joined.Item1 + Text(call?["function"]?["name"]), joined.Item2 + Text(call?["function"]?["arguments"]));
+                i++;
+            }
+            return OllamaShape(json);
+        }
+
+        /// The tool calls in Ollama's shape once the reply is over, or what to say if there was no answer.
+        public JsonArray Finish()
+        {
+            var whole = new JsonArray();
+            foreach (var (name, arguments) in calls.Values)
+            {
+                // Arguments arrive as JSON text; a call cut off halfway doesn't parse and must not run.
+                JsonObject? parsed = null;
+                try { parsed = JsonNode.Parse(arguments.Length == 0 ? "{}" : arguments) as JsonObject; } catch (JsonException) { }
+                if (name.Length == 0 || parsed == null) throw new SayException("Your AI server's reply was cut off. Try again.");
+                whole.Add(new JsonObject { ["function"] = new JsonObject { ["name"] = name, ["arguments"] = parsed } });
+            }
+            if (thought && !answered && whole.Count == 0)
+                throw new SayException("Your AI model used up its reply thinking and never answered. Turn off thinking on your server, or pick another model.");
+            return whole;
+        }
+
+        static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
     }
 
     /// A reply or streamed line in Ollama's shape, {"message": {"content": ...}}.
@@ -218,17 +283,21 @@ static class LocalServer
     public static async Task<string> Post(JsonObject body, CancellationToken token)
     {
         using var response = await Open(body, token);
-        return OllamaShape(await response.Content.ReadAsStringAsync(token))?.ToJsonString()
-            ?? throw new SayException("Your AI server sent a reply Capsay can't read.");
+        var whole = new Reply(Key);
+        var shaped = whole.Take(await response.Content.ReadAsStringAsync(token)) ?? throw new SayException("Your AI server sent a reply Capsay can't read.");
+        if (whole.Finish() is { Count: > 0 } calls) shaped["message"]!["tool_calls"] = calls;
+        return shaped.ToJsonString();
     }
 
     public static async Task Stream(JsonObject body, Func<JsonNode, Task> onLine, CancellationToken token)
     {
         using var response = await Open(body, token);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
+        var whole = new Reply(Key);
         // Server-sent events: "data: {...}", then "data: [DONE]".
         while (await reader.ReadLineAsync(token) is { } line)
-            if (line.StartsWith("data:") && OllamaShape(line[5..].Trim()) is { } shaped) await onLine(shaped);
+            if (line.StartsWith("data:") && whole.Take(line[5..].Trim()) is { } shaped) await onLine(shaped);
+        if (whole.Finish() is { Count: > 0 } calls) await onLine(new JsonObject { ["message"] = new JsonObject { ["content"] = "", ["tool_calls"] = calls } });
     }
 
     /// A tiny text-only request: no screen, no memories.
@@ -244,7 +313,8 @@ static class LocalServer
                 ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "Reply with OK." }),
             };
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            await Post(body, cts.Token);
+            using var response = await Open(body, cts.Token);
+            if (OllamaShape(await response.Content.ReadAsStringAsync(cts.Token)) == null) return (false, "That address answered, but not like an OpenAI-compatible server.");
             return (true, $"Connected to {model.Name[Prefix.Length..]} in {watch.ElapsedMilliseconds} ms.");
         }
         catch (OperationCanceledException) { return (false, "Your AI server took too long to answer."); }

@@ -59,7 +59,7 @@ enum ActionEngine {
     private static let primed = primer + [["role": "assistant", "content": "Ready."]]
 
     static func warm(_ model: OllamaModel) async {
-        if model.name.hasPrefix(LocalServer.prefix) { return } // nothing to load, and a service may charge
+        if model.name.hasPrefix(LocalServer.prefix), LocalServer.base.map(LocalServer.isLocal) != true { return } // an online service may charge
         guard let request = try? OllamaClient.request("api/chat", body(model, messages: primer, stream: false, tokens: 1), timeout: 90) else { return }
         _ = try? await OllamaClient.data(for: request)
     }
