@@ -93,7 +93,8 @@ enum OllamaClient {
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Tools become part of the prompt: in a different order each time, Ollama would read it all again.
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: body["tools"] == nil ? [] : .sortedKeys)
         Recorder.save(path, body: request.httpBody)
         return request
     }

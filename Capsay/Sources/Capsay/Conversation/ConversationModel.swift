@@ -422,7 +422,12 @@ final class ConversationModel: ObservableObject {
         if command { return try await answer(.act) }
         // A plain question goes to the model that answers: it sees what was looked up (the weather
         // just read out), which the acting model never does, and it cannot act by mistake.
-        if Self.isQuestion(text) { return try await answer(.ask) }
+        // Performance answers in words or looks for itself: without its tools it made up "what did I
+        // download this week". A follow-up on something just looked up still goes to the one that saw it.
+        if Self.isQuestion(text) {
+            let looksItUp = ActionEngine.performing && messages.dropLast().last(where: { $0.role != .user })?.fromPage != true
+            return try await answer(looksItUp ? .act : .ask)
+        }
         // Already in memory, and the better of the two: no reason to swap it out for a question.
         // Gemma E4B answers questions with the action model anyway; going through it keeps its checkpoint.
         let act = ModelTier.current.oneModel ? true : await warmActionModel() != nil
@@ -696,6 +701,14 @@ final class ConversationModel: ObservableObject {
             if bubble == nil, whole.contains("\"read_screen\""), let asked = history.last(where: { $0.role == .user })?.text {
                 return try await readPage(asked)
             }
+            if bubble == nil, let search = FileFinder(reply: whole) {
+                status = .acting
+                let reply = await direct.find(search)
+                try Task.checkCancellation()
+                if reply.isAction { messages.append(ChatMessage(role: .action, text: reply.text)); if speakReplies { speaker.add(polite(reply.text) + ".\n") } }
+                else { say(reply.text, data: reply.data) }
+                return
+            }
             // A job of many steps, or one that needs to look between steps, runs as a task.
             if bubble == nil, let goal = Self.taskGoal(whole) ?? (Self.tooManySteps(whole) ? history.last(where: { $0.role == .user })?.text : nil) {
                 return try await runTask(goal)
@@ -797,6 +810,7 @@ final class ConversationModel: ObservableObject {
         overlay.onResume = { [weak self] in self?.resumeTask() }
         overlay.onStop = { [weak self] in self?.stopTask("Stopped.") }
         agent.onStep = { caption, rect in overlay.step(caption, rect: rect) }
+        agent.onProgress = { overlay.progress = TaskOverlay.progress(part: $0, parts: $1, step: $2) }
         agent.onNeedsPerson = { [weak self] why in
             self?.pauseTask(why)
             TaskOverlay.shared.hint = why // the panel is hidden during a task, so say it on the bar
@@ -812,6 +826,7 @@ final class ConversationModel: ObservableObject {
         let app = front?.processIdentifier == getpid() ? AppWatcher.forReading : front
         overlay.show(on: app.flatMap { AXScanner.window($0.processIdentifier) }.map(AXScanner.frame))
         watchMouse()
+        overlay.goal = goal.prefix(1).uppercased() + goal.dropFirst()
         executor.taskGoal = goal
         defer {
             stopWatchingMouse()

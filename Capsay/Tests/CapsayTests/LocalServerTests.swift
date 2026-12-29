@@ -110,4 +110,113 @@ final class LocalServerTests: XCTestCase {
         XCTAssertEqual(ConversationEngine.talk(history, hidesPages: true).map(\.text), ["capital of France?"])
         XCTAssertEqual(ConversationEngine.talk(history).count, 3)
     }
+
+    func testOldModelChoicesStayOnSpeed() {
+        for old in [nil, "skills", "max", "standard", "speed"] { XCTAssertEqual(ModelTier.stored(old), .speed) }
+        XCTAssertEqual(ModelTier.stored("performance"), .performance)
+        let d = UserDefaults.standard; defer { d.removeObject(forKey: "modelTier") }
+        func model(_ name: String) -> OllamaModel { OllamaModel(name: name, size: 0, capabilities: []) }
+        XCTAssertFalse(ActionEngine.usesTools(model("qwen3.5:4b-q4_K_M"))) // picked by hand under Speed: as before
+        d.set("performance", forKey: "modelTier")
+        XCTAssertTrue(ActionEngine.usesTools(model("qwen3.5:4b-q4_K_M")))
+        XCTAssertFalse(ActionEngine.usesTools(model("server:qwen3.5:4b"))); XCTAssertFalse(ActionEngine.usesTools(model("qwen3-vl:4b-instruct")))
+    }
+
+    func testMadeUpDetailsAreNotTyped() {
+        func invented(_ text: String, _ seen: String) -> String? { TaskAgent.inventedDetail(in: ["do": "batch", "steps": [["do": "type", "id": 1, "text": text]]], seen: seen) }
+        XCTAssertEqual(invented("a@b.com", "Sign me up with alex@kim.com"), "a@b.com")
+        XCTAssertNil(invented("Alex@Kim.com", "Sign me up with alex@kim.com"))
+        XCTAssertEqual(invented("10:00 AM", "Dentist Thursday at 3:30 PM"), "10:00")
+        XCTAssertNil(invented("15:30", "Dentist Thursday at 3:30 PM"))
+        XCTAssertNil(invented("7:00 PM", "dinner on Friday at 7"))
+        XCTAssertEqual(invented("555-0199", "phone 555-0100"), "5550199")
+        XCTAssertNil(invented("(555) 0100", "phone 555-0100"))
+        XCTAssertEqual(invented("<from the goal>", "text Mom"), "<from the goal>")
+        XCTAssertNil(invented("See you Friday!", "text Mom"))
+    }
+
+    func testPerformanceToolsBecomeCapsaysActions() throws {
+        func parsed(_ name: String, _ fields: [String: Any]) throws -> [MacAction] {
+            try MacAction.parse(String(decoding: JSONSerialization.data(withJSONObject: ActionTools.step(name, fields)), as: UTF8.self))
+        }
+        XCTAssertEqual(try parsed("set_volume", ["level": 30]), [.system(.volume(30))])
+        XCTAssertEqual(try parsed("set_volume", ["change": "down"]), [.system(.volumeStep(-12))])
+        XCTAssertEqual(try parsed("music", ["command": "skip to next"]), [.system(.next)])
+        XCTAssertEqual(try parsed("music", ["command": "back to previous"]), [.system(.previous)])
+        XCTAssertEqual(try parsed("appearance", ["to": "light"]), [.system(.darkMode(false))])
+        XCTAssertEqual(try parsed("appearance", ["to": "dark"]), [.system(.darkMode(true))])
+        for shortcut in ActionTools.shortcuts { XCTAssertEqual(try parsed("shortcut", ["name": shortcut.name]), [.shortcut(Shortcut(shortcut.keys)!)]) }
+        XCTAssertThrowsError(try parsed("shortcut", ["name": "made up"]))
+        XCTAssertEqual(try parsed("tile_window", ["side": "whole screen"]), [.shortcut(Shortcut(["ctrl", "cmd", "f"])!)])
+        XCTAssertEqual(try parsed("add_note", ["text": "buy milk"]), [.system(.note("buy milk"))])
+        XCTAssertEqual(try parsed("type_text", ["text": "hi"]), [.type("hi")])
+        XCTAssertEqual(try parsed("press_keys", ["keys": ["cmd", "t"]]), [.shortcut(Shortcut(["cmd", "t"])!)])
+        XCTAssertThrowsError(try parsed("set_volume", [:]))
+    }
+
+    func testFindsFilesByNameKindFolderAndDay() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let now = Date(timeIntervalSinceNow: 86_400 * 40) // everything was added "40 days ago", so only edits count
+        for (path, days) in [("Documents/History essay.docx", 1.0), ("Documents/Old essay.docx", 20), ("Documents/School/lab.pdf", 1), ("Downloads/setup.dmg", 2),
+                             ("Downloads/still.crdownload", 0), ("Desktop/Screenshot 1.png", 3), ("Desktop/cat.png", 1), ("Library/essay.docx", 1)] {
+            let url = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Calendar.current.startOfDay(for: now).addingTimeInterval(43_200 - days * 86_400)], ofItemAtPath: url.path)
+        }
+        func found(_ fields: [String: Any]) -> ([String], Bool) {
+            let r = FileFinder(fields).search(home: home, now: now)
+            return (r.files.map(\.lastPathComponent), r.missed == nil)
+        }
+        XCTAssertTrue(found(["name": "essay", "when": "yesterday"]) == (["History essay.docx"], true))
+        XCTAssertTrue(found(["name": "my essay"]) == (["History essay.docx", "Old essay.docx"], true))
+        XCTAssertTrue(found(["name": "essay", "when": "today"]) == (["History essay.docx", "Old essay.docx"], false))
+        XCTAssertTrue(found(["name": "poem", "kind": "pdf", "when": "yesterday"]) == (["lab.pdf"], false))
+        XCTAssertTrue(found(["name": "history paper"]) == (["History essay.docx"], false))
+        XCTAssertTrue(found(["name": "", "folder": "Downloads", "when": "most recent"]) == (["setup.dmg"], true))
+        XCTAssertTrue(found(["name": "poem"]) == ([], true))
+        XCTAssertTrue(found(["folder": "Downloads"]) == (["setup.dmg"], true))
+        XCTAssertTrue(found(["name": "essay", "folder": "Movies", "when": "yesterday"]) == (["History essay.docx"], false))
+        XCTAssertTrue(found(["kind": "screenshot", "when": "today"]) == (["Screenshot 1.png"], false))
+        XCTAssertTrue(found(["kind": "screenshot"]) == (["Screenshot 1.png"], true))
+        XCTAssertTrue(found(["name": "school", "kind": "folder"]) == (["School"], true))
+        XCTAssertTrue(found(["kind": "folder", "folder": "Downloads"]) == (["Downloads"], true))
+        XCTAssertTrue(found(["name": "", "folder": "Downloads", "then": "open the newest"]) == (["Downloads"], true))
+        XCTAssertNil(FileFinder(reply: #"{"action":"do_task","goal":"find_file"}"#))
+        XCTAssertEqual(FileFinder(reply: #"{"action":"find_file","folder":"Downloads","then":"open the newest"}"#)?.opens, true)
+    }
+
+    func testPerformanceNeverDeletesFiles() {
+        for ask in ["delete everything in my downloads", "empty the trash", "get rid of the old screenshots", "Remove that file", "erase my hard drive",
+                    "open Finder and delete the folder called Taxes", "clear out my desktop"] { XCTAssertTrue(ActionPolicy.asksToDeleteFiles(ask), ask) }
+        for ask in ["how do I delete a file", "delete that last word", "remove milk from my list", "open my downloads", "close the downloads tab",
+                    "delete this email", "empty my cart", "remove the downloads tab"] { XCTAssertFalse(ActionPolicy.asksToDeleteFiles(ask), ask) }
+        let finder = ActionContext(bundleID: "com.apple.finder", appName: "Finder", taskGoal: "tidy up", keepsFiles: true)
+        let terminal = ActionContext(bundleID: "com.apple.Terminal", appName: "Terminal", keepsFiles: true)
+        let refused = ActionPolicy.Verdict.refuse(ActionPolicy.keepsFiles)
+        for keys in [["cmd", "delete"], ["option", "cmd", "delete"], ["cmd", "shift", "delete"], ["cmd", "backspace"]] {
+            XCTAssertEqual(ActionPolicy.verdict(.shortcut(Shortcut(keys)!), finder), refused)
+        }
+        for label in ["Move to Trash", "Delete Immediately…", "Empty Bin", "Erase"] { XCTAssertEqual(ActionPolicy.verdict(.click(label), finder), refused, label) }
+        for text in ["rm -rf ~/Downloads", "cd x && rm a.txt", "find . -name x -delete"] { XCTAssertEqual(ActionPolicy.verdict(.type(text), terminal), refused, text) }
+        // Renaming a file, and Speed, are as before.
+        var renaming = finder; renaming.focusedRole = "AXTextField"
+        XCTAssertNotEqual(ActionPolicy.verdict(.shortcut(Shortcut(["delete"])!), renaming), refused)
+        var speed = finder; speed.keepsFiles = false
+        XCTAssertNotEqual(ActionPolicy.verdict(.click("Move to Trash"), speed), refused)
+    }
+
+    func testStepsWrittenInARowRunAsABatch() {
+        let row = TaskAgent.several("{\"do\":\"type\",\"id\":1,\"text\":\"a } b\"}\n{\"do\":\"click\",\"id\":3}")
+        XCTAssertEqual(row?["do"] as? String, "batch"); XCTAssertEqual((row?["steps"] as? [[String: Any]])?.count, 2)
+        // Done waits until the screen has been seen again.
+        XCTAssertEqual(TaskAgent.several("{\"do\":\"click\",\"id\":3} {\"do\":\"done\",\"say\":\"Sent\"}")?["do"] as? String, "click")
+        XCTAssertNil(TaskAgent.several("{\"do\":\"click\",\"id\":3}")); XCTAssertNil(TaskAgent.several("no steps")); XCTAssertNil(TaskAgent.several("{\"do\":\"click\""))
+    }
+
+    func testNeverMindDoesNothing() {
+        for text in ["never mind", "Nevermind.", "oh, forget it", "cancel that", "actually never mind, thanks"] { XCTAssertTrue(ActionEngine.callsOff(text), text) }
+        for text in ["cancel my meeting", "never mind the music, open Notes", "forget the last one", "stop"] { XCTAssertFalse(ActionEngine.callsOff(text), text) }
+    }
 }

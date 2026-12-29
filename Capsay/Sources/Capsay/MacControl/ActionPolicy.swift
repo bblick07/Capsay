@@ -9,6 +9,7 @@ struct ActionContext: Equatable, Sendable {
     var focusedIsSecure = false    // password field or secure keyboard entry
     var elementText = ""           // every label of the element about to be clicked
     var taskGoal: String?          // set while a task runs: the job the person asked for
+    var keepsFiles = false         // Performance: files are never deleted, not even after asking
 }
 
 /// Decides which steps run at once. Plain code on purpose: the language model has
@@ -51,7 +52,32 @@ enum ActionPolicy {
         return s
     }()
 
+    static let keepsFiles = "I don't delete files, so I left them alone. You can do that in Finder."
+
+    /// A request to delete files, whatever the model makes of it. Questions about deleting aren't one.
+    static func asksToDeleteFiles(_ text: String) -> Bool {
+        guard text.range(of: #"(?i)^\W*(?:how|why|what|when|where|who|did|does|is|are|should)\b"#, options: .regularExpression) == nil else { return false }
+        return text.range(of: #"(?i)\b(?:delete|erase|trash|wipe|shred|remove|get rid of|clear out|empty|throw (?:away|out))\b.{0,60}\b(?:files?|folders?|downloads|desktop|documents|trash|recycle bin|disk|(?:hard )?drive|screenshots?|pdfs?|photos?|pictures|mac|computer)\b(?! (?:tab|window|link|column|row|button))"#, options: .regularExpression) != nil
+    }
+
+    /// Every way a step could delete a file: the shortcut, a button or menu item, or a typed command.
+    static func deletesFiles(_ action: MacAction, _ c: ActionContext) -> Bool {
+        let files = ["com.apple.finder", "com.apple.Photos", "com.apple.DiskUtility"].contains(c.bundleID)
+        switch action {
+        case .shortcut(let shortcut):
+            return files && shortcut.key == "delete" && !isTextRole(c.focusedRole)
+        case .click(let label):
+            return files && (label + " " + c.elementText).range(of: #"(?i)\b(?:delete|trash|bin|erase|empty)\b"#, options: .regularExpression) != nil
+        case .type(let text):
+            return terminals.contains(c.bundleID) || isEditor(c)
+                ? text.range(of: #"(?i)(?:^|[\s;&|(])(?:rm|rmdir|unlink|srm|shred|trash|dd)\s|-delete\b|\bdiskutil\b.*\berase|\bdelete\b.*\b(?:file|folder|item)"#, options: .regularExpression) != nil
+                : false
+        default: return false
+        }
+    }
+
     static func verdict(_ action: MacAction, _ c: ActionContext) -> Verdict {
+        if c.keepsFiles, deletesFiles(action, c) { return .refuse(keepsFiles) }
         switch action {
         case .openApp, .browse:
             return .run

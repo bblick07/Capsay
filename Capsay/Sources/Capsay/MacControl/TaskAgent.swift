@@ -103,6 +103,9 @@ final class TaskAgent {
 
     /// What the overlay should show before a step runs: where, and in words.
     var onStep: (_ caption: String, _ target: CGRect?) -> Void = { _, _ in }
+    /// Which part of the job this is, and which step since it began. How many steps are left isn't known.
+    var onProgress: (_ part: Int, _ parts: Int, _ step: Int) -> Void = { _, _, _ in }
+    private var stepNumber = 0
     /// Each finished step, for the chat.
     var onDone: (_ text: String, _ failed: Bool) -> Void = { _, _ in }
 
@@ -147,6 +150,7 @@ final class TaskAgent {
     /// Returns what to tell the person at the end.
     func run(_ goal: String) async throws -> String {
         whole = goal
+        if tuned, ActionPolicy.asksToDeleteFiles(goal) { return ActionPolicy.keepsFiles }
         // A task that names a site starts on that site, opened directly: left to the model, it
         // clicked around the browser's start page instead (Opera's Speed Dial).
         if world == nil, scriptedReplies == nil, let url = Self.site(in: goal) {
@@ -176,7 +180,7 @@ final class TaskAgent {
         var last = "Done."
         for (i, part) in parts.enumerated() {
             partIndex = i
-            if parts.count > 1 { onStep("Part \(i + 1) of \(parts.count): \(part)", nil) }
+            if parts.count > 1 { onProgress(i + 1, parts.count, stepNumber); onStep(part, nil) }
             // "In Messages, text Mom ...": start the part in that app rather than leave it to the model.
             if parts.count > 1, let app = Self.partApp(part) { try await switchTo(app) }
             switch try await runPart(part) {
@@ -189,6 +193,13 @@ final class TaskAgent {
         }
         return last
     }
+
+    /// Performance has its own instructions; every other model keeps the ones it was tested with.
+    private var tuned: Bool { ActionEngine.usesTools(model) }
+    private var prompt: String { tuned ? Self.tunedPrompt : Self.prompt }
+
+    /// Everything the screens have shown in this job, to check typed details against.
+    private var seen = ""
 
     private func runPart(_ goal: String) async throws -> Outcome {
         var failuresInARow = 0
@@ -222,6 +233,7 @@ final class TaskAgent {
                 screen = await look()
             }
             if screen.saysAddedToCart { addedToCart = true }
+            seen = String((seen + "\n" + screen.text + "\n" + screen.controls.map { $0.labels[0] + " " + ($0.value ?? "") }.joined(separator: "\n")).suffix(20_000))
             if screen.picture != nil { timing["picture"] = 1 }
             if screen.recognized { timing["text_recognition"] = 1 }
             onStep(screen.picture == nil ? "Thinking" : "Looking at the screen", nil)
@@ -239,7 +251,7 @@ final class TaskAgent {
             timing["llm_ms"] = Date().timeIntervalSince(asked) * 1000
             timing.merge(lastStats) { $1 }
             try await waitIfPaused()
-            guard let step = Self.parse(reply) else {
+            guard let step = (tuned ? Self.several(reply) : nil) ?? Self.parse(reply) else {
                 failuresInARow += 1
                 steps.append(Step(text: "Replied with something that wasn't a step; reply with one JSON object", failed: true))
                 if failuresInARow >= 3 { return .stopped("I got stuck and stopped.") }
@@ -313,6 +325,14 @@ final class TaskAgent {
                 continue
             }
 
+            // Nothing made up goes into a field: an email, time or number has to come from the goal or a screen.
+            if tuned, let invented = Self.inventedDetail(in: step, seen: whole + "\n" + seen + "\n" + steps.map(\.text).joined(separator: "\n")) {
+                blocked += 1
+                if blocked >= 3 { return .stopped("I stopped because I couldn't find the right details to type in.") }
+                steps.append(Step(text: "Not typed: \u{201C}\(invented)\u{201D} is not in the goal or on any screen so far. Use the real one, or reply done and say what is missing.", failed: true))
+                continue
+            }
+
             if kind == "batch" {
                 do {
                     let batch = try TaskBatch.parse(step)
@@ -326,6 +346,7 @@ final class TaskAgent {
                         lastAction = ""
                         failuresInARow += 1
                         lastFailed = true
+                        if problem!.contains(ActionPolicy.keepsFiles) { return .stopped(ActionPolicy.keepsFiles) }
                         if failuresInARow >= 3 { return .stopped("I couldn't get past that, so I stopped. \(problem!)") }
                     }
                 } catch let error as TaskBatch.Failure {
@@ -363,6 +384,7 @@ final class TaskAgent {
                 switch error {
                 case .cancelled: return .stopped("Okay, I stopped there.")
                 case .moved, .permission: throw error
+                case .refused(ActionPolicy.keepsFiles): return .stopped(ActionPolicy.keepsFiles)
                 default: break
                 }
                 failuresInARow += 1
@@ -585,7 +607,7 @@ final class TaskAgent {
         // An ongoing conversation: each step only adds what happened and the new screen at the end.
         // Ollama reuses its saved copy of a prompt only when the new one extends it; rebuilding the
         // prompt each step (steps listed near the top) re-read all of it, about 2.5 s on this Mac.
-        let system = sees ? Self.prompt + Self.seeing : Self.prompt
+        let system = sees ? prompt + Self.seeing : prompt
         let tooLong = conversation.reduce(0) { $0 + (($1["content"] as? String)?.count ?? 0) } > 15_000 // about 4,000 tokens
         var lines: [String] = []
         if conversation.isEmpty || conversationPart != partIndex || tooLong || conversation.first?["content"] as? String != system {
@@ -602,7 +624,7 @@ final class TaskAgent {
             if !steps.isEmpty {
                 lines.append("Steps so far:")
                 for (i, step) in steps.suffix(6).enumerated() {
-                    lines.append("\(i + 1). " + (step.text.count > 120 ? step.text.prefix(117) + "..." : step.text))
+                    lines.append("\(i + 1). " + (step.text.count > (tuned ? 400 : 120) ? step.text.prefix(tuned ? 397 : 117) + "..." : step.text))
                 }
                 lines.append("")
             }
@@ -695,6 +717,29 @@ final class TaskAgent {
         // A picture in the history would be sent again with every step: start over next time instead.
         if screen.picture != nil { conversation = [] }
         return reply
+    }
+
+    /// Qwen 3.5 often writes the steps of a batch one after another instead of inside one. They are
+    /// the same steps, so they run as a batch. Nil when the reply is one step, or anything else.
+    nonisolated static func several(_ reply: String) -> [String: Any]? {
+        var steps: [[String: Any]] = [], start: String.Index?, depth = 0, quoted = false, escaped = false
+        for i in reply.indices {
+            let c = reply[i]
+            if quoted {
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { quoted = false }
+            } else if c == "\"", depth > 0 { quoted = true
+            } else if c == "{" { if depth == 0 { start = i }; depth += 1
+            } else if c == "}", depth > 0 {
+                depth -= 1
+                guard depth == 0, let from = start else { continue }
+                guard let step = parse(String(reply[from...i])) else { return nil }
+                steps.append(step)
+            }
+        }
+        guard depth == 0, steps.count > 1 else { return nil }
+        // Steps up to the first that needs a look at the screen (done, look, another batch) go now.
+        let run = Array(steps.prefix { TaskBatch.allowed.contains($0["do"] as? String ?? "") }.prefix(TaskBatch.maxSteps))
+        return run.isEmpty ? steps[0] : run.count == 1 ? run[0] : ["do": "batch", "steps": run]
     }
 
     nonisolated static func parse(_ reply: String) -> [String: Any]? {
@@ -838,10 +883,10 @@ final class TaskAgent {
         onStep("Planning", nil)
         let messages: [[String: Any]] = [
             // The same system prompt as the steps, so Ollama's saved copy of it carries into the first step.
-            ["role": "system", "content": sees ? Self.prompt + Self.seeing : Self.prompt],
+            ["role": "system", "content": sees ? prompt + Self.seeing : prompt],
             ["role": "user", "content": Self.planPrompt + "\n\nGoal: " + goal],
         ]
-        var body: [String: Any] = ["model": model.name, "messages": messages, "stream": false, "keep_alive": "5m",
+        var body: [String: Any] = ["model": model.name, "messages": messages, "stream": false, "keep_alive": ActionEngine.keepAlive,
                                    "options": ["num_ctx": contextTokens, "num_predict": 200, "temperature": 0]]
         if model.thinks { body["think"] = false }
         let asked = Date()
@@ -877,6 +922,32 @@ final class TaskAgent {
     """#
 
     // MARK: Guards
+
+    /// An email address, a time or a long number about to be typed that nobody gave: small models fill
+    /// a gap with one from an example or thin air. Dates are left alone, since "Friday" may become one.
+    nonisolated static func inventedDetail(in step: [String: Any], seen: String) -> String? {
+        let typed = ([step] + (step["steps"] as? [[String: Any]] ?? [])).filter { $0["do"] as? String == "type" }.compactMap { $0["text"] as? String }
+        let known = seen.lowercased(), digits = known.filter(\.isNumber)
+        func found(_ pattern: String, in text: String) -> [String] {
+            var from = text.startIndex, all: [String] = []
+            while let r = text.range(of: pattern, options: .regularExpression, range: from..<text.endIndex) { all.append(String(text[r])); from = r.upperBound }
+            return all
+        }
+        for text in typed.map({ $0.lowercased() }) {
+            // A placeholder copied from the instructions.
+            if text.range(of: #"^\s*(?:\.{3}|…|<[^<>]*>|\[[^\[\]]*\])\s*$"#, options: .regularExpression) != nil, !known.contains(text) || text.contains("...") { return text }
+            for email in found(#"[^\s@,;:]+@[^\s@,;]+"#, in: text) where !known.contains(email) { return email }
+            for time in found(#"\b\d{1,2}:\d{2}\b"#, in: text) {
+                let parts = time.split(separator: ":"), hour = Int(parts[0]) ?? 0, minutes = parts[1]
+                let hours = Set([hour, hour > 12 ? hour - 12 : hour + 12, hour])
+                let known = hours.contains { h in known.range(of: "\\b0?\(h):\(minutes)\\b", options: .regularExpression) != nil
+                    || minutes == "00" && known.range(of: "\\b0?\(h)\\b", options: .regularExpression) != nil }
+                if !known { return time }
+            }
+            for number in found(#"\d[\d\-() ]{1,}\d"#, in: text).map({ $0.filter(\.isNumber) }) where number.count > 4 && !digits.contains(number) { return number }
+        }
+        return nil
+    }
 
     /// "Done, it worked" right after a step that failed: nothing on screen showed that.
     nonisolated static func claimsSuccessAfterFailure(lastFailed: Bool, say: String) -> Bool {
@@ -995,6 +1066,8 @@ final class TaskAgent {
     // MARK: Doing
 
     private func perform(_ step: [String: Any], on screen: Screen) async throws -> String {
+        stepNumber += 1
+        onProgress(partIndex + 1, parts.count, stepNumber)
         if let world {
             let kind = step["do"] as? String ?? ""
             var resolved = step
@@ -1221,6 +1294,32 @@ final class TaskAgent {
     - Never buy, pay, send, delete or check out unless the goal says to. Never type passwords.
     - Human checks ("I am human", CAPTCHA): reply done saying the user must complete it.
     - Reply done as soon as the steps or screen show the goal is reached. Done ends the task; never use it for progress.
+    """#
+
+    /// For Performance. Qwen 3.5 typed the sample email from the prompt above into a real form, so the
+    /// examples here hold no values it could copy, and the rules say where a value must come from.
+    static let tunedPrompt = #"""
+    You work a Mac for the user, one reply at a time, until their goal is reached. Each turn shows what happened and the screen: the app in front, numbered controls, some text.
+    Reply with ONE JSON object only, one of:
+    {"do":"click","id":N}
+    {"do":"type","id":N,"text":"..."}  types into field N, no click needed first. Add "enter":true to press Return after.
+    {"do":"batch","steps":[...]}  up to 6 of the steps above at once, best for filling in a form
+    {"do":"key","keys":["cmd","s"]}
+    {"do":"scroll","direction":"down"}
+    {"do":"open_app","app":"..."}
+    {"do":"open_url","url":"https://..."}
+    {"do":"search","query":"..."}
+    {"do":"wait"}  when something is still loading or a button isn't ready
+    {"do":"done","say":"one short spoken sentence on the result"}
+    Rules:
+    - Every name, email, time and number you type comes from the goal, the steps so far or the screen. If one is missing, look for it; if you can't find it, reply done and say what is missing.
+    - Read each control's name before using its number: a person goes in To, the words of a message go in Message.
+    - Use only numbers listed now; they change when the screen does. If what you need isn't listed, scroll.
+    - Match the goal exactly: "AA" is not "AAA"; "cheapest" means compare the prices.
+    - If a step fails, wait and try once more, then try another way.
+    - Never buy, pay, send, delete or check out unless the goal says to. Never type passwords.
+    - Human checks ("I am human", CAPTCHA): reply done saying the user must do it.
+    - Reply done once the screen shows the goal is reached, not before, and say only what you saw happen.
     """#
 
     static let seeing = #"""

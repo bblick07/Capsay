@@ -24,7 +24,7 @@ enum ConversationEngine {
 
     static let defaultModel = "gemma3:1b"
     static let maxAutomaticSize: Int64 = 900_000_000
-    private static let keepAlive = "5m"
+    private static var keepAlive: String { ActionEngine.keepAlive }
     /// In Gemma E4B, questions go to the action model, so they must ask for the same size or Ollama reloads it.
     private static var contextTokens: Int { ModelTier.current.oneModel ? ActionEngine.contextTokens : 4096 }
     private static let replyTokens = 1024

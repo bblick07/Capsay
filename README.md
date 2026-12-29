@@ -49,7 +49,8 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 - 🧩 **Your choice of model.** Pick any model you've downloaded in Ollama, with a suggestion for your computer's memory or graphics card.
 - 🖥️ **Voice commands.** "Open Spotify", "turn the volume down", "set a timer for 10 minutes", "dark mode on".
 - ✏️ **Rewrite what you wrote.** Select text and say "fix the grammar", "make this sound more professional", "make that shorter" or "translate this to Spanish". Undo brings the original back.
-- 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and captions. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
+- 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and a bar showing the task and, on the Mac, which step it's on. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
+- 📁 **Find files (Mac, Performance model).** "Open the last file I downloaded", "find the essay I worked on yesterday". Searches by name, type, folder or day.
 - 🗣️ **Hands-free mode** and an optional **"Hey Jarvis"** wake word.
 - 🔒 **Safety built into the code.** Capsay always asks before sending, buying, deleting or quitting anything, and you can answer out loud. It ignores instructions written on web pages and never types into password fields.
 - 🧭 **Guided tour.** A short walkthrough of every feature opens on first launch, and any time from the menu.
@@ -59,7 +60,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 5.2.1 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v5.2.1) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Mac** | 6.0.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v6.0.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
 | **Windows** | 5.2.1 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v5.2.1) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
 | **Linux** | 5.2.1 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v5.2.1) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
@@ -67,7 +68,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v5.2.1) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v6.0.0) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
@@ -130,6 +131,25 @@ Each download includes a `Read Me First.txt` with the full guide.
 - **Nothing stored without asking.** Conversations stay in memory until you quit or clear them. Screenshots are never saved. Capsay writes to its memory only when you say "remember".
 - **No account, no telemetry, no subscription.**
 
+## Speed or Performance
+
+From 6.0.0 on the Mac, **Settings → AI Power** has two models to choose from. Speed is the default. Windows and Linux use Speed.
+
+| Test | Speed (Qwen3-VL 4B) | Performance (Qwen 3.5 4B) |
+|---|---|---|
+| **Fresh requests**, not used for tuning | 29 of 40 | **36 of 40** |
+| Everyday requests | 18 of 50 | **40 of 50** |
+| Simple voice requests | 35 of 46 | **39 of 46** |
+| More everyday requests | 22 of 30 | **29 of 30** |
+| Questions about the screen | 12 of 12 | 12 of 12 |
+| Multi-step tasks (simulated apps) | 7 of 7 | 7 of 7 |
+| Conversation turns | 14 of 18 | **15 of 18** |
+| Typical time per request | **0.7 s** | 1.3–1.7 s |
+| Getting ready after a break | about 6 s | about 15 s, sometimes longer |
+| Model memory while in use | **about 4 GB** | about 5 GB |
+
+Our own tests, on an M4 MacBook Air with 16 GB. A pass means the model answered correctly or picked the right action, not that every job was finished in a real app: 34 of Performance's passes hand the job to the screen agent, which works well in some apps and gets stuck in others. All but the fresh requests helped tune Performance. [See every test and answer](Capsay/Docs/Model-Tests.md).
+
 ## Speed
 
 Measured on an M4 MacBook Air with 16 GB, using the Speed model:
@@ -163,7 +183,8 @@ Capsay runs these models on your computer. None of them are included in this rep
 | Parakeet TDT 0.6B v3 | Speech to text | NVIDIA (Core ML conversion: FluidInference) | CC BY 4.0 |
 | Whisper (optional) | Speech to text | OpenAI (Core ML conversion: Argmax) | MIT |
 | S1-mini | Dictation cleanup | Superwhisper | Apache 2.0 + naming term |
-| Qwen3-VL 4B / 8B Instruct | AI chat, commands, screen tasks | Qwen team, Alibaba Cloud | Apache 2.0 |
+| Qwen3-VL 4B / 8B Instruct | AI chat, commands, screen tasks (Speed) | Qwen team, Alibaba Cloud | Apache 2.0 |
+| Qwen 3.5 4B | AI chat, commands, screen tasks (Performance, Mac) | Qwen team, Alibaba Cloud | Apache 2.0 |
 
 Built with [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://ollama.com), [Avalonia](https://avaloniaui.net), [SkiaSharp](https://github.com/mono/SkiaSharp), [FluidAudio](https://github.com/FluidInference/FluidAudio), [WhisperKit](https://github.com/argmaxinc/WhisperKit), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai) and [NAudio](https://github.com/naudio/NAudio). Full license texts are in [`Capsay/Resources/Licenses`](Capsay/Resources/Licenses) and [`Capsay/Windows/Licenses`](Capsay/Windows/Licenses).
 

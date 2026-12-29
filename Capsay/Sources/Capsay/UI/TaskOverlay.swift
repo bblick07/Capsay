@@ -8,8 +8,11 @@ import SwiftUI
 final class TaskOverlay: ObservableObject {
     static let shared = TaskOverlay()
 
-    static var runningHint: String { "Esc twice to stop · move the mouse to pause · hold \(TalkKey.name) to steer" }
+    static var runningHint: String { "Esc twice stops · mouse pauses · hold \(TalkKey.name) to steer" }
 
+    /// The job, in the user's words, and how far it has got.
+    @Published var goal = ""
+    @Published var progress = ""
     @Published var caption = ""
     @Published var hint = TaskOverlay.runningHint
     @Published var paused = false
@@ -24,7 +27,7 @@ final class TaskOverlay: ObservableObject {
     private var glow: NSPanel?
     private var pill: NSPanel?
     private var screenFrame = CGRect.zero
-    private static let pillSize = NSSize(width: 560, height: 64)
+    private static let pillSize = NSSize(width: 560, height: 88)
 
     func show(on area: CGRect?) {
         let screen = Self.screen(for: area)
@@ -56,6 +59,8 @@ final class TaskOverlay: ObservableObject {
         glow?.setFrame(screen.frame, display: true)
         pill?.setFrameOrigin(NSPoint(x: screen.frame.midX - Self.pillSize.width / 2, y: screen.frame.minY + 24))
         caption = "Getting started"
+        goal = ""
+        progress = ""
         hint = Self.runningHint
         paused = false
         target = nil
@@ -69,6 +74,10 @@ final class TaskOverlay: ObservableObject {
         target = nil
         caption = ""
         paused = false
+    }
+
+    nonisolated static func progress(part: Int, parts: Int, step: Int) -> String {
+        [parts > 1 ? "Part \(part) of \(parts)" : "", step > 0 ? "Step \(step)" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var isShowing: Bool { glow?.isVisible == true }
@@ -150,7 +159,15 @@ private struct TaskPillView: View {
     var body: some View {
         HStack(spacing: 12) {
             Circle().fill(model.paused ? Color.orange : Color.accentColor).frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(model.goal).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                    if !model.progress.isEmpty {
+                        Text(model.progress).font(.system(size: 10.5, weight: .semibold)).monospacedDigit().fixedSize()
+                            .padding(.horizontal, 7).padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.22), in: Capsule())
+                    }
+                }
                 Text(model.paused ? "Paused" : model.caption).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(model.hint).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -164,9 +181,9 @@ private struct TaskPillView: View {
         }
         .controlSize(.regular)
         .padding(.horizontal, 16)
-        .frame(width: 540, height: 52)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.15)))
+        .frame(width: 540, height: 76)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.15)))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeOut(duration: 0.15), value: model.caption)
     }

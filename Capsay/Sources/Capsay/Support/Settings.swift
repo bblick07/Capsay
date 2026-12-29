@@ -96,7 +96,7 @@ final class Settings: ObservableObject {
     @Published var macControl: Bool { didSet { d.set(macControl, forKey: "macControlAllowed") } }
     /// Empty means automatic.
     @Published var actionModel: String { didSet { d.set(actionModel, forKey: "actionModel") } }
-    /// Standard keeps Ask AI and Mac Control under about 4.5 GB; Gemma E4B uses one larger model.
+    @Published var modelTier: ModelTier { didSet { d.set(modelTier.rawValue, forKey: "modelTier") } }
     /// How Capsay moves the pointer during tasks and clicks.
     @Published var pointerSpeed: String { didSet { d.set(pointerSpeed, forKey: "pointerSpeed") } }
 
@@ -122,6 +122,7 @@ final class Settings: ObservableObject {
         panelBacking = d.object(forKey: "panelBacking") as? Double ?? 0.6
         macControl = d.object(forKey: "macControlAllowed") as? Bool ?? true
         actionModel = d.string(forKey: "actionModel") ?? ""
+        modelTier = .current
         pointerSpeed = d.string(forKey: "pointerSpeed") ?? PointerSpeed.normal.rawValue
         speakRepliesByDefault = d.bool(forKey: "speakRepliesByDefault")
     }
@@ -135,13 +136,14 @@ final class Settings: ObservableObject {
     }
 }
 
-/// Speed or skills. Each is one Qwen3-VL model that answers, runs commands and works the
-/// screen, so nothing is ever swapped in or out.
+/// Speed or performance. Each is one model that answers, runs commands and works the screen,
+/// so nothing is ever swapped in or out.
 enum ModelTier: String, CaseIterable, Identifiable, Sendable {
-    case speed
+    case speed, performance
     var id: String { rawValue }
 
-    var model: String { "qwen3-vl:4b-instruct" }
+    var title: String { self == .speed ? "Speed (Qwen3-VL 4B)" : "Performance (Qwen 3.5 4B)" }
+    var model: String { self == .speed ? "qwen3-vl:4b-instruct" : "qwen3.5:4b-q4_K_M" }
 
     /// Every choice now uses one model for questions and commands.
     var oneModel: Bool { true }
@@ -149,7 +151,9 @@ enum ModelTier: String, CaseIterable, Identifiable, Sendable {
     var seesScreen: Bool { true }
 
     /// Models Capsay itself loads (or once did); others in Ollama are left alone.
-    static let capsayModels: Set<String> = ["gemma3:1b", "capsay-action:4b", "qwen3.5:4b", "gemma4:e4b", "qwen3-vl:4b-instruct", "qwen3-vl:8b-instruct"]
+    static let capsayModels: Set<String> = ["gemma3:1b", "capsay-action:4b", "qwen3.5:4b", "qwen3.5:4b-q4_K_M", "gemma4:e4b", "qwen3-vl:4b-instruct", "qwen3-vl:8b-instruct"]
 
-    static var current: ModelTier { .speed }
+    /// Choices from older versions ("skills", "max") count as speed.
+    static func stored(_ raw: String?) -> ModelTier { raw.flatMap(ModelTier.init) ?? .speed }
+    static var current: ModelTier { stored(UserDefaults.standard.string(forKey: "modelTier")) }
 }

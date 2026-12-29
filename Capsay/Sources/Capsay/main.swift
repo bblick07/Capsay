@@ -108,9 +108,35 @@ if arguments.first == "--try-ask", arguments.count >= 3 {
     }
     dispatchMain()
 }
+// Capsay --try-read <model> <cases.json: [[page text, question, picture path or ""], ...]>: answers from a page or picture.
+if arguments.first == "--try-read", arguments.count >= 3 {
+    Task { @MainActor in
+        let installed = (try? await OllamaClient.installedModels()) ?? []
+        guard let model = installed.first(where: { $0.name == arguments[1] }),
+              let data = FileManager.default.contents(atPath: arguments[2]),
+              let cases = try? JSONDecoder().decode([[String]].self, from: data) else { print("no model or cases"); exit(1) }
+        for item in cases where item.count >= 3 {
+            let picture = item[2].isEmpty ? nil : FileManager.default.contents(atPath: item[2])?.base64EncodedString()
+            var reply = ""
+            let start = Date()
+            do { try await ConversationEngine.read(item[0], question: item[1], about: nil, picture: picture, model: model) { reply += $0 } }
+            catch { reply = "ERROR: \(error.localizedDescription)" }
+            print("\(String(format: "%.1f", Date().timeIntervalSince(start)))s \(item[1])\n   \(reply.replacingOccurrences(of: "\n", with: " "))")
+        }
+        exit(0)
+    }
+    dispatchMain()
+}
 if arguments.first == "--try-chat", arguments.count >= 2 {
     Task { @MainActor in await StressHarness.chat(model: arguments[1]) }
     dispatchMain()
+}
+// Capsay --run-real "request" ...: does each one for real on this Mac, answering no to every confirmation.
+if arguments.first == "--run-real", arguments.count >= 2 {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let requests = arguments.dropFirst().prefix { !$0.hasPrefix("-") }
+    Task { @MainActor in await StressHarness.real(Array(requests)) }
+    NSApplication.shared.run()
 }
 if arguments.first == "--stress-barge" {
     Task { @MainActor in await StressHarness.barge(rounds: Int(arguments.dropFirst().first ?? "5") ?? 5) }

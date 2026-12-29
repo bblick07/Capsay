@@ -56,41 +56,131 @@ enum ActionEngine {
         ["role": "system", "content": systemPrompt],
         ["role": "user", "content": "Ready?"],
     ]
-    private static let primed = primer + [["role": "assistant", "content": "Ready."]]
+    private static let ready = ["role": "assistant", "content": "Ready."]
+
+    /// Performance calls its actions as Ollama tools. Speed scored better writing them as JSON, and
+    /// any other model or server keeps that too.
+    static func usesTools(_ model: OllamaModel) -> Bool { ModelTier.current == .performance && model.name == ModelTier.performance.model }
+
+    /// Performance is what Capsay runs now: that tier, with no other model or server picked over it.
+    static var performing: Bool {
+        let picked = UserDefaults.standard.string(forKey: "actionModel") ?? ""
+        return ModelTier.current == .performance && LocalServer.base == nil && [ModelTier.performance.model, ""].contains(picked)
+    }
+
+    /// Loading Performance ends in a long read, so it stays loaded for longer.
+    static var keepAlive: String { performing ? "15m" : "5m" }
+
+    private static func primer(_ model: OllamaModel) -> [[String: String]] {
+        usesTools(model) ? [["role": "system", "content": ActionTools.prompt]] : primer
+    }
 
     static func warm(_ model: OllamaModel) async {
         if model.name.hasPrefix(LocalServer.prefix), LocalServer.base.map(LocalServer.isLocal) != true { return } // an online service may charge
-        guard let request = try? OllamaClient.request("api/chat", body(model, messages: primer, stream: false, tokens: 1), timeout: 90) else { return }
-        _ = try? await OllamaClient.data(for: request)
+        guard usesTools(model) else {
+            guard let request = try? OllamaClient.request("api/chat", body(model, messages: primer(model), stream: false, tokens: 1), timeout: 90) else { return }
+            _ = try? await OllamaClient.data(for: request)
+            return
+        }
+        // Qwen 3.5 can only pick up from a saved place, and Ollama saves one a batch (1,024 tokens, or
+        // 512) before the end of what it reads. A question of about that length puts the saved place
+        // right after the instructions; without it, every request read half of them again (5 s).
+        for filler in [980, 470] where !Task.isCancelled {
+            guard let long = await readingTime(model, Array(repeating: "ok", count: filler).joined(separator: " ")),
+                  let short = await readingTime(model, "Ready?") else { return }
+            if short < long * 0.2 { return }
+        }
+    }
+
+    /// Seconds spent reading one request, instructions included.
+    private static func readingTime(_ model: OllamaModel, _ text: String) async -> Double? {
+        let messages = primer(model) + [["role": "user", "content": text]]
+        guard let request = try? OllamaClient.request("api/chat", body(model, messages: messages, stream: false, tokens: 1), timeout: 120),
+              let (data, _) = try? await OllamaClient.data(for: request),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return ((root["prompt_eval_duration"] as? NSNumber)?.doubleValue ?? 0) / 1e9
     }
 
     static func reply(to history: [ChatMessage], model: OllamaModel, context: String = "", onText: @escaping @MainActor (String) -> Void) async throws {
-        let messages = primed + [["role": "user", "content": question(LocalServer.shareable(history, model.name), context: context)]]
+        let messages = primer(model) + (usesTools(model) ? [] : [ready]) + [["role": "user", "content": question(LocalServer.shareable(history, model.name), context: context, recalls: usesTools(model))]]
+        let tools = usesTools(model)
+        let asked = history.last { $0.role == .user }?.text ?? ""
+        if tools, callsOff(asked) { return await onText("Okay.") }
         let request = try OllamaClient.request("api/chat", body(model, messages: messages, stream: true, tokens: 400), timeout: 120)
-        var steps: [[String: Any]] = []
+        var steps: [[String: Any]] = [], calls: [[String: Any]] = []
+        // With tools, the first words are held back: "I'll open Notes" before a tool call isn't an answer.
+        var held: String? = tools ? "" : nil
         try await OllamaClient.stream(request) { line in
             try Task.checkCancellation()
             guard let message = line["message"] as? [String: Any] else { return }
-            if let text = message["content"] as? String, !text.isEmpty { await onText(text) }
+            if let text = message["content"] as? String, !text.isEmpty {
+                if let start = held {
+                    held = start + text
+                    if start.count + text.count > 80 { held = nil; await onText(start + text) }
+                } else { await onText(text) }
+            }
             // Ollama's Gemma parser takes {"action": ...} steps for native tool calls and moves them out
             // of the text; put them back in the shape everything else reads.
             for call in message["tool_calls"] as? [[String: Any]] ?? [] {
                 guard let function = call["function"] as? [String: Any], let name = function["name"] as? String else { continue }
+                calls.append(["function": function])
                 var step = function["arguments"] as? [String: Any] ?? [:]
                 step["action"] = name
+                steps.append(tools ? ActionTools.step(name, function["arguments"] as? [String: Any] ?? [:]) : step)
+            }
+        }
+        if tools, held == nil { return } // already answered in words; a call after that would show up as text
+        // "Open Notes and type buy milk": it calls one tool and waits to hear back before the next.
+        // Nothing has run yet; Capsay checks and runs the whole list afterwards.
+        if tools, calls.count == 1, asked.range(of: #"(?i)[,;]|\b(?:and|then)\b"#, options: .regularExpression) != nil {
+            var thread: [[String: Any]] = messages
+            while steps.count < MacAction.maxSteps, let call = calls.last, !["do_task", "read_screen"].contains(steps.last?["action"] as? String) {
+                thread += [["role": "assistant", "content": "", "tool_calls": [call]], ["role": "tool", "content": "Done. If any part of what the user asked is still left, call the tool for it (do_task if no other fits), else say done."]]
+                let next = try OllamaClient.request("api/chat", body(model, messages: thread, stream: false, tokens: 200), timeout: 120)
+                let root = try JSONSerialization.jsonObject(with: try await OllamaClient.data(for: next).0) as? [String: Any]
+                let more = ((root?["message"] as? [String: Any])?["tool_calls"] as? [[String: Any]] ?? []).compactMap { $0["function"] as? [String: Any] }
+                guard let function = more.first, let name = function["name"] as? String else { break }
+                let step = ActionTools.step(name, function["arguments"] as? [String: Any] ?? [:])
+                if NSDictionary(dictionary: step).isEqual(to: steps[steps.count - 1]) { break }
+                calls.append(["function": function])
                 steps.append(step)
             }
         }
+        if tools, !steps.isEmpty, ActionPolicy.asksToDeleteFiles(asked) { return await onText(ActionPolicy.keepsFiles) }
+        // It opened the app and forgot the "and ..." after it: the whole request becomes a screen job.
+        if tools, steps.count == 1, steps[0]["action"] as? String == "open_app" || steps[0]["url"] != nil,
+           asked.range(of: #"(?i)\b(?:open|launch|start|go to|pull up|bring up)\b.+\b(?:and|then)\s+\w"#, options: .regularExpression) != nil,
+           !(steps[0]["app"] as? String ?? "").lowercased().contains(" and ") { steps = [["action": "do_task", "goal": asked]] }
+        // "Save this as a PDF" is about what is open, not a file called "this".
+        if tools, steps.count == 1, steps[0]["action"] as? String == "find_file",
+           ["this", "that", "it", "these", "those"].contains((steps[0]["name"] as? String ?? "").lowercased()) { steps = [["action": "do_task", "goal": asked]] }
+        // "Open Photos and search for beach": a screen job or file search runs on its own, so the whole request becomes one screen job.
+        if tools, steps.count > 1, steps.contains(where: { ["do_task", "find_file"].contains($0["action"] as? String) }) { steps = [["action": "do_task", "goal": asked]] }
         if !steps.isEmpty, let data = try? JSONSerialization.data(withJSONObject: steps.count == 1 ? steps[0] : steps, options: [.sortedKeys]) {
             await onText(String(decoding: data, as: UTF8.self))
+        } else if let held {
+            guard held.allSatisfy(\.isWhitespace) else { return await onText(held) }
+            // Neither words nor a tool call: once more, without tools, for an answer in words.
+            var again = messages
+            again[0]["content"] = ActionTools.wordsOnly
+            let retry = try OllamaClient.request("api/chat", body(model, messages: again, stream: true, tokens: 400, tools: false), timeout: 120)
+            try await OllamaClient.stream(retry) { line in
+                try Task.checkCancellation()
+                if let text = (line["message"] as? [String: Any])?["content"] as? String, !text.isEmpty { await onText(text) }
+            }
         }
+    }
+
+    /// "Never mind" on its own is about Capsay, not the Mac: the model once closed a window for it.
+    static func callsOff(_ text: String) -> Bool {
+        text.range(of: #"(?i)^\W*(?:(?:oh|actually|no|ok|okay|wait)\W+)*(?:never ?mind|forget (?:it|that|about it)|cancel(?: that| it)?|don't worry about it)(?:\W+(?:please|thanks|thank you))?\W*$"#, options: .regularExpression) != nil
     }
 
     /// Recent turns travel inside the question. As separate turns, Ollama would save another
     /// 50 MB checkpoint for each one. Twelve messages keep "the first app" and "change that to 7"
     /// in reach (four lost them in the stress tests); at 180 characters each that is under 700
     /// tokens of the 8K context.
-    static func question(_ history: [ChatMessage], context: String = "") -> String {
+    static func question(_ history: [ChatMessage], context: String = "", recalls: Bool = false) -> String {
         guard let last = history.last(where: { $0.role == .user }), let index = history.lastIndex(of: last) else { return "" }
         let asked = String(last.text.suffix(2000))
         let earlier = history[..<index].filter { !$0.isError && !$0.text.isEmpty && !$0.fromPage }.suffix(12)
@@ -100,7 +190,8 @@ enum ActionEngine {
             let text = m.text.replacingOccurrences(of: "\n", with: " ")
             return "\(m.role == .user ? "User" : m.role == .action ? "Done" : "You"): \(text.count > 180 ? text.prefix(180) + "..." : text)"
         }
-        return known + "Earlier, for context only (do not repeat it):\n" + lines.joined(separator: "\n") + "\n\nNow: " + asked
+        // Told these turns are only context, Qwen 3.5 went to the screen for what was said a moment ago.
+        return known + (recalls ? "Our conversation so far:\n" : "Earlier, for context only (do not repeat it):\n") + lines.joined(separator: "\n") + "\n\nNow: " + asked
     }
 
     /// "Go back to the first app": which app that is, from the apps opened in this chat. Nil when
@@ -140,12 +231,13 @@ enum ActionEngine {
         return line + "\n"
     }
 
-    private static func body(_ model: OllamaModel, messages: [[String: String]], stream: Bool, tokens: Int) -> [String: Any] {
+    private static func body(_ model: OllamaModel, messages: [[String: Any]], stream: Bool, tokens: Int, tools: Bool = true) -> [String: Any] {
         var body: [String: Any] = [
-            "model": model.name, "messages": messages, "stream": stream, "keep_alive": "5m",
+            "model": model.name, "messages": messages, "stream": stream, "keep_alive": keepAlive,
             "options": ["num_ctx": contextTokens, "num_predict": tokens, "temperature": 0, "presence_penalty": 0],
         ]
         if model.thinks { body["think"] = false }
+        if tools, usesTools(model) { body["tools"] = ActionTools.all }
         return body
     }
 

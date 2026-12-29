@@ -295,7 +295,7 @@ final class ActionExecutor {
         return ActionContext(
             bundleID: app.bundleIdentifier ?? "", appName: app.localizedName ?? "this app", isBrowser: browser,
             focusedRole: focus.role, focusedIsSecure: focus.isSecure || IsSecureEventInputEnabled(), elementText: elementText,
-            taskGoal: taskGoal)
+            taskGoal: taskGoal, keepsFiles: ActionEngine.performing)
     }
 
     /// The job a running task was asked to do; clicks are then judged by the narrower task rules.

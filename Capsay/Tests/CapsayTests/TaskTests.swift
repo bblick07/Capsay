@@ -78,6 +78,9 @@ final class TakeoverAndOverlayTests: XCTestCase {
     func testOverlayPlacesTargetsOnTheRightScreen() {
         // Main screen 1440 x 900; a second screen above it, 1920 x 1080.
         let main = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        XCTAssertEqual(TaskOverlay.progress(part: 1, parts: 1, step: 3), "Step 3")
+        XCTAssertEqual(TaskOverlay.progress(part: 2, parts: 3, step: 0), "Part 2 of 3")
+        XCTAssertEqual(TaskOverlay.progress(part: 2, parts: 3, step: 5), "Part 2 of 3 · Step 5")
         XCTAssertEqual(TaskOverlay.local(CGRect(x: 100, y: 50, width: 20, height: 10), screen: main, primaryHeight: 900),
                        CGRect(x: 94, y: 44, width: 32, height: 22))
         let above = CGRect(x: -200, y: 900, width: 1920, height: 1080) // AppKit coordinates

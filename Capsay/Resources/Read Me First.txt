@@ -38,10 +38,10 @@ USE IT
   and opens Ollama in the background for you. After that it's offline unless
   you add an online AI.
 
-  Settings > AI Power > Priority: Speed (default) or Skills. Both use one
-  Qwen3-VL model for everything, so it never reloads. Speed (4B, about
-  4.5 GB) is quickest. Skills (8B, about 7 GB, needs a 16 GB Mac) answers
-  better and looks at the screen on every task step.
+  Settings > AI Power has two models. Speed (Qwen3-VL 4B, about 4 GB of
+  memory) is the default and the quickest. Performance (Qwen 3.5 4B, about
+  5 GB, another 3.3 GB download) understands more and can find your files,
+  but takes 1 to 2 seconds per request.
 
   Bigger jobs run as a task: "go to Amazon and add AA batteries to my cart",
   "fill in this form with my name". Capsay works the Mac step by step while

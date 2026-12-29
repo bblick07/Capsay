@@ -1,6 +1,7 @@
 import AppKit
 import EventKit
 import IOKit.ps
+import os
 
 /// Carries out direct requests. Returns what to say; `data` marks text that came from
 /// calendars, files or mail, which is kept away from the model that can act.
@@ -25,6 +26,37 @@ final class DirectControls {
 
     /// Anything else happened since the file search, so "open it" no longer means a file.
     func forgetFound() { foundIsLatest = false }
+
+    /// The Performance model's file search. Opens a file only when it fits all of what was asked.
+    func find(_ search: FileFinder) async -> Reply {
+        // The first look in a folder waits for the answer to macOS's own question about it.
+        let looked: FileFinder.Result? = await withCheckedContinuation { c in
+            let once = OSAllocatedUnfairLock(initialState: false)
+            @Sendable func finish(_ r: FileFinder.Result?) { if once.withLock({ done in defer { done = true }; return !done }) { c.resume(returning: r) } }
+            Task.detached { finish(search.search()) }
+            Task.detached { try? await Task.sleep(for: .seconds(8)); finish(nil) }
+        }
+        guard let result = looked, !(result.files.isEmpty && result.cutShort) else {
+            return Reply(text: "I couldn't look through all your folders yet. If macOS is asking about them, answer that, then ask me again.", isAction: false)
+        }
+        found = result.files
+        foundIsLatest = !found.isEmpty
+        guard !found.isEmpty else {
+            let what = search.words.isEmpty ? "that" : "called \(search.words.joined(separator: " "))"
+            return Reply(text: "I couldn't find a file \(search.words.isEmpty ? "like " : "")\(what)" + (search.folder == "anywhere" ? "." : " in \(search.folder)."), isAction: false)
+        }
+        if search.opens, search.kind == "folder", result.missed == nil {
+            NSWorkspace.shared.open(found[0])
+            return Reply(text: "Opened \(found[0].lastPathComponent)")
+        }
+        if search.opens, result.missed == nil, let opened = try? await run(.openFound(0)) { return opened }
+        if found.count == 1, result.missed == nil { return Reply(text: "Found \(found[0].lastPathComponent). Say \"open it\".", isAction: false, data: true) }
+        return Reply(text: (result.missed.map { $0 + ":\n" } ?? "") + listed, isAction: false, data: true)
+    }
+
+    private var listed: String {
+        found.enumerated().map { "\($0.offset + 1). \($0.element.lastPathComponent), in \($0.element.deletingLastPathComponent().lastPathComponent)" }.joined(separator: "\n")
+    }
 
     func run(_ request: DirectRequest) async throws -> Reply? {
         switch request {
@@ -96,6 +128,11 @@ final class DirectControls {
         case .findFile(let query):
             let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { !["the", "my", "a", "file", "document"].contains($0) }
             guard !words.isEmpty else { return nil }
+            if ActionEngine.performing {
+                var search = FileFinder()
+                search.words = words
+                return await find(search)
+            }
             let predicate = words.map { "kMDItemDisplayName == \"*\($0)*\"cd" }.joined(separator: " && ") // letters and digits only, so nothing to escape
             let home = NSHomeDirectory()
             let out = (try? await Self.run("/usr/bin/mdfind", ["-onlyin", home, predicate], seconds: 8)) ?? ""
@@ -107,8 +144,7 @@ final class DirectControls {
             found = Array(urls.map { ($0, used($0)) }.sorted { $0.1 > $1.1 }.map(\.0).prefix(5))
             foundIsLatest = !found.isEmpty
             guard !found.isEmpty else { return Reply(text: "I couldn't find a file called \(query).", isAction: false) }
-            let list = found.enumerated().map { "\($0.offset + 1). \($0.element.lastPathComponent), in \($0.element.deletingLastPathComponent().lastPathComponent)" }.joined(separator: "\n")
-            return Reply(text: found.count == 1 ? "Found \(found[0].lastPathComponent). Say \"open it\"." : list, isAction: false, data: true)
+            return Reply(text: found.count == 1 ? "Found \(found[0].lastPathComponent). Say \"open it\"." : listed, isAction: false, data: true)
         case .openFound(let i):
             guard foundIsLatest else { throw Failure.say("Open what? Say its name.") } // a model would guess
             guard found.indices.contains(i) else { throw Failure.say("There are only \(found.count) files.") }

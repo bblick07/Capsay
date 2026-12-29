@@ -204,7 +204,14 @@ struct SettingsView: View {
         }
 
         Section {
-            Text("Qwen3-VL 4B answers, runs commands and works the screen, all as one model, so nothing ever reloads. Tasks work from the text on screen and look at a picture only when they need to. About 4.5 GB while Ask AI is open; downloads 3.3 GB the first time.")
+            Picker("Model", selection: $settings.modelTier) {
+                ForEach(ModelTier.allCases) { Text($0.title).tag($0) }
+            }
+            Text(settings.modelTier == .speed
+                ? "The quickest. About 4.5 GB of memory while Ask AI is open; downloads 3.3 GB the first time."
+                : "Understands more, a little slower: usually under 2 seconds per request. Takes about 15 seconds to get ready, and about 5 GB of memory while in use. Downloads 3.3 GB the first time.")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Either one answers, runs commands and works the screen as a single model, so nothing reloads between them. Tasks work from the text on screen and look at a picture only when they need to. A model picked below, or another AI server, is used instead.")
                 .font(.caption).foregroundStyle(.secondary)
         } header: {
             Text("AI Power")

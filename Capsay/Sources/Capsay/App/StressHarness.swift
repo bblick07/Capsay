@@ -126,6 +126,37 @@ enum StressHarness {
         exit(0)
     }
 
+    // MARK: Real requests
+
+    /// Capsay --run-real "request" ...: each request through the app's own path, for real, on this Mac.
+    /// Every confirmation is answered no, so nothing is sent, called, bought, deleted or quit.
+    static func real(_ requests: [String]) async {
+        ReplySpeaker.silent = true
+        let conversation = ConversationModel()
+        conversation.speakReplies = false
+        conversation.open()
+        try? await Task.sleep(for: .seconds(30)) // the model loads and warms up
+        for text in requests {
+            NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.activate()
+            try? await Task.sleep(for: .seconds(1))
+            conversation.clear()
+            let start = Date()
+            var declined: [String] = [], timedOut = false
+            conversation.submit(text)
+            repeat {
+                try? await Task.sleep(for: .milliseconds(100))
+                if let card = conversation.confirmation { declined.append(card.question); conversation.resolveConfirmation(false) }
+                if Date().timeIntervalSince(start) > 100 { timedOut = true; conversation.clear() }
+            } while !timedOut && conversation.status != .ready
+            let seconds = Date().timeIntervalSince(start)
+            try? await Task.sleep(for: .seconds(2))
+            emit(["request": text, "seconds": seconds, "timedOut": timedOut, "declined": declined,
+                  "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
+                  "messages": conversation.messages.dropFirst().map { "\($0.role == .action ? ($0.isError ? "✗" : "✓") : "says"): \($0.text)" }])
+        }
+        exit(0)
+    }
+
     // MARK: Barge-in
 
     /// Capsay --stress-barge <rounds>: asks, then cuts in at random moments with new questions,

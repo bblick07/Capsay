@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 5.2.1** (build 95), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 6.0.0** (build 97), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -123,7 +123,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 |---|---|
 | Speech to text | Parakeet v3 (default) · Whisper Base · Whisper Small |
 | Cleanup | S1-mini (default), or skip cleanup |
-| **AI Power** | Qwen3-VL 4B, about 4.4 GB |
+| **AI Power** | Speed (Qwen3-VL 4B, about 4.4 GB, the default) or Performance (Qwen 3.5 4B, about 5 GB; understands more, about 1.3–1.7 s per request) |
 | Ask AI | Speak replies, voice, speed, pitch, Butler style and form of address, panel background |
 | Mac Control | On or off, action model override, pointer speed |
 | Assistant | "Hey Jarvis" wake word and its name, interrupting |
@@ -153,7 +153,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 
 **Memory:**
 - Capsay itself uses about 300 MB.
-- The AI model takes another 4.4 GB while Ask AI is in use, and is freed after 5 idle minutes.
+- The AI model takes another 4.4 GB while Ask AI is in use, and is freed after 5 idle minutes. Performance takes about 5 GB, needs about 15 s to get ready, and is freed after 15. [Test results](Model-Tests.md).
 
 ## 8. How it's built
 
@@ -163,7 +163,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | Audio | AVAudioEngine, 16 kHz mono |
 | Speech | FluidAudio (Parakeet, Core ML) · WhisperKit |
 | Cleanup | llama.cpp running inside Capsay on Metal (S1-mini GGUF) |
-| AI | Ollama on localhost: Qwen3-VL 4B Instruct |
+| AI | Ollama on localhost: Qwen3-VL 4B Instruct (Speed) or Qwen 3.5 4B Q4_K_M with Ollama's tool calling (Performance) |
 | Screen | Accessibility (AXUIElement) for reading and clicking · ScreenCaptureKit for pictures and change detection |
 | Voice | AVSpeechSynthesizer (Apple voices) |
 | Apps | EventKit, Contacts, AppleScript, Shortcuts, UserNotifications |
@@ -198,6 +198,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 |---|---|---|
 | S1-mini (Superwhisper) | Apache 2.0 + naming clause | Must be called "S1-mini by Superwhisper"; commercial use OK |
 | Qwen3-VL 4B (Alibaba Qwen) | Apache 2.0 | Commercial use OK |
+| Qwen 3.5 4B (Alibaba Qwen) | Apache 2.0 | Commercial use OK |
 | Parakeet TDT 0.6B v3 (NVIDIA) | CC BY 4.0 | Credit required (in `AI-Model-Credits.txt`) |
 | Whisper (OpenAI) | MIT | |
 | Ollama, llama.cpp, FluidAudio, WhisperKit | MIT / Apache 2.0 | License texts in the download |
@@ -290,3 +291,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **5.1.7** | Desmos graphs integrals, and understands "the original function". |
 | **5.2.0** | Rewrite selected text by voice (grammar, tone, length, translation), translate pages, days until a date, and Save as PDF. |
 | **5.2.1** | Other AI server fixes: errors and thinking-only replies are explained, tool calls work, local servers warm up, and Capsay asks which model to use when several are listed. |
+| **6.0.0** | Mac: choose Speed (Qwen3-VL 4B, the default, unchanged) or Performance (Qwen 3.5 4B) in Settings. Performance picks the right action more often, uses Ollama's tool calling, never deletes files, doesn't type details nobody gave it, and finds and opens files by name, type, folder or day. The bar shown during a screen task names the task and the step. |

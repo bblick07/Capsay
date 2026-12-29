@@ -164,7 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.$askModel.removeDuplicates().dropFirst()
             .sink { [weak self] _ in DispatchQueue.main.async { self?.conversation.modelChanged() } }.store(in: &subscriptions)
         settings.$macControl.removeDuplicates().dropFirst().map { _ in () }
-            .merge(with: settings.$actionModel.removeDuplicates().dropFirst().map { _ in () })
+            .merge(with: settings.$actionModel.removeDuplicates().dropFirst().map { _ in () },
+                   settings.$modelTier.removeDuplicates().dropFirst().map { _ in () })
             .sink { [weak self] in DispatchQueue.main.async { self?.conversation.modelChanged() } }.store(in: &subscriptions)
         setUpListeners()
         TimerCenter.shared.onFire = { [weak self] text in
