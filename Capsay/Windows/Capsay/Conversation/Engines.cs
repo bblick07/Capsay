@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Capsay;
 
@@ -25,7 +26,7 @@ static class ConversationEngine
         "accurately while keeping multi-turn conversation context. Keep responses brief and natural for a compact floating " +
         "panel unless detailed steps or code are explicitly requested.";
 
-    public const string DefaultModel = ActionEngine.Fallback;
+    public static string DefaultModel => ActionEngine.Fallback;
     /// The same size the action model asks for: a different one makes Ollama reload it.
     const int ContextTokens = ActionEngine.ContextTokens, ReplyTokens = 1024;
 
@@ -174,9 +175,20 @@ static class ConversationEngine
 /// Asks the action model what to do. One reply is either plain text or a list of steps.
 static class ActionEngine
 {
-    /// Speed's Qwen3-VL 4B, as downloaded, image weights included, so it can see the screen.
-    public const string Fallback = ModelTiers.Speed;
-    public static readonly string[] Preferred = [Fallback];
+    /// The model of the choice made in Settings, as downloaded, image weights included, so it can see the screen.
+    public static string Fallback => Settings.Shared.ModelTier.Model();
+    public static string[] Preferred => [Fallback];
+
+    /// Performance calls its actions as Ollama tools. Speed scored better writing them as JSON, and
+    /// any other model or server keeps that too.
+    public static bool UsesTools(OllamaModel model) => Settings.Shared.ModelTier == ModelTier.Performance && model.Name == ModelTiers.Performance;
+
+    /// Performance is what Capsay runs now: that choice, with no other model or server picked over it.
+    public static bool Performing => Settings.Shared.ModelTier == ModelTier.Performance && LocalServer.Base == null
+        && CustomModels.AiName == null && (Settings.Shared.ActionModel is "" or ModelTiers.Performance);
+
+    /// Loading Performance ends in a long read, so it stays loaded for longer.
+    static string KeepAlive(OllamaModel model) => UsesTools(model) ? "15m" : "5m";
     /// Questions, commands and tasks all ask for this, so the model never reloads between them.
     public const int ContextTokens = 8192;
 
@@ -193,7 +205,7 @@ static class ActionEngine
         var installed = (await OllamaClient.LocalModels(token)).Where(m => m.CanChat).ToList();
         if (choice.Length > 0) return installed.FirstOrDefault(m => m.Name == choice) ?? throw OllamaClient.NotLocal(choice);
         if (Automatic(installed) is { } model) return model;
-        // First use on this PC: download Qwen3-VL 4B (about 3.3 GB).
+        // First use on this PC: download it (about 3.3 GB).
         await OllamaClient.Pull(Fallback, progress, token);
         return Automatic((await OllamaClient.LocalModels(token)).Where(m => m.CanChat).ToList()) ?? throw OllamaClient.NotLocal(Fallback);
     }
@@ -204,14 +216,38 @@ static class ActionEngine
         new JsonObject { ["role"] = "system", ["content"] = SystemPrompt },
         new JsonObject { ["role"] = "user", ["content"] = "Ready?" });
 
+    /// Qwen 3.5 can only pick up from a saved place, and Ollama saves one a batch (1,024 tokens, or
+    /// 512) before the end of what it reads. A question of about that length puts the saved place
+    /// right after the instructions; without it, every request read half of them again.
+    static async Task WarmTools(OllamaModel model)
+    {
+        async Task<double> Read(string text)
+        {
+            var messages = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = ActionTools.Prompt }, new JsonObject { ["role"] = "user", ["content"] = text });
+            var reply = await OllamaClient.Post("api/chat", Body(model, messages, false, 1), TimeSpan.FromSeconds(180));
+            return TaskAgent.Number(JsonNode.Parse(reply)?["prompt_eval_duration"]) ?? 0;
+        }
+        foreach (var filler in new[] { 980, 470 })
+        {
+            var full = await Read(string.Join(" ", Enumerable.Repeat("ok", filler)));
+            if (await Read("Ready?") < full * 0.2) return;
+        }
+    }
+
     public static async Task Warm(OllamaModel model)
     {
         if (model.Name.StartsWith(LocalServer.Prefix) && (LocalServer.Base is not { } address || !LocalServer.IsLocal(address))) return; // an online service may charge
-        try { await OllamaClient.Post("api/chat", Body(model, Primer(), false, 1), TimeSpan.FromSeconds(90)); } catch { }
+        try
+        {
+            if (UsesTools(model)) await WarmTools(model);
+            else await OllamaClient.Post("api/chat", Body(model, Primer(), false, 1), TimeSpan.FromSeconds(90));
+        }
+        catch { }
     }
 
     public static async Task Reply(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token)
     {
+        if (UsesTools(model)) { await ReplyWithTools(history, model, onText, token); return; }
         var messages = Primer();
         messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = "Ready." });
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = Question(LocalServer.Shareable(history, model.Name)) });
@@ -234,10 +270,108 @@ static class ActionEngine
         if (steps.Count > 0) onText(steps.Count == 1 ? steps[0].ToJsonString() : new JsonArray([.. steps]).ToJsonString());
     }
 
+    static async Task ReplyWithTools(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token)
+    {
+        var asked = history.LastOrDefault(m => m.Role == ChatMessage.Roles.User)?.Text ?? "";
+        if (CallsOff(asked)) { onText("Okay."); return; }
+        var messages = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = ActionTools.Prompt },
+            new JsonObject { ["role"] = "user", ["content"] = Question(history, recalls: true) });
+        var steps = new List<JsonObject>();
+        JsonObject? last = null;
+        // The first words are held back: "I'll open Notepad" before a tool call isn't an answer.
+        string? held = "";
+        JsonObject? Take(JsonNode? call)
+        {
+            if (call?["function"] is not JsonObject function || TaskAgent.Str(function, "name") is not { } name) return null;
+            last = function;
+            return ActionTools.Step(name, function["arguments"] as JsonObject ?? []);
+        }
+        await OllamaClient.Stream("api/chat", Body(model, (JsonArray)messages.DeepClone(), true, 400), TimeSpan.FromSeconds(120), line =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text)
+            {
+                if (held == null) onText(text);
+                else if ((held += text).Length > 80) { var start = held; held = null; onText(start); }
+            }
+            foreach (var call in line["message"]?["tool_calls"] as JsonArray ?? []) if (Take(call) is { } step) steps.Add(step);
+            return Task.CompletedTask;
+        }, token);
+        if (held == null) return; // already answered in words; a call after that would show up as text
+        // "Open Notepad and type buy milk": it calls one tool and waits to hear back before the next.
+        // Nothing has run yet; Capsay checks and runs the whole list afterwards.
+        if (steps.Count == 1 && Regex.IsMatch(asked, @"(?i)[,;]|\b(?:and|then)\b"))
+        {
+            var thread = (JsonArray)messages.DeepClone();
+            while (steps.Count < PcAction.MaxSteps && last != null && ActionOf(steps[^1]) is not ("do_task" or "read_screen"))
+            {
+                thread.Add(new JsonObject { ["role"] = "assistant", ["content"] = "", ["tool_calls"] = new JsonArray(new JsonObject { ["function"] = last.DeepClone() }) });
+                thread.Add(new JsonObject { ["role"] = "tool", ["content"] = "Done. If any part of what the user asked is still left, call the tool for it (do_task if no other fits), else say done." });
+                var next = JsonNode.Parse(await OllamaClient.Post("api/chat", Body(model, (JsonArray)thread.DeepClone(), false, 200), TimeSpan.FromSeconds(120), token));
+                if (Take((next?["message"]?["tool_calls"] as JsonArray)?.FirstOrDefault()) is not { } step || JsonNode.DeepEquals(step, steps[^1])) break;
+                steps.Add(step);
+            }
+        }
+        if (steps.Count > 0)
+        {
+            if (ActionPolicy.AsksToDeleteFiles(asked)) { onText(ActionPolicy.KeepsFiles); return; }
+            if (IsScreenJob(steps, asked)) steps = [new JsonObject { ["action"] = "do_task", ["goal"] = asked }];
+            onText(steps.Count == 1 ? steps[0].ToJsonString() : new JsonArray([.. steps]).ToJsonString());
+            return;
+        }
+        if (held.Trim().Length > 0) { onText(held); return; }
+        // Neither words nor a tool call: once more, without tools, for an answer in words.
+        messages[0]!["content"] = ActionTools.WordsOnly;
+        await OllamaClient.Stream("api/chat", Body(model, messages, true, 400, tools: false), TimeSpan.FromSeconds(120), line =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text) onText(text);
+            return Task.CompletedTask;
+        }, token);
+    }
+
+    static string ActionOf(JsonObject step) => TaskAgent.Str(step, "action") ?? "";
+
+    /// Whether the steps the model chose fall short of the request, so the whole of it becomes a screen job.
+    public static bool IsScreenJob(List<JsonObject> steps, string asked)
+    {
+        var first = steps[0];
+        if (steps.Count == 1)
+        {
+            // It opened the app and forgot the "and ..." after it.
+            if ((ActionOf(first) == "open_app" || first["url"] != null) && !(TaskAgent.Str(first, "app") ?? "").Contains(" and ", StringComparison.OrdinalIgnoreCase)
+                && Regex.IsMatch(asked, @"(?i)\b(?:open|launch|start|go to|pull up|bring up)\b.+\b(?:and|then)\s+\w")) return true;
+            // "Save this as a PDF" is about what is open, not a file called "this".
+            return ActionOf(first) == "find_file" && (TaskAgent.Str(first, "name") ?? "").ToLowerInvariant() is "this" or "that" or "it" or "these" or "those";
+        }
+        // A screen job or file search runs on its own; and three steps for four things leaves one out.
+        return steps.Any(s => ActionOf(s) is "do_task" or "find_file") || steps.Count < Jobs(asked) || SearchesApp(steps, asked);
+    }
+
+    /// "Open the Microsoft Store and search for Duolingo": typed blind, the words never reach the search box.
+    public static bool SearchesApp(List<JsonObject> steps, string asked)
+    {
+        if (ActionOf(steps[0]) != "open_app" || TaskAgent.Str(steps[0], "app") is not { } app) return false;
+        // "Open Spotify and search for jazz" is about Spotify; in a browser, a web search is what was meant.
+        var browser = Regex.IsMatch(app, @"(?i)safari|chrom|opera|firefox|edge|brave|vivaldi|browser");
+        if (steps.Select(s => TaskAgent.Str(s, "text") ?? (browser ? null : TaskAgent.Str(s, "query"))).FirstOrDefault(t => t != null) is not { } typed) return false;
+        if (Regex.IsMatch(asked, @"(?i)\b(?:search|look)(?: up| for)?\b")) return true;
+        // "Open Calculator and figure out 15 percent of 80": a sum of its own needs an answer, so someone has to look.
+        return typed.Any(char.IsDigit) && !asked.Contains(typed, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// How many things a request asks for: its first, and each "and", "then" or comma that starts another
+    /// with a verb. "Add eggs and bread" is one.
+    public static int Jobs(string text) => 1 + Regex.Matches(text, @"(?i)(?:,|;|\band\b|\bthen\b)\s+(?:(?:and|then|also|please)\s+)*(?:open|launch|go|search|find|look|play|type|write|press|click|turn|set|close|quit|send|text|email|call|make|create|add|save|copy|paste|scroll|start|show|put|read|tell|check|choose|select|pick|work)\b").Count;
+
+    /// "Never mind" on its own is about Capsay, not the PC: the model once closed a window for it.
+    public static bool CallsOff(string text) =>
+        Regex.IsMatch(text, @"(?i)^\W*(?:(?:oh|actually|no|ok|okay|wait)\W+)*(?:never ?mind|forget (?:it|that|about it)|cancel(?: that| it)?|don't worry about it)(?:\W+(?:please|thanks|thank you))?\W*$");
+
     /// Recent turns travel inside the question. As separate turns, Ollama would save another
     /// checkpoint for each one. Twelve messages keep "the first app" and "change that to 7" in
     /// reach (four lost them in the stress tests); at 180 characters each that is under 700 tokens.
-    public static string Question(List<ChatMessage> history)
+    public static string Question(List<ChatMessage> history, bool recalls = false)
     {
         var index = history.FindLastIndex(m => m.Role == ChatMessage.Roles.User);
         if (index < 0) return "";
@@ -251,7 +385,8 @@ static class ActionEngine
             var who = m.Role == ChatMessage.Roles.User ? "User" : m.Role == ChatMessage.Roles.Action ? "Done" : "You";
             return $"{who}: {(text.Length > 180 ? text[..180] + "..." : text)}";
         });
-        return known + "Earlier, for context only (do not repeat it):\n" + string.Join("\n", lines) + "\n\nNow: " + asked;
+        // Told these turns are only context, Qwen 3.5 went to the screen for what was said a moment ago.
+        return known + (recalls ? "Our conversation so far:\n" : "Earlier, for context only (do not repeat it):\n") + string.Join("\n", lines) + "\n\nNow: " + asked;
     }
 
     /// Apps opened in this chat, in order, the latest of each kept.
@@ -298,14 +433,15 @@ static class ActionEngine
         return line + "\n";
     }
 
-    static JsonObject Body(OllamaModel model, JsonArray messages, bool stream, int tokens)
+    static JsonObject Body(OllamaModel model, JsonArray messages, bool stream, int tokens, bool tools = true)
     {
         var body = new JsonObject
         {
-            ["model"] = model.Name, ["messages"] = messages, ["stream"] = stream, ["keep_alive"] = "5m",
+            ["model"] = model.Name, ["messages"] = messages, ["stream"] = stream, ["keep_alive"] = KeepAlive(model),
             ["options"] = new JsonObject { ["num_ctx"] = ContextTokens, ["num_predict"] = tokens, ["temperature"] = 0, ["presence_penalty"] = 0 },
         };
         if (model.Thinks) body["think"] = false;
+        if (tools && UsesTools(model)) body["tools"] = ActionTools.All();
         return body;
     }
 

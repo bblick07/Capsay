@@ -139,7 +139,7 @@ sealed class CapsayApp
             settings.Watch(name, LoadSpeech);
         foreach (var name in new[] { nameof(Settings.CleanupModel), nameof(Settings.S1Styling), nameof(Settings.OllamaModel), nameof(Settings.CleanupModelPath), nameof(Settings.ModelsFolder) })
             settings.Watch(name, LoadCleanup);
-        foreach (var name in new[] { nameof(Settings.AskModel), nameof(Settings.PcControl), nameof(Settings.ActionModel), nameof(Settings.AiModelPath), nameof(Settings.VisionModelPath) })
+        foreach (var name in new[] { nameof(Settings.AskModel), nameof(Settings.PcControl), nameof(Settings.ActionModel), nameof(Settings.ModelTier), nameof(Settings.AiModelPath), nameof(Settings.VisionModelPath) })
             settings.Watch(name, () => Ui(conversation.ModelChanged));
         foreach (var name in new[] { nameof(Settings.VoiceId), nameof(Settings.Butler) })
             settings.Watch(name, conversation.RefreshVoice);

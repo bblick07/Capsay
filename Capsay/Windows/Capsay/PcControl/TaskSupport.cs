@@ -38,7 +38,7 @@ sealed class TaskBatch
     public sealed class Failure(string message) : Exception(message);
 
     public const int MaxSteps = 6;
-    static readonly HashSet<string> Allowed = ["click", "type", "key", "scroll", "open_app", "open_url", "search", "wait"];
+    public static readonly HashSet<string> Allowed = ["click", "type", "key", "scroll", "open_app", "open_url", "search", "wait"];
 
     public List<JsonObject> Steps { get; } = [];
     public Expect Expected { get; private set; } = new();

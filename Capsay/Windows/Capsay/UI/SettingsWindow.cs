@@ -186,10 +186,13 @@ sealed class SettingsWindow : Window
         address.LostFocus += (_, _) => s.AddressAs = address.Text;
         var addressRow = Field("Address me as", address);
         addressRow.Visibility = s.Butler ? Visibility.Visible : Visibility.Collapsed;
+        var tierNote = Note(s.ModelTier.About());
         return Page(
             Section("Model",
+                Field("Model", Combo(Enum.GetValues<ModelTier>().Select(t => (t.Title(), (object)t)), s.ModelTier, v => { s.ModelTier = (ModelTier)v; tierNote.Text = s.ModelTier.About(); _ = LoadModels(); })),
+                tierNote,
                 Field("Ask AI model", askModel),
-                Note("Ask AI uses Ollama on this PC unless you set another AI server below. Install it from ollama.com and open it once. \"Automatic\" uses Qwen3-VL 4B (Speed): one model answers questions, does PC Control and can see the screen. It downloads the first time (about 3.3 GB).")),
+                Note("Ask AI uses Ollama on this PC unless you set another AI server below. Install it from ollama.com and open it once. \"Automatic\" uses the choice above: one model answers questions, does PC Control and can see the screen. Another model or AI server is used instead.")),
             Section("Other AI server (optional)",
                 Field("Address (e.g. localhost:1234)", server), warning,
                 Field("API key (only if the server needs one)", key),
@@ -225,7 +228,7 @@ sealed class SettingsWindow : Window
                 Check("PC Control: Capsay works out whether you are asking or giving a command. Off means it only answers.", s.PcControl, v => s.PcControl = v),
                 Field("Action model", actionModel),
                 Note(VoiceShortcuts.ModelAdvice()),
-                Note("Automatic uses Qwen3-VL 4B, downloading it the first time (about 3.3 GB). Pick any model you have in Ollama (\"ollama pull <name>\" adds one); Ask AI follows it unless given its own. A .gguf file can be set on the Models tab."),
+                Note("Automatic uses Speed or Performance, whichever is picked on the Ask AI tab. Pick any model you have in Ollama (\"ollama pull <name>\" adds one); Ask AI follows it unless given its own. A .gguf file can be set on the Models tab."),
                 Note("Closing apps, sending, deleting, buying, and anything typed in a terminal ask first. Password fields are never typed into. Capsay can't delete files, run commands or send texts.")),
             Section("Screen tasks",
                 Note("Ask for a job that takes many steps (\"go to Amazon and add AA batteries to my cart\", \"fill in this form\", \"take over\") and Capsay works the screen step by step. It reads each window's buttons and text, and looks at a picture only when it needs to."),

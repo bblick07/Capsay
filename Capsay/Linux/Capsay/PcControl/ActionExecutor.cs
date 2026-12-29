@@ -209,7 +209,7 @@ sealed class ActionExecutor
         return new ActionContext
         {
             Process = app.Process, AppName = app.Name, IsBrowser = app.IsBrowser || app.IsChromium,
-            FocusedRole = focus.Role, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal,
+            FocusedRole = focus.Role, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, KeepsFiles = ActionEngine.Performing,
         };
     }
 
@@ -364,7 +364,7 @@ sealed class ActionExecutor
         try
         {
             await Task.Delay(30, token);
-            if (X11.Available && X11.Pid(X11.At(p.X, p.Y, skipSelf: true)) != app.Pid) throw new SayException("Another window is covering that.");
+            await Uncover(p, app, token);
             await InputInjector.Click(p.X, p.Y);
             await Task.Delay(120, token);
         }
@@ -381,6 +381,19 @@ sealed class ActionExecutor
         finally { SetPanelClickThrough(false); }
         token.ThrowIfCancellationRequested();
         return down ? "Scrolled down" : "Scrolled up";
+    }
+
+    /// Something lies over the spot: Performance brings the app's own window forward once, then looks again.
+    static async Task Uncover(Native.POINT at, ForegroundApp app, CancellationToken token)
+    {
+        bool Clear() => !X11.Available || X11.Pid(X11.At(at.X, at.Y, skipSelf: true)) == app.Pid;
+        if (Clear()) return;
+        if (ActionEngine.Performing)
+        {
+            BringToFront(app.Window);
+            for (int i = 0; i < 6; i++) { await Task.Delay(250, token); if (Clear()) return; }
+        }
+        throw new SayException("Another window is covering that.");
     }
 
     async Task PointerClick(UiaScanner.Match target, ForegroundApp app, CancellationToken token)
@@ -415,7 +428,7 @@ sealed class ActionExecutor
         try
         {
             await Task.Delay(30, token);
-            if (X11.Available && X11.Pid(X11.At(point.X, point.Y, skipSelf: true)) != app.Pid) throw new SayException("Another window is covering that.");
+            await Uncover(point, app, token);
             if (Front().Pid != app.Pid) throw new SayException("You switched apps, so I stopped.");
             await InputInjector.Click(point.X, point.Y);
             await Task.Delay(120, token);

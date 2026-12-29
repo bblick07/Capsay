@@ -49,8 +49,8 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 - 🧩 **Your choice of model.** Pick any model you've downloaded in Ollama, with a suggestion for your computer's memory or graphics card.
 - 🖥️ **Voice commands.** "Open Spotify", "turn the volume down", "set a timer for 10 minutes", "dark mode on".
 - ✏️ **Rewrite what you wrote.** Select text and say "fix the grammar", "make this sound more professional", "make that shorter" or "translate this to Spanish". Undo brings the original back.
-- 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and a bar showing the task and, on the Mac, which step it's on. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
-- 📁 **Find files (Mac, Performance model).** "Open the last file I downloaded", "find the essay I worked on yesterday". Searches by name, type, folder or day.
+- 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and a bar showing the task and which step it's on. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
+- 📁 **Find files (Performance model).** "Open the last file I downloaded", "find the essay I worked on yesterday". Searches by name, type, folder or day.
 - 🗣️ **Hands-free mode** and an optional **"Hey Jarvis"** wake word.
 - 🔒 **Safety built into the code.** Capsay always asks before sending, buying, deleting or quitting anything, and you can answer out loud. It ignores instructions written on web pages and never types into password fields.
 - 🧭 **Guided tour.** A short walkthrough of every feature opens on first launch, and any time from the menu.
@@ -60,15 +60,15 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 6.0.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v6.0.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
-| **Windows** | 5.2.1 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v5.2.1) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
-| **Linux** | 5.2.1 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v5.2.1) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
+| **Mac** | 6.1.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v6.1.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Windows** | 6.1.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v6.1.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Linux** | 6.1.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v6.1.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v6.0.0) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v6.1.0) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
@@ -83,7 +83,7 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 ## Install on Windows
 
-1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v5.2.1).
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v6.1.0).
 2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
 3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
 4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.
@@ -97,7 +97,7 @@ If dictation says the microphone is blocked, go to Windows **Settings → Privac
 
 ## Install on Linux
 
-1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v5.2.1) and extract it somewhere permanent, such as your home folder:
+1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v6.1.0) and extract it somewhere permanent, such as your home folder:
    ```bash
    tar -xzf Capsay-Linux.tar.gz
    ```
@@ -133,7 +133,7 @@ Each download includes a `Read Me First.txt` with the full guide.
 
 ## Speed or Performance
 
-From 6.0.0 on the Mac, **Settings → AI Power** has two models to choose from. Speed is the default. Windows and Linux use Speed.
+Capsay has two models to choose from: **Settings → AI Power** on the Mac, **Settings → Ask AI** on Windows and Linux. Speed is the default.
 
 | Test | Speed (Qwen3-VL 4B) | Performance (Qwen 3.5 4B) |
 |---|---|---|
@@ -148,7 +148,7 @@ From 6.0.0 on the Mac, **Settings → AI Power** has two models to choose from. 
 | Getting ready after a break | about 6 s | about 15 s, sometimes longer |
 | Model memory while in use | **about 4 GB** | about 5 GB |
 
-Our own tests, on an M4 MacBook Air with 16 GB. A pass means the model answered correctly or picked the right action, not that every job was finished in a real app: 34 of Performance's passes hand the job to the screen agent, which works well in some apps and gets stuck in others. All but the fresh requests helped tune Performance. [See every test and answer](Capsay/Docs/Model-Tests.md).
+Our own tests of the Mac version, on an M4 MacBook Air with 16 GB. The Windows and Linux versions haven't been tested on real PCs yet. A pass means the model answered correctly or picked the right action, not that every job was finished in a real app: 34 of Performance's passes hand the job to the screen agent, which works well in some apps and gets stuck in others. All but the fresh requests helped tune Performance. [See every test and answer](Capsay/Docs/Model-Tests.md).
 
 ## Speed
 

@@ -151,6 +151,8 @@ enum ActionEngine {
         if tools, steps.count == 1, steps[0]["action"] as? String == "open_app" || steps[0]["url"] != nil,
            asked.range(of: #"(?i)\b(?:open|launch|start|go to|pull up|bring up)\b.+\b(?:and|then)\s+\w"#, options: .regularExpression) != nil,
            !(steps[0]["app"] as? String ?? "").lowercased().contains(" and ") { steps = [["action": "do_task", "goal": asked]] }
+        // "Search Photos for beach, then open Calculator and press 5" came back as three steps, one missing.
+        if tools, steps.count > 1, steps.count < Self.jobs(in: asked) || Self.searchesApp(steps, asked) { steps = [["action": "do_task", "goal": asked]] }
         // "Save this as a PDF" is about what is open, not a file called "this".
         if tools, steps.count == 1, steps[0]["action"] as? String == "find_file",
            ["this", "that", "it", "these", "those"].contains((steps[0]["name"] as? String ?? "").lowercased()) { steps = [["action": "do_task", "goal": asked]] }
@@ -169,6 +171,25 @@ enum ActionEngine {
                 if let text = (line["message"] as? [String: Any])?["content"] as? String, !text.isEmpty { await onText(text) }
             }
         }
+    }
+
+    /// "Open the App Store and search for Duolingo": typed blind, the words never reach the search box.
+    static func searchesApp(_ steps: [[String: Any]], _ asked: String) -> Bool {
+        guard steps.first?["action"] as? String == "open_app", let app = steps[0]["app"] as? String else { return false }
+        // "Open Music and search for jazz" is about Music; in a browser, a web search is what was meant.
+        let browser = app.range(of: #"(?i)safari|chrome|opera|firefox|edge|brave|arc|browser"#, options: .regularExpression) != nil
+        guard let typed = steps.compactMap({ $0["text"] as? String ?? (browser ? nil : $0["query"] as? String) }).first else { return false }
+        if asked.range(of: #"(?i)\b(?:search|look)(?: up| for)?\b"#, options: .regularExpression) != nil { return true }
+        // "Open Calculator and figure out 15 percent of 80": a sum of its own needs an answer, so someone has to look.
+        return typed.contains(where: \.isNumber) && !asked.lowercased().contains(typed.lowercased())
+    }
+
+    /// How many things a request asks for: its first, and each "and", "then" or comma that starts another
+    /// with a verb. "Add eggs and bread" is one.
+    static func jobs(in text: String) -> Int {
+        let verb = "open|launch|go|search|find|look|play|type|write|press|click|turn|set|close|quit|send|text|email|call|make|create|add|save|copy|paste|scroll|start|show|put|read|tell|check|choose|select|pick|work"
+        guard let regex = try? NSRegularExpression(pattern: "(?i)(?:,|;|\\band\\b|\\bthen\\b)\\s+(?:(?:and|then|also|please)\\s+)*(?:\(verb))\\b") else { return 1 }
+        return 1 + regex.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
     }
 
     /// "Never mind" on its own is about Capsay, not the Mac: the model once closed a window for it.

@@ -33,13 +33,12 @@ This makes `build/Capsay-Windows.zip`. It holds a single `Capsay.exe` (self-cont
 | Task overlay (NSPanel) | Two topmost WPF windows: a click-through glow and a no-activate bar |
 | Global event monitor for takeover | The same low-level keyboard and mouse hooks Capsay already uses |
 
-Ask AI, PC Control and screen reading use one model, Qwen3-VL 4B (the Mac's Speed setting; Skills isn't ported). Settings > Models takes a path for each model: a speech model folder, a cleanup GGUF, an AI GGUF or Ollama name, and a vision projector GGUF.
+Ask AI, PC Control and screen reading use one model: Qwen3-VL 4B (Speed, the default) or Qwen 3.5 4B (Performance), picked in Settings > Ask AI. Settings > Models takes a path for each model: a speech model folder, a cleanup GGUF, an AI GGUF or Ollama name, and a vision projector GGUF.
 
 Settings live in `%APPDATA%\Capsay\settings.json`, memory in `%APPDATA%\Capsay\memory.txt`, models in `%LOCALAPPDATA%\Capsay\Models`, the log in `%LOCALAPPDATA%\Capsay\capsay.log`.
 
 ## Matches the Mac version, except
 
-- Speed only (Qwen3-VL 4B); the Mac's Skills choice (8B) isn't ported.
 - Calendar and mail use classic Outlook; Siri, Messages and Siri Suggestions events have no Windows equivalent.
 
 ## Not tested on Windows yet

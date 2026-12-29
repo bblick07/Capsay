@@ -1,6 +1,6 @@
 # Model tests: Speed and Performance
 
-Run on December 29, 2026, on an M4 MacBook Air with 16 GB, for Capsay 6.0.0 on the Mac.
+Run on December 29, 2026, on an M4 MacBook Air with 16 GB, for Capsay 6.0.0 on the Mac. Windows and Linux got Performance in 6.1.0 and haven't been scored on real PCs.
 
 - **Speed:** Qwen3-VL 4B. **Performance:** Qwen 3.5 4B (Q4_K_M).
 - A request passes if the model does what was asked, answers correctly, or hands the job to the part of Capsay that can do it. 34 of Performance's passes on single requests hand the job to the screen agent, which doesn't always finish it in real apps.

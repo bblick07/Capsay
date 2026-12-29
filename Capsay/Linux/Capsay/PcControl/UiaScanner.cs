@@ -72,9 +72,12 @@ static class UiaScanner
         {
             // Counted as a person would: what is on screen now, from the top.
             var seen = new HashSet<string>();
+            // Whatever a "Watch" button plays is an ad.
+            var ads = nodes.Where(n => n.InWeb && n.Url != null && n.Labels.Any(l => l.Trim().Equals("watch", StringComparison.OrdinalIgnoreCase)))
+                .Select(n => ClickTarget.VideoKey(n.Url!)).OfType<string>().ToHashSet();
             var items = nodes.Where(n => n.InWeb && n.Role == "link" && !Hidden(n) && n.Box.Width > 20 && n.Url != null)
                 .Where(n => target.Kind == ClickTarget.Kinds.Video
-                    ? ClickTarget.VideoKey(n.Url!) != null
+                    ? ClickTarget.VideoKey(n.Url!) is { } video && !ads.Contains(video)
                     : n.Labels[0].Length > 12 && !IsSearchEngineLink(n.Url!))
                 .OrderBy(n => n.Box.Y).ThenBy(n => n.Box.X)
                 .ToList();

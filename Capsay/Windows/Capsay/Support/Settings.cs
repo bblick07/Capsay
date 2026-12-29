@@ -58,14 +58,23 @@ static class S1Stylings
     };
 }
 
-/// Speed: one Qwen3-VL 4B model answers, runs commands and reads the screen, so nothing is
-/// ever swapped in or out. (The Mac's Skills choice isn't ported.)
+/// Speed or performance. Each is one model that answers, runs commands and works the screen, so
+/// nothing is ever swapped in or out.
+enum ModelTier { Speed, Performance }
+
 static class ModelTiers
 {
+    public const string Performance = "qwen3.5:4b-q4_K_M";
+    public static string Model(this ModelTier tier) => tier == ModelTier.Performance ? Performance : Speed;
+    public static string Title(this ModelTier tier) => tier == ModelTier.Performance ? "Performance (Qwen 3.5 4B)" : "Speed (Qwen3-VL 4B)";
+    public static string About(this ModelTier tier) => tier == ModelTier.Performance
+        ? "Understands more of what you ask, a little slower. Takes longer to get ready, and about 5 GB of memory while in use. Downloads 3.3 GB the first time."
+        : "The quickest. About 4.5 GB of memory while Ask AI is open. Downloads 3.3 GB the first time.";
+
     public const string Speed = "qwen3-vl:4b-instruct";
 
     /// Models Capsay itself loads; others in Ollama are left alone.
-    public static readonly HashSet<string> CapsayModels = ["gemma3:1b", "capsay-action:4b", "qwen3.5:4b", "gemma4:e4b", Speed, "capsay-custom:latest"];
+    public static readonly HashSet<string> CapsayModels = ["gemma3:1b", "capsay-action:4b", "qwen3.5:4b", "gemma4:e4b", Speed, Performance, "capsay-custom:latest"];
 }
 
 /// How the pointer moves when Capsay drives it: slow enough to follow, or straight there.
@@ -163,6 +172,8 @@ sealed class Settings : INotifyPropertyChanged
     public bool PcControl { get => pcControl; set => Set(ref pcControl, value); }
     /// Empty means automatic.
     public string ActionModel { get => actionModel; set => Set(ref actionModel, value); }
+    ModelTier modelTier = ModelTier.Speed;
+    public ModelTier ModelTier { get => modelTier; set => Set(ref modelTier, value); }
     public bool LaunchAtLogin { get => launchAtLogin; set => Set(ref launchAtLogin, value); }
     string microphone = "";
     /// Empty means the one Windows uses by default.

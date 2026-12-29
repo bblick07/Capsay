@@ -24,7 +24,8 @@ sealed class TaskOverlay
     readonly Border ring;
     readonly System.Windows.Shapes.Path pointer;
     readonly Ellipse ripple;
-    readonly TextBlock caption = Theme.Label("", 13, weight: FontWeights.SemiBold), hint = Theme.Label(RunningHint, 11, Theme.Muted);
+    readonly TextBlock caption = Theme.Label("", 13, weight: FontWeights.SemiBold), hint = Theme.Label(RunningHint, 11, Theme.Muted),
+        goal = Theme.Label("", 11, weight: FontWeights.SemiBold), progress = Theme.Label("", 11, Theme.Blue, FontWeights.SemiBold);
     readonly Button pause, resume, stop;
     Point? cursorAt; // canvas coordinates
     Rect screen;
@@ -85,17 +86,19 @@ sealed class TaskOverlay
         resumeLit(true);
         (stop, _) = Theme.Circle("\uE71A", "Stop", () => OnStop());
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { pause, resume, stop } };
-        caption.TextAlignment = hint.TextAlignment = TextAlignment.Right;
+        goal.TextAlignment = progress.TextAlignment = caption.TextAlignment = hint.TextAlignment = TextAlignment.Right;
+        goal.TextWrapping = TextWrapping.NoWrap;
+        goal.TextTrimming = TextTrimming.CharacterEllipsis;
         var note = new Border
         {
             CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 9, 14, 9), Background = Theme.Brush(Theme.Glass, 0.94), Effect = Theme.Shadow,
             BorderBrush = Theme.Brush(Theme.Blue, 0.45), BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
-            MaxWidth = 290, Child = new StackPanel { Children = { caption, hint } },
+            MaxWidth = 290, Child = new StackPanel { Children = { goal, progress, caption, hint } },
         };
         controls = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, Topmost = true, ShowInTaskbar = false,
-            ShowActivated = false, ResizeMode = ResizeMode.NoResize, Width = 320, Height = 190, FontFamily = Theme.Font,
+            ShowActivated = false, ResizeMode = ResizeMode.NoResize, Width = 320, Height = 230, FontFamily = Theme.Font,
             Content = new StackPanel { Margin = new Thickness(12), Children = { row, note } },
         };
         // Takes clicks, but never the focus: the task's app stays in front.
@@ -105,6 +108,9 @@ sealed class TaskOverlay
     }
 
     public string Caption { get => caption.Text; set => caption.Text = value; }
+    /// The job, in the person's words, and how far it has got.
+    public string Goal { get => goal.Text ?? ""; set => goal.Text = value; }
+    public string Progress { get => progress.Text ?? ""; set => progress.Text = value; }
     public string Hint { get => hint.Text; set => hint.Text = value; }
 
     public bool Paused
@@ -126,6 +132,7 @@ sealed class TaskOverlay
     {
         screen = ScreenGrab.Display(area);
         Caption = "Getting started";
+        Goal = Progress = "";
         Hint = RunningHint;
         Paused = false;
         ring.Visibility = Visibility.Collapsed;

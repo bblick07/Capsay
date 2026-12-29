@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 6.0.0** (build 97), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 6.1.0** (build 98), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -292,3 +292,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **5.2.0** | Rewrite selected text by voice (grammar, tone, length, translation), translate pages, days until a date, and Save as PDF. |
 | **5.2.1** | Other AI server fixes: errors and thinking-only replies are explained, tool calls work, local servers warm up, and Capsay asks which model to use when several are listed. |
 | **6.0.0** | Mac: choose Speed (Qwen3-VL 4B, the default, unchanged) or Performance (Qwen 3.5 4B) in Settings. Performance picks the right action more often, uses Ollama's tool calling, never deletes files, doesn't type details nobody gave it, and finds and opens files by name, type, folder or day. The bar shown during a screen task names the task and the step. |
+| **6.1.0** | Performance comes to Windows and Linux, with file finding and the task and step in the bar. With Performance, screen tasks get stuck less: they open the app the job names, stop repeating clicks that do nothing, clear Calculator before a new sum, and don't report a number the screen never showed. Mac: "make the screen brighter" and "brightness 60%" work without Siri, and quitting no longer crashes. Both models skip YouTube's ads when picking a video. |

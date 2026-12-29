@@ -191,6 +191,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interrupter.stop()
         conversation.close()
         keys.stop() // gives Caps Lock back
+        // Leaving the usual way frees the graphics memory while the cleanup model still uses it, and
+        // llama.cpp then crashes on the way out. macOS takes all of it back anyway.
+        UserDefaults.standard.synchronize()
+        _exit(0)
     }
 
     /// Without this, `kill` or Ctrl-C would leave Caps Lock remapped.

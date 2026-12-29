@@ -20,6 +20,34 @@ sealed class DirectControls
     /// Anything else happened since the file search, so "open it" no longer means a file.
     public void ForgetFound() => foundIsLatest = false;
 
+    string Listed => string.Join("\n", found.Select((p, i) => $"{i + 1}. {Path.GetFileName(p)}, in {Path.GetFileName(Path.GetDirectoryName(p))}"));
+
+    /// The Performance model's file search. Opens a file only when it fits all of what was asked.
+    public async Task<Reply> Find(FileFinder search, CancellationToken token)
+    {
+        var result = await Task.Run(() => search.Search(), token);
+        if (result.Files.Count == 0 && result.CutShort) return new Reply("I ran out of time before I'd looked through all your folders. Try naming the folder it's in.", IsAction: false);
+        found = result.Files;
+        foundIsLatest = found.Count > 0;
+        if (found.Count == 0)
+            return new Reply($"I couldn't find a file {(search.Words.Count == 0 ? "like that" : "called " + string.Join(" ", search.Words))}{(search.Folder == "anywhere" ? "." : $" in {search.Folder}.")}", IsAction: false);
+        if (search.Opens && result.Missed == null)
+        {
+            if (search.Kind == "folder" && Directory.Exists(found[0]))
+            {
+#if LINUX
+                Process.Start("xdg-open", [found[0]]);
+#else
+                Process.Start(new ProcessStartInfo(found[0]) { UseShellExecute = true });
+#endif
+                return new Reply($"Opened {Path.GetFileName(found[0])}");
+            }
+            if (await Run(new DirectRequest.OpenFound(0), token) is { } opened) return opened;
+        }
+        if (found.Count == 1 && result.Missed == null) return new Reply($"Found {Path.GetFileName(found[0])}. Say \"open it\".", IsAction: false, Data: true);
+        return new Reply((result.Missed == null ? "" : result.Missed + ":\n") + Listed, IsAction: false, Data: true);
+    }
+
     public async Task<Reply?> Run(DirectRequest request, CancellationToken token)
     {
         switch (request)
@@ -66,11 +94,11 @@ sealed class DirectControls
             case DirectRequest.FindFile f:
                 var words = Text.Normalize(f.Query).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("the" or "my" or "a" or "file" or "document")).ToList();
                 if (words.Count == 0) return null;
+                if (ActionEngine.Performing) return await Find(new FileFinder { Words = words }, token);
                 found = await Task.Run(() => FileSearch.Find(words), token);
                 foundIsLatest = found.Count > 0;
                 if (found.Count == 0) return new Reply($"I couldn't find a file called {f.Query}.", IsAction: false);
-                var listed = string.Join("\n", found.Select((p, i) => $"{i + 1}. {Path.GetFileName(p)}, in {Path.GetFileName(Path.GetDirectoryName(p))}"));
-                return new Reply(found.Count == 1 ? $"Found {Path.GetFileName(found[0])}. Say \"open it\"." : listed, IsAction: false, Data: true);
+                return new Reply(found.Count == 1 ? $"Found {Path.GetFileName(found[0])}. Say \"open it\"." : Listed, IsAction: false, Data: true);
             case DirectRequest.OpenFound o:
             {
                 if (!foundIsLatest) throw new SayException("Open what? Say its name."); // a model would guess

@@ -134,6 +134,7 @@ enum StressHarness {
         ReplySpeaker.silent = true
         let conversation = ConversationModel()
         conversation.speakReplies = false
+        if ProcessInfo.processInfo.arguments.contains("-trace") { TaskAgent.trace = { emit(["trace": $0]) } }
         conversation.open()
         try? await Task.sleep(for: .seconds(30)) // the model loads and warms up
         for text in requests {

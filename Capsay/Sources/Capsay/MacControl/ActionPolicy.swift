@@ -125,6 +125,7 @@ enum ActionPolicy {
             if terminals.contains(c.bundleID) { return ["cmd+t", "cmd+n", "cmd+tab", "cmd+c"].contains(name) ? .run : ask }
             if sensitive.contains(where: c.bundleID.hasPrefix) { return name == "cmd+tab" ? .run : ask }
             if name == "enter" {
+                if c.keepsFiles, c.bundleID == "com.apple.calculator" { return .run } // equals, and nothing else
                 if c.focusedIsSecure || isEditor(c) || messaging.contains(where: c.bundleID.hasPrefix) { return ask }
                 // In web text areas Return usually sends (chat, mail, comments); in single-line fields it searches.
                 if c.isBrowser { return ["AXTextField", "AXComboBox", "AXSearchField"].contains(c.focusedRole ?? "") ? .run : ask }

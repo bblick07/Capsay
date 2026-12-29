@@ -406,6 +406,14 @@ sealed class ConversationModel
         if (kind is QuestionKind.Live && (!command || lookup)) { await LookUp(text, token); return; }
         if (command) { await Answer(Kind.Act, token); return; }
         // Already in memory, and the better of the two: no reason to swap it out for a question.
+        // Performance answers in words or looks for itself: without its tools it made up "what did I download
+        // this week". A follow-up on something just looked up still goes to the one that saw it.
+        if (ActionEngine.Performing)
+        {
+            var saw = Messages.Take(Math.Max(0, Messages.Count - 1)).LastOrDefault(m => m.Role != ChatMessage.Roles.User)?.FromPage == true;
+            await Answer(saw ? Kind.Ask : Kind.Act, token);
+            return;
+        }
         await Answer(await WarmActionModel() != null ? Kind.Act : Kind.Ask, token);
     }
 
@@ -678,6 +686,19 @@ sealed class ConversationModel
             var asked = history.LastOrDefault(m => m.Role == ChatMessage.Roles.User)?.Text;
             // The model can't see the screen, but it can ask for it to be read.
             if (whole.Contains("\"read_screen\"") && asked != null) { await ReadPage(asked, token); return; }
+            if (FileFinder.Read(whole) is { } search)
+            {
+                SetStatus(new Status.Acting());
+                var reply = await direct.Find(search, token);
+                token.ThrowIfCancellationRequested();
+                if (reply.IsAction)
+                {
+                    Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = reply.Text });
+                    if (SpeakReplies) speaker.Add(Polite(reply.Text) + ".\n");
+                }
+                else Say(reply.Text, reply.Data);
+                return;
+            }
             // A job of many steps, or one that needs to look between steps, runs as a task.
             if ((TaskGoal(whole) ?? (TooManySteps(whole) ? asked : null)) is { } goal) { await RunTask(goal, token); return; }
             var steps = PcAction.Parse(whole);
@@ -825,6 +846,8 @@ sealed class ConversationModel
         Overlay.OnResume = ResumeTask;
         Overlay.OnStop = () => StopTask("Stopped.");
         task.OnStep = (caption, rect) => Overlay.Step(caption, rect);
+        task.OnProgress = (part, parts, step) => Overlay.Progress =
+            string.Join(" · ", new[] { parts > 1 ? $"Part {part} of {parts}" : "", step > 0 ? $"Step {step}" : "" }.Where(s => s.Length > 0));
         task.OnNeedsPerson = why =>
         {
             PauseTask(why);
@@ -840,6 +863,7 @@ sealed class ConversationModel
         var app = AppWatcher.ForReading;
         var frame = app != null ? Native.FrameOf(app.Window) : default;
         Overlay.Show(frame.Width > 0 ? new Rect(frame.Left, frame.Top, frame.Width, frame.Height) : null);
+        Overlay.Goal = goal.Length > 0 ? char.ToUpperInvariant(goal[0]) + goal[1..] : "";
         takeoverQuietUntil = DateTime.Now.AddSeconds(1);
         Executor.TaskGoal = goal;
         TaskRunningChanged?.Invoke(true);

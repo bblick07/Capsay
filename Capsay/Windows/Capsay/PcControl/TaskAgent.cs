@@ -19,6 +19,17 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     public Action<string, bool> OnDone = (_, _) => { };
     /// The task needs the person (a bot check): pause and tell them.
     public Action<string> OnNeedsPerson = _ => { };
+    /// Which part of the job this is, of how many, and which step since it began. How many steps are left isn't known.
+    public Action<int, int, int> OnProgress = (_, _, _) => { };
+    int stepNumber;
+
+    /// Performance has its own instructions and checks; every other model keeps the ones it was tested with.
+    readonly bool tuned = ActionEngine.UsesTools(model);
+    string SystemText => (tuned ? TunedPrompt : Prompt) + (sees ? Seeing : "");
+    /// Everything the screens have shown in this job, to check typed details against.
+    string seen = "";
+    /// Any part of this job has done something beyond opening an app.
+    bool didEver;
 
     readonly List<Step> steps = [];
     const int MaxSteps = 25;
@@ -52,6 +63,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     public async Task<string> Run(string goal, CancellationToken token)
     {
         whole = goal;
+        if (tuned && ActionPolicy.AsksToDeleteFiles(goal)) return ActionPolicy.KeepsFiles;
         // A task that names a site starts on that site, opened directly: left to the model, it
         // clicked around the browser's start page instead.
         if (Site(goal) is { } url)
@@ -80,9 +92,11 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         {
             partIndex = i;
             var part = parts[i];
-            if (parts.Count > 1) OnStep($"Part {i + 1} of {parts.Count}: {part}", null);
+            if (parts.Count > 1) { OnProgress(i + 1, parts.Count, stepNumber); OnStep(part, null); }
             // "In Outlook, email Mom ...": start the part in that app rather than leave it to the model.
             if (parts.Count > 1 && PartApp(part) is { } partApp) await SwitchTo(partApp, token);
+            // "Open Notepad and ...": left to the model, it clicked around the app that happened to be in front.
+            else if (tuned && FirstApp(part) is { } first && IsApp(first)) await SwitchTo(first, token);
             switch (await RunPart(part, token))
             {
                 case Outcome.Done d:
@@ -104,6 +118,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         var didSomething = false; // beyond opening an app or waiting, in this part
         var lastError = "";
         var triedReady = false;
+        int unseenNumbers = 0;
+        var before = "";
+        var idle = new Dictionary<string, int>(); // steps that changed nothing on this screen
         for (int round = 0; round < 15; round++)
         {
             if (++stepsTaken > MaxSteps) return new Outcome.Stopped("That was taking too many steps, so I stopped. Tell me what to do next.");
@@ -121,6 +138,12 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 screen = await Look(true, token);
             }
             if (screen.SaysAddedToCart) addedToCart = true;
+            var listed = string.Join("\n", screen.Controls.Select(c => c.Labels[0] + " " + (c.Value ?? "")));
+            var now = $"{screen.Name}|{screen.Url}|{screen.Text}|{screen.Window}|{listed}";
+            if (now != before) idle.Clear(); else if (lastAction.Length > 0 && !LastFailed) idle[lastAction] = idle.GetValueOrDefault(lastAction) + 1;
+            before = now;
+            seen += "\n" + screen.Text + "\n" + listed;
+            if (seen.Length > 20_000) seen = seen[^20_000..];
             OnStep(screen.Picture == null ? "Thinking" : "Looking at the screen", null);
             var asked = Stopwatch.StartNew();
             // The right button already on screen needs no model. Tried once; if it fails, the model takes over.
@@ -130,7 +153,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             var reply = button != null ? $"{{\"do\":\"click\",\"id\":{screen.Controls.IndexOf(button) + 1}}}" : await Ask(goal, screen, token);
             Log.Info($"task step read={readMs}ms model={asked.ElapsedMilliseconds}ms{(screen.Picture != null ? " picture" : "")}{(screen.Recognized ? " text_recognition" : "")}");
             await WaitIfPaused(token);
-            if (Parse(reply) is not { } step)
+            if (((tuned ? Several(reply) : null) ?? Parse(reply)) is not { } step)
             {
                 failuresInARow++;
                 steps.Add(new Step("Replied with something that wasn't a step; reply with one JSON object", true));
@@ -141,6 +164,16 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             if (kind == "done")
             {
                 var say = Str(step, "say") is { Length: > 0 } s ? s : "Done.";
+                // It typed "48*12", never pressed equals, and reported 576 from its own head.
+                if (tuned && UnseenNumber(say, whole + "\n" + seen) is { } number)
+                {
+                    if (++unseenNumbers <= 2)
+                    {
+                        steps.Add(new Step($"You said {number}, but that is not on the screen. Finish the job so the screen shows the result, then report what it shows.", true));
+                        continue;
+                    }
+                    say += $" I couldn't see {number} on the screen to check it.";
+                }
                 // Small models use "done" to report progress ("Next, I'll add the event"). That isn't the end.
                 if (partIndex == parts.Count - 1 && earlyDones < 2 && SoundsUnfinished(say))
                 {
@@ -158,10 +191,11 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 // A part (not the last) that only opened an app hasn't been done yet. Also for one-part
                 // jobs that ask for more than opening something ("add ... to my cart").
                 var onlyOpening = Regex.IsMatch(goal, @"(?i)\b(?:open|find|read|look|check|see|go to|switch to|launch)\b") && !TaskHint.AsksForMoreThanOpening(goal);
-                if (!didSomething && emptyDones < 2 && (parts.Count > 1 || TaskHint.AsksForMoreThanOpening(goal)) && !onlyOpening)
+                // "Add 19.99 and 24.50": part one typed the whole sum, so the next parts have nothing left to do.
+                if (!didSomething && emptyDones < (tuned && didEver ? 1 : 2) && (parts.Count > 1 || TaskHint.AsksForMoreThanOpening(goal)) && !onlyOpening)
                 {
                     emptyDones++;
-                    steps.Add(new Step($"You replied done, but nothing has been done for this part yet besides opening or waiting. Do it now: {goal}", true));
+                    steps.Add(new Step($"You replied done, but nothing has been done for this part yet besides opening or waiting. {(tuned && didEver ? "If the screen shows an earlier part already did it, reply done again; if not, do" : "Do")} it now: {goal}", true));
                     continue;
                 }
                 // "Add ... to my cart" is done only once Add to Cart was really pressed, whatever the model says.
@@ -197,6 +231,20 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 steps.Add(new Step($"You already tried {Describe(step)} and it failed, so it wasn't done again. Choose a different way: another control, a keyboard shortcut (ctrl+s saves, ctrl+w closes, enter submits), or reply done and explain the problem.", true));
                 continue;
             }
+            // Click, wait, click, wait: each worked, and nothing came of it.
+            if (tuned && idle.GetValueOrDefault(signature) >= (kind == "wait" ? 2 : 1))
+            {
+                if (++blocked >= 4) return new Outcome.Stopped("I kept trying, but nothing changed on the screen, so I stopped.");
+                steps.Add(new Step($"{Describe(step)} changed nothing on the screen, so it wasn't done again. That is not the way: use a different control or a keyboard shortcut, or reply done and say what you couldn't do.", true));
+                continue;
+            }
+            // Nothing made up goes into a field: an email, time or number has to come from the goal or a screen.
+            if (tuned && InventedDetail(step, whole + "\n" + seen + "\n" + string.Join("\n", steps.Select(s => s.Text))) is { } invented)
+            {
+                if (++blocked >= 4) return new Outcome.Stopped($"I needed a detail I don't have, so I stopped before typing “{Text.Brief(invented)}”. Tell me what to put there.");
+                steps.Add(new Step($"Not typed: “{invented}” is not in the goal or on any screen so far. Use the real one, or reply done and say what is missing.", true));
+                continue;
+            }
             // The same successful step twice in a row: its result is already on screen.
             repeats = signature == lastAction ? repeats + 1 : 0;
             if (repeats >= 2) return new Outcome.Stopped("I kept trying the same thing without getting further, so I stopped.");
@@ -214,9 +262,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                     var (done, problem) = await RunBatch(batch, screen, token);
                     steps.Add(new Step(done + (problem != null ? ". Then: " + problem : ""), problem != null));
                     OnDone(problem ?? done, problem != null);
-                    if (problem == null) { failuresInARow = 0; LastFailed = false; didSomething = true; lastAction = signature; }
+                    if (problem == null) { failuresInARow = 0; LastFailed = false; didSomething = didEver = true; lastAction = signature; }
                     else
                     {
+                        if (problem.Contains(ActionPolicy.KeepsFiles)) return new Outcome.Stopped(ActionPolicy.KeepsFiles);
                         lastAction = "";
                         failuresInARow++;
                         LastFailed = true;
@@ -244,7 +293,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 var done = await Limited(() => InputHold.Under(ticket, () => Perform(step, screen, token)), token);
                 lastAction = signature;
                 if (IsAddToCart(ClickedLabel(step, screen))) addedToCart = true;
-                if (kind is not ("open_app" or "wait" or "look" or "scroll")) didSomething = true;
+                if (kind is not ("open_app" or "wait" or "look" or "scroll")) didSomething = didEver = true;
                 steps.Add(new Step(done, false));
                 OnDone(done, false);
                 failuresInARow = 0;
@@ -269,6 +318,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 // Declined questions and moved windows end the task; the rest is worth another try.
                 if (e.Message == "Cancelled") return new Outcome.Stopped("Okay, I stopped there.");
                 if (e.Message.StartsWith("You switched apps")) throw;
+                if (e.Message == ActionPolicy.KeepsFiles) return new Outcome.Stopped(ActionPolicy.KeepsFiles);
                 failuresInARow++;
                 LastFailed = true;
                 failed[signature] = failed.GetValueOrDefault(signature) + 1;
@@ -359,7 +409,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         var focus = parts.Count == 0 ? whole : parts[Math.Min(partIndex, parts.Count - 1)] + " " + whole;
         // Every step's screen is read by the model in full, so it is kept to what matters:
         // 20 controls and 300 characters of the most relevant text.
-        screen.Controls = Relevant(shot.Controls, focus, 20);
+        // An app's window has fewer controls than a web page, and any of them may be the one: all ten
+        // of Calculator's digits, or every page in Settings.
+        screen.Controls = Relevant(shot.Controls, focus, tuned && !app.IsBrowser ? 40 : 20);
         screen.Text = RelevantText(shot.Pieces, focus, 300);
         screen.Url = shot.Url;
         screen.Title = shot.Title;
@@ -405,7 +457,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         // An ongoing conversation: each step only adds what happened and the new screen at the end.
         // Ollama reuses its saved copy of a prompt only when the new one extends it.
-        var system = sees ? Prompt + Seeing : Prompt;
+        var system = SystemText;
         var tooLong = conversation.Sum(m => m?["content"]?.GetValue<string>().Length ?? 0) > 15_000; // about 4,000 tokens
         var lines = new List<string>();
         if (conversation.Count == 0 || conversationPart != partIndex || tooLong || conversation[0]?["content"]?.GetValue<string>() != system)
@@ -425,14 +477,14 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             if (steps.Count > 0)
             {
                 lines.Add("Steps so far:");
-                foreach (var (step, i) in steps.TakeLast(6).Select((s, i) => (s, i))) lines.Add($"{i + 1}. {Cut(step.Text, 120)}");
+                foreach (var (step, i) in steps.TakeLast(6).Select((s, i) => (s, i))) lines.Add($"{i + 1}. {Cut(step.Text, tuned ? 400 : 120)}");
                 lines.Add("");
             }
         }
         else
         {
             // What happened since the last reply: the step's result, and any notes from the guards.
-            var news = steps.Skip(Math.Min(reported, steps.Count)).Select(s => Cut(s.Text, 160)).ToList();
+            var news = steps.Skip(Math.Min(reported, steps.Count)).Select(s => Cut(s.Text, tuned ? 400 : 160)).ToList();
             lines.AddRange(news.Count == 0 ? ["Nothing was done."] : news);
             lines.Add("");
         }
@@ -449,6 +501,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         lastScreenKey = key;
         var title = screen.Window.Width > 0 ? "" : " (no window)";
         lines.Add($"Screen now. In front: {screen.Name ?? "nothing"}{title}{(screen.Url.Length == 0 ? "" : " at " + ShortUrl(screen.Url))}");
+#if !LINUX
+        if (tuned && screen.App is { } shown && Native.IsZoomed(shown.Window)) lines.Add("(This window is already maximized.)");
+#endif
         if (screen.MoreBelow || screen.MoreAbove)
             lines.Add($"(There is more of the page {(screen.MoreBelow && screen.MoreAbove ? "above and below" : screen.MoreBelow ? "below" : "above")}: scroll to see it.)");
         if (screen.Controls.Count == 0)
@@ -581,6 +636,25 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         return name.Length == 0 || name.Contains('.') || Site(name) != null ? null : name;
     }
 
+    /// The app a job starts by opening: "open Calculator and work out ..." is Calculator.
+    public static string? FirstApp(string part)
+    {
+        var m = Regex.Match(part, @"^(?i)(?:please )?(?:open|launch|start|go to|switch to)(?: up)? (?:the |my )?(.{2,30}?)(?: app)?(?:,|,? and|,? then|$)(?:\s|$)");
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    /// An installed app of just that name, give or take its maker's: "the file" isn't File Explorer.
+    static bool IsApp(string name) =>
+        Site(name) == null && AppFinder.Installed(name) is { } app && Text.Key(Regex.Replace(app.Name, @"(?i)^(?:microsoft|google|windows|gnome)\s+", "")) == Text.Key(Regex.Replace(name, @"(?i)^(?:microsoft|google|windows|gnome)\s+", ""));
+
+    /// "Open Calculator and add 19.99 and 24.50" came back as five parts, one per key. Parts are for jobs
+    /// that move between apps or sites; inside one app the steps are enough.
+    public static bool StaysInOneApp(List<string> parts, string goal)
+    {
+        if (parts.Count < 2 || FirstApp(goal)?.ToLowerInvariant() is not { } first) return false;
+        return !parts.Any(p => Site(p) != null || (PartApp(p) ?? FirstApp(p))?.ToLowerInvariant() is { } other && other != first && other != first + " app");
+    }
+
     async Task SwitchTo(string app, CancellationToken token)
     {
         if (ForegroundApp.Current() is { } front && string.Equals(front.Name, app, StringComparison.OrdinalIgnoreCase)) return;
@@ -652,10 +726,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         OnStep("Planning", null);
         var body = new JsonObject
         {
-            ["model"] = model.Name, ["stream"] = false, ["keep_alive"] = "5m",
+            ["model"] = model.Name, ["stream"] = false, ["keep_alive"] = tuned ? "15m" : "5m",
             // The same system prompt as the steps, so Ollama's saved copy of it carries into the first step.
             ["messages"] = new JsonArray(
-                new JsonObject { ["role"] = "system", ["content"] = sees ? Prompt + Seeing : Prompt },
+                new JsonObject { ["role"] = "system", ["content"] = SystemText },
                 new JsonObject { ["role"] = "user", ["content"] = PlanPrompt + "\n\nGoal: " + goal }),
             ["options"] = new JsonObject { ["num_ctx"] = ActionEngine.ContextTokens, ["num_predict"] = 200, ["temperature"] = 0 },
         };
@@ -663,7 +737,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         try
         {
             var text = await OllamaClient.Post("api/chat", body, TimeSpan.FromSeconds(60), token);
-            return Parts(JsonNode.Parse(text)?["message"]?["content"]?.GetValue<string>() ?? "", goal);
+            var split = Parts(JsonNode.Parse(text)?["message"]?["content"]?.GetValue<string>() ?? "", goal);
+            return tuned && StaysInOneApp(split, goal) ? [goal] : split;
         }
         catch (OperationCanceledException) { throw; }
         catch { return [goal]; }
@@ -693,7 +768,66 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         Example: sign me up for the newsletter on this page as Alex Kim -> {"parts":["Sign up for the newsletter on this page as Alex Kim"]}
         """;
 
+    /// Qwen 3.5 often writes the steps of a batch one after another instead of inside one. They are
+    /// the same steps, so they run as a batch. Null when the reply is one step, or anything else.
+    public static JsonObject? Several(string reply)
+    {
+        var found = new List<JsonObject>();
+        int start = -1, depth = 0;
+        bool quoted = false, escaped = false;
+        for (int i = 0; i < reply.Length; i++)
+        {
+            var c = reply[i];
+            if (quoted) { if (escaped) escaped = false; else if (c == '\\') escaped = true; else if (c == '"') quoted = false; }
+            else if (c == '"' && depth > 0) quoted = true;
+            else if (c == '{') { if (depth++ == 0) start = i; }
+            else if (c == '}' && depth > 0 && --depth == 0)
+            {
+                if (Parse(reply[start..(i + 1)]) is not { } step) return null;
+                found.Add(step);
+            }
+        }
+        if (depth != 0 || found.Count < 2) return null;
+        // Steps up to the first that needs a look at the screen (done, look, another batch) go now.
+        var run = found.TakeWhile(s => TaskBatch.Allowed.Contains(Str(s, "do") ?? "")).Take(TaskBatch.MaxSteps).ToList();
+        return run.Count == 0 ? found[0] : run.Count == 1 ? run[0] : new JsonObject { ["do"] = "batch", ["steps"] = new JsonArray([.. run.Select(s => s.DeepClone())]) };
+    }
+
     // Guards
+
+    /// A number in the final answer that no screen showed. Single digits are left alone ("opened 1 note").
+    public static string? UnseenNumber(string say, string seen)
+    {
+        static string Plain(string text) => Regex.Replace(text, @"(?<=\d)[,\s\u200E\u202F](?=\d{3})", "");
+        var known = Plain(seen);
+        foreach (Match m in Regex.Matches(Plain(say), @"\d+(?:\.\d+)?"))
+            // 533.34 for 533.3372 on screen: compared without the last, rounded, decimal.
+            if (m.Length > 1 && !known.Contains(m.Value.Contains('.') ? m.Value[..^1] : m.Value)) return m.Value;
+        return null;
+    }
+
+    /// An email address, a time or a long number about to be typed that nobody gave: small models fill
+    /// a gap with one from an example or thin air. Dates are left alone, since "Friday" may become one.
+    public static string? InventedDetail(JsonObject step, string seen)
+    {
+        var typed = new[] { step }.Concat((step["steps"] as JsonArray ?? []).OfType<JsonObject>()).Where(s => Str(s, "do") == "type").Select(s => Str(s, "text")).OfType<string>();
+        string known = seen.ToLowerInvariant(), digits = new([.. known.Where(char.IsDigit)]);
+        foreach (var text in typed.Select(t => t.ToLowerInvariant()))
+        {
+            // A placeholder copied from the instructions.
+            if (Regex.IsMatch(text, @"^\s*(?:\.{3}|…|<[^<>]*>|\[[^\[\]]*\])\s*$") && (!known.Contains(text) || text.Contains("..."))) return text;
+            foreach (Match email in Regex.Matches(text, @"[^\s@,;:]+@[^\s@,;]+")) if (!known.Contains(email.Value)) return email.Value;
+            foreach (Match time in Regex.Matches(text, @"\b(\d{1,2}):(\d{2})\b"))
+            {
+                int hour = int.Parse(time.Groups[1].Value);
+                var minutes = time.Groups[2].Value;
+                if (!new[] { hour, hour > 12 ? hour - 12 : hour + 12 }.Any(h => Regex.IsMatch(known, $@"\b0?{h}:{minutes}\b") || minutes == "00" && Regex.IsMatch(known, $@"\b0?{h}\b"))) return time.Value;
+            }
+            foreach (Match m in Regex.Matches(text, @"\d[\d\-() ]{1,}\d"))
+                if (new string([.. m.Value.Where(char.IsDigit)]) is { Length: > 4 } number && !digits.Contains(number)) return number;
+        }
+        return null;
+    }
 
     public static bool WantsCart(string goal) => Regex.IsMatch(goal, @"(?i)\b(?:add|put|place|get|throw)\b.+\b(?:cart|card|basket|bag)\b");
 
@@ -906,6 +1040,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     async Task<string> Perform(JsonObject step, Screen screen, CancellationToken token)
     {
+        OnProgress(partIndex + 1, parts.Count, ++stepNumber);
         var kind = Str(step, "do") ?? "";
         var why = Str(step, "why") is { } w ? " to " + w : "";
         UiaScanner.TaskNode Node()
@@ -952,6 +1087,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 if (step["id"] != null || step["label"] != null)
                 {
                     var field = Node();
+                    if (tuned && field.Role is ("button" or "splitbutton" or "menuitem" or "checkbox" or "radiobutton" or "link"))
+                        throw new SayException($"“{Text.Brief(field.Labels[0])}” is a button, not a field, so nothing was typed. Click it, or leave out id to type on the keyboard.");
                     OnStep($"Typing into “{Text.Brief(field.Labels[0])}”", field.Box);
                     if (field.Element == null)
                     {
@@ -962,7 +1099,12 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 }
                 else
                 {
+                    // Nothing is ready to be typed in, and the search is a click away.
+                    if (tuned && Regex.IsMatch(whole, @"(?i)\bsearch\b") && !ActionPolicy.IsTextRole((await Task.Run(UiaScanner.FocusNow, token)).Role)
+                        && screen.Controls.FindIndex(c => c.Labels.Any(l => l.StartsWith("search", StringComparison.OrdinalIgnoreCase))) is >= 0 and var at)
+                        throw new SayException($"No text field is selected, so nothing was typed. Click “{Text.Brief(screen.Controls[at].Labels[0])}” [{at + 1}] first, then type into its field.");
                     OnStep($"Typing “{Text.Brief(text)}”", null);
+                    if (tuned && ActionPolicy.Calculators.Contains(app.Process) && text.TrimEnd().EndsWith('=')) return await Calculate(text.Trim(), token);
                     done = await executor.Run(new PcAction.TypeText(text), token);
                 }
                 if (step["enter"]?.GetValueKind() == JsonValueKind.True && Shortcut.Parse(["enter"]) is { } enter)
@@ -1007,6 +1149,18 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             default:
                 throw new SayException($"I don't know how to “{kind}”.");
         }
+    }
+
+    /// A sum for Calculator: a new one starts clean instead of joining what was left on the display,
+    /// and Enter works it out.
+    async Task<string> Calculate(string sum, CancellationToken token)
+    {
+        if (char.IsDigit(sum[0]) && Shortcut.Parse(["escape"]) is { } clear)
+            for (int i = 0; i < 2; i++) { await executor.Run(new PcAction.Press(clear), token); await Task.Delay(60, token); }
+        await executor.Run(new PcAction.TypeText(sum.TrimEnd('=')), token);
+        await Task.Delay(60, token);
+        if (Shortcut.Parse(["enter"]) is { } equals) await executor.Run(new PcAction.Press(equals), token);
+        return $"Typed \"{Text.Brief(sum)}\"";
     }
 
     // Words
@@ -1086,6 +1240,34 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         - Never buy, pay, send, delete or check out unless the goal says to. Never type passwords.
         - Human checks ("I am human", CAPTCHA): reply done saying the user must complete it.
         - Reply done as soon as the steps or screen show the goal is reached. Done ends the task; never use it for progress.
+        """;
+
+    /// For Performance. Qwen 3.5 typed the sample email from the prompt above into a real form, so the
+    /// examples here hold no values it could copy, and the rules say where a value must come from.
+    const string TunedPrompt = """
+        You work a PC for the user, one reply at a time, until their goal is reached. Each turn shows what happened and the screen: the app in front, numbered controls, some text.
+        Reply with ONE JSON object only, one of:
+        {"do":"click","id":N}
+        {"do":"type","id":N,"text":"..."}  types into field N, no click needed first. Add "enter":true to press Enter after.
+        {"do":"type","text":"...","enter":true}  without id, only in an app with no field to type in. In Calculator type the whole sum and an equals sign: 48*12=, or 80*15/100= for a percentage
+        {"do":"batch","steps":[...]}  up to 6 of the steps above at once, best for filling in a form
+        {"do":"key","keys":["ctrl","s"]}  maximize is win up, full screen is f11, find is ctrl f
+        {"do":"scroll","direction":"down"}
+        {"do":"open_app","app":"..."}
+        {"do":"open_url","url":"https://..."}
+        {"do":"search","query":"..."}
+        {"do":"wait"}  when something is still loading or a button isn't ready
+        {"do":"done","say":"one short spoken sentence on the result"}
+        Rules:
+        - Every name, email, time and number you type comes from the goal, the steps so far or the screen. If one is missing, look for it; if you can't find it, reply done and say what is missing.
+        - Read each control's name before using its number: a person goes in To, the words of a message go in Message.
+        - Use only numbers listed now; they change when the screen does. If what you need isn't listed, scroll.
+        - Match the goal exactly: "AA" is not "AAA"; "cheapest" means compare the prices.
+        - If a step fails, wait and try once more, then try another way.
+        - Do only what the goal asks: never make, add or change anything else.
+        - Never buy, pay, send, delete or check out unless the goal says to. Never type passwords.
+        - Human checks ("I am human", CAPTCHA): reply done saying the user must do it.
+        - Reply done once the screen shows the goal is reached, not before, and say only what you saw happen.
         """;
 
     const string Seeing = """

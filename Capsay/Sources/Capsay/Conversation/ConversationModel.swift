@@ -443,7 +443,7 @@ final class ConversationModel: ObservableObject {
     private func handle(_ request: DirectRequest) async throws -> Bool {
         if !settings.macControl {
             switch request {
-            case .runShortcut, .openFound, .wifi, .call, .directions, .playMusic, .shuffle: report("Mac Control is off, so I can't do that."); return true
+            case .runShortcut, .openFound, .wifi, .brightness, .call, .directions, .playMusic, .shuffle: report("Mac Control is off, so I can't do that."); return true
             default: break
             }
         }

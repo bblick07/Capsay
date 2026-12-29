@@ -10,6 +10,7 @@ enum AXScanner {
         let text: String // every label of the element
         let display: String
         let rank: Int
+        var untitled = false // no video on the page has a title yet, so this may be an ad that loaded first
         var isVideo = false // a link that only plays something, whatever its title says
     }
 
@@ -161,7 +162,7 @@ enum AXScanner {
     /// order, skipping whatever is scrolled out of view (most of a long page), within `seconds`.
     /// Two separate passes used to cost up to 3.5 s on a big page; apps answer one request at a time.
     static func snapshot(pid: pid_t, controlLimit: Int = 30, textLimit: Int = 600, seconds: Double = 0.35, maxVisited: Int = 3000,
-                         browser: Bool = false) -> Snapshot {
+                         browser: Bool = false, rows: Bool = false) -> Snapshot {
         var shot = Snapshot()
         guard let window = window(pid) else { return shot }
         let frame = frame(window)
@@ -201,13 +202,20 @@ enum AXScanner {
                     if web { webText.append(text) } else { appText.append(text) }
                     textCount += text.count
                 }
-                if !web, let row = listRow(Array(v.prefix(12))) {
+                if !web, !rows, let row = listRow(Array(v.prefix(12))) {
                     nodes.append(Node(element: element, role: role, labels: [row], box: box, url: nil, inWeb: false, inHeading: false, order: shot.visited))
                 }
                 continue
             }
             let children = v[5] as? [AXUIElement] ?? []
             for child in children.reversed() { stack.append((child, web)) } // first child on top: reading order
+            // Sidebars and lists (System Settings, Mail, Finder): a row is clicked, but says so nowhere.
+            if rows, !web, role == "AXRow", box.width >= 4, box.height >= 4 {
+                let words = innerText(children, depth: 4, pictures: false)
+                let name = (words.isEmpty ? innerText(children, depth: 4) : words).joined(separator: ", ")
+                if !name.isEmpty { nodes.append(Node(element: element, role: role, labels: [String(name.prefix(60))], box: box, url: nil, inWeb: false, inHeading: false, order: shot.visited)) }
+                continue
+            }
             guard clickable.contains(role), (v[8] as? Bool) != false, box.width >= 4, box.height >= 4 else { continue }
             var labels = [v[1], v[2], v[3], v[4]].compactMap { $0 as? String }.filter { !$0.isEmpty }
             if labels.isEmpty { labels = innerText(children, depth: 2) }
@@ -361,9 +369,11 @@ enum AXScanner {
             var seen = Set<String>()
             // Listed videos have a title heading; an ad's "Watch" button links to a video but has none.
             let titles = Set(nodes.filter { $0.inWeb && $0.inHeading }.compactMap { ClickTarget.videoKey($0.url ?? "") })
+            // Whatever a "Watch" button plays is an ad, even with a title.
+            let ads = Set(nodes.filter { $0.inWeb && $0.labels.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == "watch" } }.compactMap { ClickTarget.videoKey($0.url ?? "") })
             var items = nodes.filter { $0.inWeb && $0.role == "AXLink" && !isHidden($0) && $0.box.width > 20 }
                 .filter { target.kind == .video
-                    ? ClickTarget.videoKey($0.url ?? "").map { titles.isEmpty || titles.contains($0) } ?? false : $0.inHeading }
+                    ? ClickTarget.videoKey($0.url ?? "").map { !ads.contains($0) && (titles.isEmpty || titles.contains($0)) } ?? false : $0.inHeading }
                 .sorted { abs($0.box.minY - $1.box.minY) > 12 ? $0.box.minY < $1.box.minY : $0.box.minX < $1.box.minX }
                 .filter { seen.insert(target.kind == .video ? ClickTarget.videoKey($0.url!)! : $0.url ?? $0.labels[0]).inserted }
             if !target.topic.isEmpty {
@@ -381,7 +391,9 @@ enum AXScanner {
             // A thumbnail's own label can be just its length; its title link says more.
             let key = ClickTarget.videoKey(items[i].url ?? "")
             let titled = key.flatMap { k in nodes.filter { ClickTarget.videoKey($0.url ?? "") == k && !isHidden($0) }.max { $0.labels[0].count < $1.labels[0].count } } ?? items[i]
-            return match(titled, titled.labels[0], 0)
+            var chosen = match(titled, titled.labels[0], 0)
+            chosen.untitled = target.kind == .video && titles.isEmpty
+            return chosen
         }
 
         var best: (match: Match, key: (Int, Int, Int, Int))?
@@ -405,13 +417,13 @@ enum AXScanner {
         return best?.match
     }
 
-    private static func innerText(_ children: [AXUIElement], depth: Int) -> [String] {
+    private static func innerText(_ children: [AXUIElement], depth: Int, pictures: Bool = true) -> [String] {
         guard depth > 0 else { return [] }
         return children.prefix(12).flatMap { child -> [String] in
             let role = string(child, kAXRoleAttribute)
             if role == "AXStaticText", let text = value(child, kAXValueAttribute) as? String, !text.isEmpty { return [text] }
-            if let text = string(child, kAXDescriptionAttribute), !text.isEmpty { return [text] }
-            return innerText(value(child, kAXChildrenAttribute) as? [AXUIElement] ?? [], depth: depth - 1)
+            if pictures, let text = string(child, kAXDescriptionAttribute), !text.isEmpty { return [text] }
+            return innerText(value(child, kAXChildrenAttribute) as? [AXUIElement] ?? [], depth: depth - 1, pictures: pictures)
         }
     }
 

@@ -26,7 +26,8 @@ sealed class TaskOverlay
     readonly Avalonia.Controls.Shapes.Path pointer;
     readonly Ellipse ripple;
     readonly StackPanel row;
-    readonly TextBlock caption = Theme.Label("", 13, weight: FontWeight.SemiBold), hint = Theme.Label(RunningHint, 11, Theme.Muted);
+    readonly TextBlock caption = Theme.Label("", 13, weight: FontWeight.SemiBold), hint = Theme.Label(RunningHint, 11, Theme.Muted),
+        goal = Theme.Label("", 11, weight: FontWeight.SemiBold), progress = Theme.Label("", 11, Theme.Blue, FontWeight.SemiBold);
     readonly Border pause, resume, stop;
     readonly DispatcherTimer frames = new() { Interval = TimeSpan.FromMilliseconds(40) };
     readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
@@ -74,16 +75,18 @@ sealed class TaskOverlay
         resumeLit(true);
         (stop, _) = Theme.Circle(Theme.Icons.Stop, "Stop", () => OnStop());
         row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { pause, resume, stop } };
-        caption.TextAlignment = hint.TextAlignment = TextAlignment.Right;
+        goal.TextAlignment = progress.TextAlignment = caption.TextAlignment = hint.TextAlignment = TextAlignment.Right;
+        goal.TextWrapping = TextWrapping.NoWrap;
+        goal.TextTrimming = TextTrimming.CharacterEllipsis;
         note = new Border
         {
             CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 9, 14, 9), Background = Theme.Brush(Theme.Glass, 0.94), BoxShadow = Theme.Shadow,
             BorderBrush = Theme.Brush(Theme.Blue, 0.45), BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
-            MaxWidth = 290, Child = new StackPanel { Children = { caption, hint } },
+            MaxWidth = 290, Child = new StackPanel { Children = { goal, progress, caption, hint } },
         };
         controls = OwnWindows.Overlay("Capsay task controls");
         controls.Width = 320;
-        controls.Height = 190;
+        controls.Height = 230;
         controls.Content = new StackPanel { Margin = new Thickness(12), Children = { row, note } };
         controls.LayoutUpdated += (_, _) => { if (controls.IsVisible) OwnWindows.SetClickable(controls, OwnWindows.Areas(controls, [row, note])); };
         ScreenGrab.Exclude(controls);
@@ -92,6 +95,9 @@ sealed class TaskOverlay
     }
 
     public string Caption { get => caption.Text ?? ""; set => caption.Text = value; }
+    /// The job, in the person's words, and how far it has got.
+    public string Goal { get => goal.Text ?? ""; set => goal.Text = value; }
+    public string Progress { get => progress.Text ?? ""; set => progress.Text = value; }
     public string Hint { get => hint.Text ?? ""; set => hint.Text = value; }
 
     public bool Paused
@@ -114,6 +120,7 @@ sealed class TaskOverlay
         screen = ScreenGrab.Display(area);
         scale = Monitors.At((int)screen.X + 1, (int)screen.Y + 1).Scale;
         Caption = "Getting started";
+        Goal = Progress = "";
         Hint = RunningHint;
         Paused = false;
         ring.IsVisible = false;

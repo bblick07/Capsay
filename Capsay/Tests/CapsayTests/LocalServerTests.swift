@@ -154,6 +154,26 @@ final class LocalServerTests: XCTestCase {
         XCTAssertThrowsError(try parsed("set_volume", [:]))
     }
 
+    func testCountsJobsAndFindsTheAppToOpen() {
+        for (text, n) in [("open Photos and search for beach, then open Calculator and press 5", 4), ("add eggs and bread to my list", 1), ("open Notes and type buy milk", 2),
+                          ("go to Wikipedia and search for black holes and open the first result", 3), ("text Mom I'm on my way", 1), ("open Spotify and then turn the volume down", 2)] {
+            XCTAssertEqual(ActionEngine.jobs(in: text), n, text)
+        }
+        let open = ["action": "open_app", "app": "Music"], safari = ["action": "open_app", "app": "Safari"]
+        XCTAssertTrue(ActionEngine.searchesApp([open, ["action": "browser_action", "query": "jazz"]], "open Music and search for jazz"))
+        XCTAssertFalse(ActionEngine.searchesApp([safari, ["action": "browser_action", "query": "jazz"]], "open Safari and search for jazz"))
+        XCTAssertTrue(ActionEngine.searchesApp([open, ["text": "80 x 0.15"]], "open Calculator and figure out 15 percent of 80"))
+        XCTAssertFalse(ActionEngine.searchesApp([open, ["text": "buy 2 eggs"]], "open Notes and type buy 2 eggs"))
+        for (text, app) in [("open Notes and make the window full screen", "Notes"), ("Open System Settings and show me the battery page", "System Settings"),
+                            ("open the Calculator app, then work out 48 times 12", "Calculator"), ("open Photos", "Photos")] { XCTAssertEqual(TaskAgent.firstApp(text), app, text) }
+        XCTAssertEqual(TaskAgent.unseenNumber(in: "48 times 12 equals 576", seen: "work out 48 times 12\n\u{200E}4"), "576")
+        XCTAssertNil(TaskAgent.unseenNumber(in: "It's 1,576.33", seen: "\u{200E}1576.3333"))
+        XCTAssertNil(TaskAgent.unseenNumber(in: "Pressed 5", seen: ""))
+        XCTAssertTrue(TaskAgent.staysInOneApp(["Open Calculator app", "Type 19.99 into the calculator", "Press ="], goal: "open Calculator and add 19.99 and 24.50"))
+        XCTAssertFalse(TaskAgent.staysInOneApp(["Open Photos and search for beach", "Open Calculator and press 5"], goal: "open Photos and search for beach, then open Calculator and press 5"))
+        for text in ["save this as a PDF", "find Notes and open it"] { XCTAssertNil(TaskAgent.firstApp(text), text) }
+    }
+
     func testFindsFilesByNameKindFolderAndDay() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -218,5 +238,15 @@ final class LocalServerTests: XCTestCase {
     func testNeverMindDoesNothing() {
         for text in ["never mind", "Nevermind.", "oh, forget it", "cancel that", "actually never mind, thanks"] { XCTAssertTrue(ActionEngine.callsOff(text), text) }
         for text in ["cancel my meeting", "never mind the music, open Notes", "forget the last one", "stop"] { XCTAssertFalse(ActionEngine.callsOff(text), text) }
+    }
+
+    func testBrightnessWithoutSiri() {
+        func level(_ text: String) -> [Int?]? { if case .brightness(let to, let step)? = DirectRequest.parse(text, shortcuts: []) { return [to, step] } else { return nil } }
+        XCTAssertEqual(level("make the screen brighter"), [nil, 20])
+        XCTAssertEqual(level("make my screen a bit dimmer"), [nil, -20])
+        XCTAssertEqual(level("turn down the brightness"), [nil, -20])
+        XCTAssertEqual(level("set the screen brightness to 60%"), [60, 0])
+        XCTAssertNil(level("what is brightness"))
+        XCTAssertNil(level("make the photo brighter"))
     }
 }

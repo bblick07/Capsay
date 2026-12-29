@@ -11,7 +11,7 @@ enum DirectRequest: Equatable {
     case findFile(String), openFound(Int)
     case mail(from: String?)
     case call(String, video: Bool), directions(String)
-    case battery, storage, wifi(Bool)
+    case battery, storage, wifi(Bool), brightness(Int?, Int) // a percentage, or a step up or down
     case playMusic(String, shuffle: Bool, smart: Bool = false, mine: Bool = false), shuffle(Bool), savePlaylist(String), nowPlaying
 
     static func parse(_ utterance: String, shortcuts: [String] = [], now: Date = Date(), calendar: Calendar = .current) -> DirectRequest? {
@@ -119,6 +119,9 @@ enum DirectRequest: Equatable {
         // This Mac
         if has(#"(?:how much|what's(?: my| the)?|what is(?: my| the)?|check(?: my| the)?|how's(?: my| the)?) ?(?:battery)(?: level| percentage| life)?(?: do i have)?(?: left| remaining)?|battery(?: level)?"#) { return .battery }
         if has(#"how much (?:storage|disk space|space)(?: do i have)?(?: left| free)?(?: on my mac)?|(?:check|what's) my storage"#) { return .storage }
+        if let g = match(#"(?:set |turn |change |put )?(?:the |my )?(?:screen )?brightness (?:to |at )?(\d{1,3})\s*(?:%|percent)?"#), let level = Int(g[1]), level <= 100 { return .brightness(level, 0) }
+        if has(#"(?:turn |make )?(?:the |my )?(?:screen )?(?:brightness up|brighter|a (?:bit|little) brighter)|(?:turn up|raise|increase) (?:the |my )?(?:screen )?brightness|brighten (?:the |my )?screen"#) { return .brightness(nil, 20) }
+        if has(#"(?:turn |make )?(?:the |my )?(?:screen )?(?:brightness down|dimmer|a (?:bit|little) (?:dimmer|darker))|(?:turn down|lower|decrease) (?:the |my )?(?:screen )?brightness|dim (?:the |my )?screen"#) { return .brightness(nil, -20) }
         if let g = match(#"(?:turn|switch) (on|off) (?:the |my )?wi-?fi|(?:turn|switch) (?:the |my )?wi-?fi (on|off)"#) { return .wifi((g[1] + g[2]).lowercased() == "on") }
         if has(#"(?:enable|connect) (?:the |my )?wi-?fi"#) { return .wifi(true) }
         if has(#"(?:disable|disconnect) (?:the |my )?wi-?fi"#) { return .wifi(false) }

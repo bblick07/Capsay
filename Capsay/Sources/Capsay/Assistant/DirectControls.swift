@@ -180,6 +180,12 @@ final class DirectControls {
             let v = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
             guard let free = v?.volumeAvailableCapacityForImportantUsage, let total = v?.volumeTotalCapacity else { throw Failure.say("I couldn't check storage.") }
             return Reply(text: "\(free / 1_000_000_000) GB free of \(total / 1_000_000_000) GB.", isAction: false)
+        case .brightness(let level, let step):
+            // Not the lowest setting: a black screen is hard to undo.
+            guard let now = Brightness.now, Brightness.set(max(0.05, min(1, level.map { Float($0) / 100 } ?? now + Float(step) / 100))) else {
+                throw Failure.say("I can only change the brightness of this Mac's own screen, and it isn't the main one right now.")
+            }
+            return Reply(text: level.map { "Brightness set to \($0)%" } ?? (step > 0 ? "Turned the brightness up" : "Turned the brightness down"))
         case .wifi(let on):
             if !on, !(await confirm("Turn off Wi-Fi? Calls and downloads will stop.", .init(verbs: ["turn it off", "turn off"], subject: "wifi"))) { throw Failure.say("Wi-Fi is still on.") }
             let ports = try await Self.run("/usr/sbin/networksetup", ["-listallhardwareports"], seconds: 5)
@@ -335,5 +341,24 @@ final class DirectControls {
                 }
             }
         } onCancel: { process.terminate() }
+    }
+}
+
+/// The built-in screen's brightness, through the same system library Control Center uses. It isn't
+/// a public one, so everything here answers nil or false if macOS ever drops it.
+private enum Brightness {
+    private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
+        guard let library = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW), let found = dlsym(library, name) else { return nil }
+        return unsafeBitCast(found, to: type)
+    }
+
+    static var now: Float? {
+        var level: Float = 0
+        guard let get = symbol("DisplayServicesGetBrightness", as: (@convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32).self), get(CGMainDisplayID(), &level) == 0 else { return nil }
+        return level
+    }
+
+    static func set(_ level: Float) -> Bool {
+        symbol("DisplayServicesSetBrightness", as: (@convention(c) (UInt32, Float) -> Int32).self).map { $0(CGMainDisplayID(), level) == 0 } ?? false
     }
 }

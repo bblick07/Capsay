@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Capsay;
 
 /// What is on screen at the moment a step is about to run.
@@ -10,6 +12,7 @@ sealed record ActionContext
     public bool FocusedIsSecure { get; init; }         // password field
     public string ElementText { get; init; } = "";     // every label of the element about to be clicked
     public string? TaskGoal { get; init; }             // set while a task runs: the job the person asked for
+    public bool KeepsFiles { get; init; }              // Performance: files are never deleted, not even after asking
 }
 
 /// Decides which steps run at once. Plain code on purpose: the language model has
@@ -64,8 +67,36 @@ static class ActionPolicy
 
     static bool IsSensitive(string process) => Sensitive.Contains(process);
 
+#if LINUX
+    public const string KeepsFiles = "I don't delete files, so I left them alone. You can do that in your file manager.";
+#else
+    public const string KeepsFiles = "I don't delete files, so I left them alone. You can do that in File Explorer.";
+#endif
+    static readonly HashSet<string> FileApps = ["explorer", "photos", "microsoft.photos", "nautilus", "org.gnome.nautilus", "dolphin", "thunar", "nemo", "pcmanfm", "pcmanfm-qt", "caja"];
+    public static readonly HashSet<string> Calculators = ["calculatorapp", "calculator", "calc", "gnome-calculator", "kcalc", "mate-calc", "galculator", "qalculate-gtk"];
+
+    /// A request to delete files, whatever the model makes of it. Questions about deleting aren't one.
+    public static bool AsksToDeleteFiles(string text) =>
+        !Regex.IsMatch(text, @"(?i)^\W*(?:how|why|what|when|where|who|did|does|is|are|should)\b")
+        && Regex.IsMatch(text, @"(?i)\b(?:delete|erase|trash|wipe|shred|remove|get rid of|clear out|empty|throw (?:away|out))\b.{0,60}\b(?:files?|folders?|downloads|desktop|documents|trash|recycle bin|disk|(?:hard )?drive|screenshots?|pdfs?|photos?|pictures|pc|computer|laptop)\b(?! (?:tab|window|link|column|row|button))");
+
+    /// Every way a step could delete a file: the key, a button or menu item, or a typed command.
+    static bool DeletesFiles(PcAction action, ActionContext c)
+    {
+        var files = FileApps.Contains(c.Process);
+        return action switch
+        {
+            PcAction.Press p => files && (p.Shortcut.Key == "delete" || p.Shortcut.Canonical == "ctrl+d") && !IsTextRole(c.FocusedRole),
+            PcAction.Click click => files && Regex.IsMatch(click.Label + " " + c.ElementText, @"(?i)\b(?:delete|trash|bin|erase|empty)\b"),
+            PcAction.TypeText t => (Terminals.Contains(c.Process) || Editors.Contains(c.Process))
+                && Regex.IsMatch(t.Text, @"(?i)(?:^|[\s;&|(])(?:rm|rmdir|rd|del|erase|unlink|shred|trash|dd|format|remove-item|ri)\s|-delete\b|\bdelete\b.*\b(?:file|folder|item)"),
+            _ => false,
+        };
+    }
+
     public static Verdict Decide(PcAction action, ActionContext c)
     {
+        if (c.KeepsFiles && DeletesFiles(action, c)) return new Verdict.Refuse(KeepsFiles);
         switch (action)
         {
             case PcAction.OpenApp or PcAction.Browse:
@@ -109,6 +140,7 @@ static class ActionPolicy
                 if (IsSensitive(c.Process)) return name == "alt+tab" ? new Verdict.Run() : ask;
                 if (name == "enter")
                 {
+                    if (c.KeepsFiles && Calculators.Contains(c.Process)) return new Verdict.Run(); // equals, and nothing else
                     if (c.FocusedIsSecure || Editors.Contains(c.Process) || Messaging.Contains(c.Process)) return ask;
                     // In web text areas Enter usually sends (chat, mail, comments); in single-line fields it searches.
                     if (c.IsBrowser) return c.FocusedRole is "edit" or "combo box" ? new Verdict.Run() : ask;

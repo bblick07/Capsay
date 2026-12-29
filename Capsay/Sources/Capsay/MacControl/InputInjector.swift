@@ -72,7 +72,7 @@ enum InputInjector {
         }
     }
 
-    static func type(_ text: String) async throws {
+    static func type(_ text: String, oneByOne: Bool = false) async throws {
         let source = source()
         for line in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             try check()
@@ -80,9 +80,9 @@ enum InputInjector {
             var units = Array(line.element.utf16)[...]
             while !units.isEmpty {
                 try check()
-                var n = min(16, units.count)
+                var n = min(oneByOne ? 1 : 16, units.count)
                 // Do not split a surrogate pair between two events.
-                if n < units.count, UTF16.isLeadSurrogate(units[units.startIndex + n - 1]) { n -= 1 }
+                if n < units.count, n > 1, UTF16.isLeadSurrogate(units[units.startIndex + n - 1]) { n -= 1 }
                 let chunk = Array(units.prefix(n))
                 units = units.dropFirst(n)
                 for down in [true, false] {

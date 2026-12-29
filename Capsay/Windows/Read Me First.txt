@@ -38,7 +38,11 @@ USE IT
   left", "dark mode on". It always asks before closing, sending, buying or deleting
   anything, and you can answer out loud with "yes" or "no".
 
-  The first time you use the AI chat it downloads Qwen3-VL 4B (about 3.3 GB)
+  Settings > Ask AI has two models. Speed (Qwen3-VL 4B) is the default and the
+  quickest. Performance (Qwen 3.5 4B, about 5 GB of memory and another 3.3 GB
+  download) understands more and can find your files, but takes longer.
+
+  The first time you use the AI chat it downloads its model (about 3.3 GB)
   through Ollama, and starts Ollama in the background for you. That one model
   answers questions, does PC Control and can see the screen. After that it's offline unless
   you add an online AI.
