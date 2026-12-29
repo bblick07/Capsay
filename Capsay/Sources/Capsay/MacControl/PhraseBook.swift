@@ -5,6 +5,19 @@ import Foundation
 enum PhraseBook {
     static func match(_ utterance: String) -> MacAction? { table[tidy(utterance)] }
 
+    /// "Fix the grammar", "make that shorter": asks to change text, by these words. The model, left to
+    /// choose, said it had done it without touching anything.
+    static func isEdit(_ utterance: String) -> Bool {
+        let text = tidy(utterance)
+        return edits.contains { text.range(of: $0, options: .regularExpression) != nil }
+    }
+    private static let edits = [
+        #"^(?:fix|correct|check) (?:(?:the|my) )?(?:grammar|spelling|punctuation|typos)(?: (?:(?:in|of|on) )?(?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)))?$"#,
+        #"^(?:proofread|rewrite|reword|rephrase|fix|correct) (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed))$"#,
+        #"^(?:make|rewrite|reword|rephrase) (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)) (?:(?:to )?(?:sound|be) )?(?:(?:more|less|a bit|a little) )*(?:professional|formal|casual|friendly|friendlier|polite|politer|concise|clear|clearer|shorter|longer|simpler|confident|natural)$"#,
+        #"^translate (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)) (?:in)?to [a-z]+$"#,
+    ]
+
     /// Without the politeness around a request.
     static func tidy(_ utterance: String) -> String {
         var s = utterance.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,7 +47,7 @@ enum PhraseBook {
         keys(["ctrl", "shift", "tab"], ["previous tab", "go to the previous tab", "switch to the previous tab", "last tab over"])
         keys(["cmd", "v"], ["paste that here", "paste here", "paste it here", "paste that"])
         keys(["cmd", "shift", "z"], ["redo", "redo that"])
-        keys(["cmd", "p"], ["print this", "print this page", "print"])
+        keys(["cmd", "p"], ["print this", "print this page", "print", "save this as a pdf", "save this page as a pdf", "save as pdf", "save it as a pdf"])
         keys(["cmd", "f"], ["find on this page", "search this page", "find on page"])
         keys(["escape"], ["hit escape", "escape"])
         keys(["cmd", "h"], ["hide this app", "hide this window"])

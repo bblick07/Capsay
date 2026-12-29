@@ -8,6 +8,17 @@ static class PhraseBook
 {
     public static PcAction? Match(string utterance) => Table.GetValueOrDefault(Tidy(utterance));
 
+    /// "Fix the grammar", "make that shorter": asks to change text, by these words. The model, left to
+    /// choose, said it had done it without touching anything.
+    public static bool IsEdit(string utterance) { var text = Tidy(utterance); return Edits.Any(p => Regex.IsMatch(text, p)); }
+    static readonly string[] Edits =
+    [
+        @"^(?:fix|correct|check) (?:(?:the|my) )?(?:grammar|spelling|punctuation|typos)(?: (?:(?:in|of|on) )?(?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)))?$",
+        @"^(?:proofread|rewrite|reword|rephrase|fix|correct) (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed))$",
+        @"^(?:make|rewrite|reword|rephrase) (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)) (?:(?:to )?(?:sound|be) )?(?:(?:more|less|a bit|a little) )*(?:professional|formal|casual|friendly|friendlier|polite|politer|concise|clear|clearer|shorter|longer|simpler|confident|natural)$",
+        @"^translate (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)) (?:in)?to [a-z]+$",
+    ];
+
     /// Without the politeness around a request.
     public static string Tidy(string utterance)
     {
@@ -41,7 +52,7 @@ static class PhraseBook
         Keys(["ctrl", "shift", "tab"], "previous tab", "go to the previous tab", "switch to the previous tab", "last tab over");
         Keys(["ctrl", "v"], "paste that here", "paste here", "paste it here", "paste that");
         Keys(["ctrl", "y"], "redo", "redo that");
-        Keys(["ctrl", "p"], "print this", "print this page", "print");
+        Keys(["ctrl", "p"], "print this", "print this page", "print", "save this as a pdf", "save this page as a pdf", "save as pdf", "save it as a pdf");
         Keys(["ctrl", "f"], "find on this page", "search this page", "find on page");
         Keys(["escape"], "hit escape", "escape");
         Keys(["win", "l"], "lock my computer", "lock the screen", "lock my pc", "lock the computer");

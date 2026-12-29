@@ -175,6 +175,31 @@ abstract record QuestionKind
     public sealed record Clock(string Answer) : QuestionKind;
     public sealed record Ordinary : QuestionKind;
 
+    static readonly Dictionary<string, string> Holidays = new()
+    {
+        ["christmas eve"] = "december 24", ["christmas"] = "december 25", ["new year's eve"] = "december 31", ["new year's day"] = "january 1",
+        ["new years"] = "january 1", ["new year's"] = "january 1", ["halloween"] = "october 31", ["valentine's day"] = "february 14", ["valentines day"] = "february 14",
+    };
+
+    /// "How many days until Christmas" or "until March 3rd". Date sums are done here: the model gets them wrong.
+    static string? DaysUntil(string text, DateTime now)
+    {
+        var m = Regex.Match(text, @"^how (?:many days|long) (?:(?:are (?:there )?|is it |left )+)?(?:until|till|til|to) (.+)$");
+        if (!m.Success) return null;
+        var name = m.Groups[1].Value;
+        var parts = Regex.Replace(Holidays.GetValueOrDefault(name, name), @"(?<=\d)(?:st|nd|rd|th)$", "").Split(' ');
+        string[] months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+        if (parts.Length != 2 || Array.IndexOf(months, parts[0]) is var month && month < 0 || !int.TryParse(parts[1], out var day) || day < 1) return null;
+        var today = now.Date;
+        var year = today.Year;
+        if (month + 1 < today.Month || (month + 1 == today.Month && day < today.Day)) year++;
+        if (day > DateTime.DaysInMonth(year, month + 1)) return null;
+        var target = new DateTime(year, month + 1, day);
+        var count = (target - today).Days;
+        var when = target.ToString("dddd, MMMM d", System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+        return count == 0 ? "That's today." : $"{count} day{(count == 1 ? "" : "s")}, on {when}.";
+    }
+
     public static QuestionKind Of(string utterance, DateTime? when = null)
     {
         var now = when ?? DateTime.Now;
@@ -195,6 +220,7 @@ abstract record QuestionKind
             || Has(@"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$")
             || Has(@"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b")
             || AboutScreen(text)
+            || Has(@"^translate (?:this|the) (?:page|article|site|website)\b")
             || (WantsWholePage(text) && Has(@"^(?!how (?:do|can|to)\b).*\b(?:this|the|my) (?:whole |entire |full )?(?:page|article|site|website|document|pdf|blog post)\b"))
             || Has(@"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b")
             || Has(@"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b")
@@ -203,6 +229,7 @@ abstract record QuestionKind
             || Has(@"^(?:read|what(?:'s| is| are| was| were)) (?:me )?(?:my |the |this |that )?(?:last |latest |new |newest |recent |unread )?(?:message|messages|text|texts|email|emails|reply|dm|dms)\b")
             || Has(@"^who (?:just )?(?:texted|messaged|emailed|wrote to|replied to) me\b|^did (?:my )?[a-z]+(?: [a-z]+)? (?:text|message|email|reply|write)(?: to)? me\b"))
             return new Page();
+        if (DaysUntil(text, now) is { } days) return new Clock(days);
         // How things work, the past, and definitions do not change from day to day.
         if (Has(@"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))")
             && !Has(@"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b")) return new Ordinary();

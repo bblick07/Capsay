@@ -362,6 +362,7 @@ final class ConversationModel: ObservableObject {
                 return report("I couldn't turn that into a formula, so I didn't type anything.")
             }
         }
+        if settings.macControl, PhraseBook.isEdit(text), try await editSelection(text) { return }
         if settings.macControl, let step = PhraseBook.match(text) { return try await perform([step]) }
         if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
@@ -726,6 +727,29 @@ final class ConversationModel: ObservableObject {
     }
 
     // MARK: Mac Control
+
+    /// "Fix the grammar in what I just wrote": rewrites the selected text and pastes it back.
+    /// False when nothing is selected and "that" can only mean the last answer, which the model then redoes.
+    private func editSelection(_ instruction: String) async throws -> Bool {
+        let paster = PasteManager()
+        guard let text = await paster.copySelection() else {
+            if messages.dropLast().last(where: { $0.role != .user })?.role == .assistant { return false }
+            report("Select the text first, then ask again.")
+            return true
+        }
+        guard text.count <= 2000 else { report("That's a lot of text. Select a few paragraphs at a time."); return true }
+        let model = try await ready(.act)
+        if LocalServer.hidesScreen(from: model.name) { report(LocalServer.screenRefused); return true }
+        status = .acting
+        let result = try await ConversationEngine.rewrite(text, instruction: instruction, model: model)
+        try Task.checkCancellation()
+        guard !result.isEmpty else { report("I couldn't rewrite that, so I left it alone."); return true }
+        paster.paste(result)
+        messages.append(ChatMessage(role: .action, text: "Rewrote the selected text. Undo brings the old one back."))
+        if speakReplies { speaker.add("Done.\n") }
+        try await Task.sleep(for: .milliseconds(600)) // the clipboard is put back after the paste
+        return true
+    }
 
     private func polite(_ done: String) -> String {
         Manner.done(done, butler: settings.butler, addressAs: settings.addressAs, turn: messages.count)

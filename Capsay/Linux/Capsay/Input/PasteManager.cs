@@ -29,9 +29,28 @@ sealed class PasteManager
         if (await Task.Run(ClipboardTool.GetText) != text) return;
         await Task.Run(() =>
         {
-            if (keep is { } k) ClipboardTool.Set(k.Type, k.Data);
+            if (keep is { } k) ClipboardTool.Set(k.Item1, k.Item2);
             else ClipboardTool.Clear();
         });
+    }
+
+    /// The text selected in the app in front, read by copying it; the clipboard is put back.
+    public async Task<string?> CopySelection()
+    {
+        if (ClipboardTool.Problem is { } problem) throw new SayException(problem);
+        var keep = await Task.Run(Snapshot);
+        // A marker tells a copy apart from what was already there.
+        const string marker = "capsay-nothing-selected";
+        if (!await Task.Run(() => ClipboardTool.SetText(marker))) return null;
+        InputInjector.Press(new Shortcut(IsTerminal() ? ["ctrl", "shift"] : ["ctrl"], "c"));
+        await Task.Delay(200);
+        var text = await Task.Run(ClipboardTool.GetText);
+        await Task.Run(() =>
+        {
+            if (keep is { } k) ClipboardTool.Set(k.Item1, k.Item2);
+            else ClipboardTool.Clear();
+        });
+        return string.IsNullOrEmpty(text) || text == marker ? null : text;
     }
 
     static (string, byte[])? Snapshot()

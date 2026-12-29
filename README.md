@@ -48,6 +48,7 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 - 💬 **Ask AI.** A floating chat you talk to. It answers questions, looks up live facts in your browser, and can read your screen. Your words show up while you're still talking.
 - 🧩 **Your choice of model.** Pick any model you've downloaded in Ollama, with a suggestion for your computer's memory or graphics card.
 - 🖥️ **Voice commands.** "Open Spotify", "turn the volume down", "set a timer for 10 minutes", "dark mode on".
+- ✏️ **Rewrite what you wrote.** Select text and say "fix the grammar", "make this sound more professional", "make that shorter" or "translate this to Spanish". Undo brings the original back.
 - 🤖 **Screen tasks.** "Go to Amazon and add AA batteries to my cart", "fill in this form with my name". Capsay works the screen step by step, with a glowing edge and captions. Move the mouse to pause it, hold Caps Lock to steer it, and press Esc twice to stop it.
 - 🗣️ **Hands-free mode** and an optional **"Hey Jarvis"** wake word.
 - 🔒 **Safety built into the code.** Capsay always asks before sending, buying, deleting or quitting anything, and you can answer out loud. It ignores instructions written on web pages and never types into password fields.
@@ -58,15 +59,15 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 
 | Platform | Version | File | Needs |
 |---|---|---|---|
-| **Mac** | 5.1.7 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v5.1.7) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
-| **Windows** | 5.1.7 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v5.1.7) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
-| **Linux** | 5.1.7 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v5.1.7) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
+| **Mac** | 5.2.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v5.2.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
+| **Windows** | 5.2.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v5.2.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Linux** | 5.2.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v5.2.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
 ## Install on Mac
 
-1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v5.1.7) and open it.
+1. Download **Capsay.dmg** from [Releases](https://github.com/bblick07/Capsay/releases/tag/mac-v5.2.0) and open it.
 2. Drag **Capsay** and **Ollama** into **Applications**. Ollama runs the AI models, so skip it if you only want voice typing.
 3. Open Capsay. macOS will say it can't verify the app, so click **Done**. This happens because the app isn't signed with a paid Apple developer account.
 4. Go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Capsay, then open it again.
@@ -81,7 +82,7 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 ## Install on Windows
 
-1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v5.1.7).
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v5.2.0).
 2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
 3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
 4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.
@@ -95,7 +96,7 @@ If dictation says the microphone is blocked, go to Windows **Settings → Privac
 
 ## Install on Linux
 
-1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v5.1.7) and extract it somewhere permanent, such as your home folder:
+1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v5.2.0) and extract it somewhere permanent, such as your home folder:
    ```bash
    tar -xzf Capsay-Linux.tar.gz
    ```

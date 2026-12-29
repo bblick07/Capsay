@@ -275,4 +275,17 @@ final class ClosedTabTests: XCTestCase {
         XCTAssertEqual(SpokenMath.request("graph the original function", last: #"\int_{0}^{x}\sqrt{t}dt"#), #"\left(\sqrt{x}\right)"#)
         XCTAssertEqual(SpokenMath.readable(#"\int_{1}^{x}\frac{1}{t}dt"#), "∫1/t dt from 1 to x")
     }
+
+    func testDaysUntil() {
+        let now = DateComponents(calendar: .current, year: 2026, month: 12, day: 29, hour: 9).date!
+        XCTAssertTrue(QuestionKind.daysUntil("how many days until christmas", now: now)!.hasPrefix("361 days"))
+        XCTAssertTrue(QuestionKind.daysUntil("how long until january 1st", now: now)!.hasPrefix("3 days"))
+        XCTAssertNil(QuestionKind.daysUntil("how long until my pizza is ready", now: now))
+    }
+
+    func testEditRequests() {
+        for t in ["fix the grammar", "Fix the grammar in what I just wrote.", "fix my spelling in this", "can you make that shorter", "make this sound more professional",
+                  "translate this paragraph to Spanish", "proofread this"] { XCTAssertTrue(PhraseBook.isEdit(t), t) }
+        for t in ["make it bigger", "make it louder", "translate this page to English", "how do I fix my grammar", "fix my wifi", "make a new tab"] { XCTAssertFalse(PhraseBook.isEdit(t), t) }
+    }
 }

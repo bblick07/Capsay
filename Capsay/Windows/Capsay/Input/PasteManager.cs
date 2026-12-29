@@ -44,6 +44,24 @@ sealed class PasteManager
         });
     }
 
+    /// The text selected in the app in front, read by copying it; the clipboard is put back.
+    public async Task<string?> CopySelection()
+    {
+        var saved = Snapshot();
+        var before = GetClipboardSequenceNumber();
+        InputInjector.Press(new Shortcut(["ctrl"], "c"));
+        for (int i = 0; i < 20 && GetClipboardSequenceNumber() == before; i++) await Task.Delay(25);
+        if (GetClipboardSequenceNumber() == before) return null;
+        string? text = null;
+        await Retry(() => text = Clipboard.GetText());
+        await Retry(() =>
+        {
+            if (saved == null || saved.GetFormats(false).Length == 0) Clipboard.Clear();
+            else Clipboard.SetDataObject(saved, true);
+        });
+        return string.IsNullOrEmpty(text) ? null : text;
+    }
+
     /// Copies every format that can be read, so images, files and rich text survive.
     static DataObject? Snapshot()
     {

@@ -59,6 +59,18 @@ final class PasteManager {
         }
     }
 
+    /// The text selected in the app in front, read by copying it; the clipboard is put back.
+    func copySelection() async -> String? {
+        let saved = Self.snapshot(board), before = board.changeCount
+        Self.send("c")
+        for _ in 0..<20 where board.changeCount == before { try? await Task.sleep(for: .milliseconds(25)) }
+        guard board.changeCount != before else { return nil }
+        let text = board.string(forType: .string)
+        board.clearContents()
+        if !saved.isEmpty { board.writeObjects(saved) }
+        return text?.isEmpty == false ? text : nil
+    }
+
     /// Copies every type of every item, so images, files and rich text survive.
     private static func snapshot(_ board: NSPasteboard) -> [NSPasteboardItem] {
         (board.pasteboardItems ?? []).map { original in
@@ -70,9 +82,11 @@ final class PasteManager {
         }
     }
 
-    static func sendCommandV() {
+    static func sendCommandV() { send("v") }
+
+    private static func send(_ letter: String) {
         let source = CGEventSource(stateID: .privateState) // ignore keys the user is still holding
-        let key = keyCode(for: "v") ?? CGKeyCode(kVK_ANSI_V)
+        let key = keyCode(for: letter) ?? CGKeyCode(letter == "c" ? kVK_ANSI_C : kVK_ANSI_V)
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
             event?.flags = .maskCommand

@@ -368,6 +368,7 @@ sealed class ConversationModel
         }
         // Before the music and Siri-style rules, which also start with "play".
         if (settings.PcControl && SpokenMath.Request(text, OnDesmos(), lastFormula) is { } formula) { await Graph(formula, token); return; }
+        if (settings.PcControl && PhraseBook.IsEdit(text) && await EditSelection(text, token)) return;
         if (settings.PcControl && PhraseBook.Match(text) is { } listed) { await Perform([listed], token); return; }
         if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
         var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
@@ -688,6 +689,30 @@ sealed class ConversationModel
     }
 
     // PC Control
+
+    /// "Fix the grammar in what I just wrote": rewrites the selected text and pastes it back.
+    /// False when nothing is selected and "that" can only mean the last answer, which the model then redoes.
+    async Task<bool> EditSelection(string instruction, CancellationToken token)
+    {
+        var paster = new PasteManager();
+        var text = await paster.CopySelection();
+        if (text == null)
+        {
+            if (Messages.Take(Messages.Count - 1).LastOrDefault(m => m.Role != ChatMessage.Roles.User)?.Role == ChatMessage.Roles.Assistant) return false;
+            Report("Select the text first, then ask again."); return true;
+        }
+        if (text.Length > 2000) { Report("That's a lot of text. Select a few paragraphs at a time."); return true; }
+        var model = await Ready(Kind.Act, token);
+        if (LocalServer.HidesScreen(model.Name)) { Report(LocalServer.ScreenRefused); return true; }
+        var result = await ConversationEngine.Rewrite(text, instruction, model, token);
+        token.ThrowIfCancellationRequested();
+        if (result.Length == 0) { Report("I couldn't rewrite that, so I left it alone."); return true; }
+        await paster.Paste(result);
+        Messages.Add(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Rewrote the selected text. Undo brings the old one back." });
+        if (SpeakReplies) speaker.Add("Done.\n");
+        Notify();
+        return true;
+    }
 
     string Polite(string done) => Manner.Done(done, settings.Butler, settings.AddressAs, Messages.Count);
 

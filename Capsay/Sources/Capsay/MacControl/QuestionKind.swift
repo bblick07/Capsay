@@ -28,6 +28,7 @@ enum QuestionKind: Equatable {
             || has(#"^(?:summari[sz]e|explain|describe) (?:this|the|my) (?:page|article|screen|site|website)|^see my screen$|^do you see (?:it|this|that|my screen)$"#)
             || has(#"^(?:according to|based on|on) (?:this|the) (?:page|article|screen|site)\b"#)
             || aboutScreen(text)
+            || has(#"^translate (?:this|the) (?:page|article|site|website)\b"#)
             || (wantsWholePage(text) && has(#"^(?!how (?:do|can|to)\b).*\b(?:this|the|my) (?:whole |entire |full )?(?:page|article|site|website|document|pdf|blog post)\b"#))
             || has(#"^(?:you )?(?:see|look at|check out|check) (?:my|the|this) screen\b|^what (?:do|can) you see\b|^see (?:this|that|it)$|^(?:do|can) you see (?:my screen|this|that|it|what i'm|what i am)\b"#)
             || has(#"^what(?:'s| is) (?:this|that|in this|in that) (?:picture|image|photo|chart|graph|diagram|video|map|meme)\b|^describe (?:this|that|the) (?:picture|image|photo|chart|graph|diagram|video)\b"#)
@@ -37,6 +38,7 @@ enum QuestionKind: Equatable {
             || has(#"^who (?:just )?(?:texted|messaged|emailed|wrote to|replied to) me\b|^did (?:my )?[a-z]+(?: [a-z]+)? (?:text|message|email|reply|write)(?: to)? me\b"#) {
             return .page
         }
+        if let days = daysUntil(text, now: now) { return .clock(days) }
         // How things work, the past, and definitions do not change from day to day.
         if has(#"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))"#),
            !has(#"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b"#) { return .ordinary }
@@ -50,6 +52,25 @@ enum QuestionKind: Equatable {
             #"\b(?:open|closed) (?:right now|now|today)\b|\bwhat time (?:does|do|is) .+ (?:open|close|start|play|game|on)\b|\bhours (?:of|for)\b|\btraffic\b|\bflight status\b|\bshowtimes?\b"#,
             #"\bwhat time is it in\b|\btime in [a-z]+$"#, #"\b(?:right now|tonight|this weekend)\b"#, #"\b(?:when does|when is) .+ (?:come out|release|released|on sale|next)\b|\brelease date\b"#]
         return live.contains(where: has) ? .live : .ordinary
+    }
+
+    private static let holidays = ["christmas eve": "december 24", "christmas": "december 25", "new year's eve": "december 31", "new year's day": "january 1",
+                                   "new years": "january 1", "new year's": "january 1", "halloween": "october 31", "valentine's day": "february 14", "valentines day": "february 14"]
+
+    /// "How many days until Christmas" or "until March 3rd".
+    static func daysUntil(_ text: String, now: Date = Date()) -> String? {
+        guard let lead = text.range(of: #"^how (?:many days|long) (?:(?:are (?:there )?|is it |left )+)?(?:until|till|til|to) "#, options: .regularExpression) else { return nil }
+        let name = String(text[lead.upperBound...])
+        let parts = (holidays[name] ?? name).replacingOccurrences(of: #"(?<=\d)(?:st|nd|rd|th)$"#, with: "", options: .regularExpression).split(separator: " ")
+        let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+        guard parts.count == 2, let month = months.firstIndex(of: String(parts[0])), let day = Int(parts[1]), (1...31).contains(day) else { return nil }
+        let calendar = Calendar.current, today = calendar.startOfDay(for: now)
+        let date = DateComponents(month: month + 1, day: day)
+        guard let target = calendar.dateComponents([.month, .day], from: today) == date ? today
+                : calendar.nextDate(after: today, matching: date, matchingPolicy: .strict),
+              let days = calendar.dateComponents([.day], from: today, to: target).day else { return nil }
+        let when = target.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        return days == 0 ? "That's today." : "\(days) day\(days == 1 ? "" : "s"), on \(when)."
     }
 
     /// "What are the definitions I need, based on my screen?": the screen is named after the question.
