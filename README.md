@@ -62,8 +62,8 @@ Capsay turns Caps Lock into a voice key for your whole computer. Hold it and spe
 | Platform | Version | File | Needs |
 |---|---|---|---|
 | **Mac** | 6.2.0 | [`Capsay.dmg`](https://github.com/bblick07/Capsay/releases/tag/mac-v6.2.0) (≈200 MB) | Apple Silicon (M1 or newer), macOS 15+ |
-| **Windows** | 6.2.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v6.2.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
-| **Linux** | 6.2.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v6.2.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
+| **Windows** | 6.3.0 | [`Capsay-Windows.zip`](https://github.com/bblick07/Capsay/releases/tag/windows-v6.3.0) (≈145 MB) | Windows 10 (2004+) or 11, 64-bit |
+| **Linux** | 6.3.0 | [`Capsay-Linux.tar.gz`](https://github.com/bblick07/Capsay/releases/tag/linux-v6.3.0) (≈80 MB) | 64-bit Linux desktop (Ubuntu 22.04+, Fedora, Debian, Arch) |
 
 16 GB of memory is best for the AI features; 8 GB works, more slowly. The AI models download the first time they're needed (about 1 GB for dictation, plus 3.3 GB for the AI). After that, everything runs offline.
 
@@ -84,13 +84,13 @@ Screen tasks also need **Screen Recording** permission. Capsay asks the first ti
 
 ## Install on Windows
 
-1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v6.2.0).
+1. Download **Capsay-Windows.zip** from [Releases](https://github.com/bblick07/Capsay/releases/tag/windows-v6.3.0).
 2. Right-click the zip and choose **Extract All**. Move the `Capsay` folder somewhere permanent, like Documents, and keep everything in it together.
 3. Double-click `Capsay.exe`. If Windows says it "protected your PC", click **More info**, then **Run anyway**. This appears because the app isn't signed with a paid certificate.
 4. Look for the keycap icon in the system tray (click **^** next to the clock). Settings opens the first time and shows download progress.
 5. Wait until Settings shows **"Speech model: Ready"** (about 1.2 GB downloads the first time).
 6. If Settings asks for the Visual C++ runtime, run `vc_redist.x64.exe` from the Capsay folder, then quit and reopen Capsay.
-7. For the AI chat, install Ollama from [ollama.com](https://ollama.com) and open it once. The first chat downloads a 3.3 GB model.
+7. For the AI chat, open it and press **Install Ollama** (free, about 2 GB). Capsay downloads Ollama's own installer, checks it and opens it. The first chat then downloads a 3.3 GB model.
 
 **Updating:** from version 2.1.0, right-click the tray icon and choose **Check for updates**. Your settings and models stay.
 
@@ -98,7 +98,7 @@ If dictation says the microphone is blocked, go to Windows **Settings → Privac
 
 ## Install on Linux
 
-1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v6.2.0) and extract it somewhere permanent, such as your home folder:
+1. Download **Capsay-Linux.tar.gz** from [Releases](https://github.com/bblick07/Capsay/releases/tag/linux-v6.3.0) and extract it somewhere permanent, such as your home folder:
    ```bash
    tar -xzf Capsay-Linux.tar.gz
    ```
@@ -127,7 +127,7 @@ Each download includes a `Read Me First.txt` with the full guide.
 
 ## Privacy
 
-- **Offline by default.** After the first model download, the AI runs through Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The other exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add.
+- **Offline by default.** After the first model download, the AI runs through Ollama on your own computer. Live questions (weather, scores) are looked up in *your* browser. The other exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, the Ollama download if you press **Install Ollama** on Windows, and an AI server you choose to add.
 - **If you add an online AI service,** what you ask, the chat so far and app names are sent to it. Screen text, screenshots (including calendar, reminder, mail and file answers) and saved memories are sent only if you turn each on; both are off by default. Your API key is kept in your system's keychain (on Linux without one, in an unencrypted file, only if you agree).
 - **Nothing stored without asking.** Conversations stay in memory until you quit or clear them. Screenshots are never saved. Capsay writes to its memory only when you say "remember".
 - **No account, no telemetry, no subscription.**

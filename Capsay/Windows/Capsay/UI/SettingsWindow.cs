@@ -187,12 +187,26 @@ sealed class SettingsWindow : Window
         var addressRow = Field("Address me as", address);
         addressRow.Visibility = s.Butler ? Visibility.Visible : Visibility.Collapsed;
         var tierNote = Note(s.ModelTier.About());
+        var ollamaRow = Row(Theme.Button("Install Ollama", () => OllamaInstaller.Start()));
+        var ollamaNote = Note("");
+        void ShowOllama()
+        {
+            ollamaRow.Visibility = OllamaClient.Executable == null && !OllamaInstaller.Busy ? Visibility.Visible : Visibility.Collapsed;
+            ollamaNote.Visibility = OllamaInstaller.Status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ollamaNote.Text = OllamaInstaller.Status;
+        }
+        void GotOllama() { ShowOllama(); _ = LoadModels(); }
+        OllamaInstaller.Changed += ShowOllama;
+        OllamaInstaller.Installed += GotOllama;
+        Closed += (_, _) => { OllamaInstaller.Changed -= ShowOllama; OllamaInstaller.Installed -= GotOllama; };
+        ShowOllama();
         return Page(
             Section("Model",
                 Field("Model", Combo(Enum.GetValues<ModelTier>().Select(t => (t.Title(), (object)t)), s.ModelTier, v => { s.ModelTier = (ModelTier)v; tierNote.Text = s.ModelTier.About(); _ = LoadModels(); })),
                 tierNote,
                 Field("Ask AI model", askModel),
-                Note("Ask AI uses Ollama on this PC unless you set another AI server below. Install it from ollama.com and open it once. \"Automatic\" uses the choice above: one model answers questions, does PC Control and can see the screen. Another model or AI server is used instead.")),
+                ollamaRow, ollamaNote,
+                Note("Ask AI uses Ollama on this PC unless you set another AI server below. \"Automatic\" uses the choice above: one model answers questions, does PC Control and can see the screen. Another model or AI server is used instead.")),
             Section("Other AI server (optional)",
                 Field("Address (e.g. localhost:1234)", server), warning,
                 Field("API key (only if the server needs one)", key),

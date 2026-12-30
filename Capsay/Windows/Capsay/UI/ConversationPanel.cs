@@ -26,6 +26,9 @@ sealed class ConversationPanel
     readonly Dictionary<Guid, (TextBlock text, ChatMessage message)> bubbles = [];
     readonly DispatcherTimer meter = new() { Interval = TimeSpan.FromMilliseconds(50) };
     const double ColumnWidth = 320;
+    readonly TextBlock ollamaStatus;
+    readonly FrameworkElement ollamaInstall, ollamaCancel;
+    readonly Border ollamaCard;
     bool renderQueued;
     bool taskRunning;
     IntPtr handle;
@@ -78,6 +81,21 @@ sealed class ConversationPanel
             Effect = Theme.Shadow,
         };
         list.Children.Add(confirmation);
+
+        // Ollama is missing: a button gets it.
+        ollamaStatus = Theme.Label("", 12.5);
+        ollamaInstall = Theme.Button("Install Ollama", OllamaInstaller.Start, primary: true);
+        ollamaCancel = Theme.Button("Cancel", OllamaInstaller.Cancel);
+        foreach (var b in new FrameworkElement[] { ollamaInstall, ollamaCancel }) { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 10, 0, 0); }
+        ollamaCard = new Border
+        {
+            Margin = new Thickness(0, 6, 0, 4), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(16),
+            Background = Theme.Brush(Theme.Glass, 0.97), BorderBrush = Theme.Brush(Theme.Blue, 0.8), BorderThickness = new Thickness(1.5), Effect = Theme.Shadow,
+            Child = new StackPanel { Children = { ollamaStatus, ollamaInstall, ollamaCancel } }, Visibility = Visibility.Collapsed,
+        };
+        list.Children.Add(ollamaCard);
+        OllamaInstaller.Changed += QueueRender;
+        OllamaInstaller.Installed += model.ModelChanged;
 
         // What Capsay is doing, shown only while it is doing something.
         statusDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -207,6 +225,12 @@ sealed class ConversationPanel
             confirmation.Visibility = Visibility.Visible;
         }
         else confirmation.Visibility = Visibility.Collapsed;
+
+        // The button for getting Ollama, only while it is missing.
+        ollamaCard.Visibility = OllamaInstaller.Offer ? Visibility.Visible : Visibility.Collapsed;
+        ollamaStatus.Text = OllamaInstaller.Status.Length > 0 ? OllamaInstaller.Status : "Ollama runs the AI on this PC. It's free. The download is about 2 GB, plus 3.3 GB for the AI model.";
+        ollamaInstall.Visibility = !OllamaInstaller.Busy ? Visibility.Visible : Visibility.Collapsed;
+        ollamaCancel.Visibility = OllamaInstaller.Busy ? Visibility.Visible : Visibility.Collapsed;
 
         var status = model.Current;
         statusPill.Visibility = status is ConversationModel.Status.Ready && !model.HandsFree ? Visibility.Collapsed : Visibility.Visible;

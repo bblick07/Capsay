@@ -202,11 +202,25 @@ sealed class SettingsWindow : Window
         var addressRow = Field("Address me as", address);
         addressRow.IsVisible = s.Butler;
         var tierNote = Note(s.ModelTier.About());
+        var ollamaRow = Row(Capsay.Theme.Button("Install Ollama", () => OllamaInstaller.Start()));
+        var ollamaNote = Note("");
+        void ShowOllama()
+        {
+            ollamaRow.IsVisible = OllamaClient.Executable == null && !OllamaInstaller.Busy;
+            ollamaNote.IsVisible = OllamaInstaller.Status.Length > 0;
+            ollamaNote.Text = OllamaInstaller.Status;
+        }
+        void GotOllama() { ShowOllama(); _ = LoadModels(); }
+        OllamaInstaller.Changed += ShowOllama;
+        OllamaInstaller.Installed += GotOllama;
+        Closed += (_, _) => { OllamaInstaller.Changed -= ShowOllama; OllamaInstaller.Installed -= GotOllama; };
+        ShowOllama();
         return Page(
             Section("Model",
                 Field("Model", Combo(Enum.GetValues<ModelTier>().Select(t => new Choice(t.Title(), t)), s.ModelTier, v => { s.ModelTier = (ModelTier)v; tierNote.Text = s.ModelTier.About(); _ = LoadModels(); })),
                 tierNote,
                 Field("Ask AI model", askModel),
+                ollamaRow, ollamaNote,
                 Note("Ask AI uses Ollama on this computer (install.sh installs it) unless you set another AI server below. \"Automatic\" uses the choice above: one model answers questions, does PC Control and can see the screen. Another model or AI server is used instead.")),
             Section("Other AI server (optional)",
                 Field("Address (e.g. localhost:1234)", server), warning,

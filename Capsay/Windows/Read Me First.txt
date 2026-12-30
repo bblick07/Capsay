@@ -17,7 +17,7 @@ INSTALL
      first time).
   5. If Settings says cleanup needs the Visual C++ runtime, run vc_redist.x64.exe
      from the Capsay folder, then quit and reopen Capsay.
-  6. For the AI chat, install Ollama from https://ollama.com and open it once.
+  6. For the AI chat, open it and press Install Ollama (about 2 GB, free).
      (Skip it if you only want voice typing.)
 
 UPDATING

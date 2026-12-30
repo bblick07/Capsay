@@ -51,9 +51,13 @@ static class OllamaClient
         }
     }
 
-    public static Exception NotRunning() => new SayException(Executable == null
-        ? "Ask AI needs Ollama. Install it from ollama.com, open it once, then try again."
-        : "Ollama is not running. Open Ollama and try again.");
+    public static Exception NotRunning()
+    {
+        OllamaInstaller.Wanted = Executable == null;
+        return new SayException(OllamaInstaller.Wanted
+            ? "Ask AI needs Ollama, a free app that runs the AI on this computer. Press Install Ollama, or get it from ollama.com."
+            : "Ollama is not running. Open Ollama and try again.");
+    }
 
     public static Exception NotLocal(string name) => new SayException($"{name} is not installed as a local model.");
 
@@ -69,6 +73,7 @@ static class OllamaClient
             text = await Http.GetStringAsync(Base + "/api/tags", cts.Token);
         }
         catch (Exception) when (!token.IsCancellationRequested) { throw NotRunning(); }
+        OllamaInstaller.Wanted = false; // it answers, wherever it is installed
         var list = new List<OllamaModel>();
         foreach (var m in JsonNode.Parse(text)?["models"]?.AsArray() ?? [])
         {

@@ -96,6 +96,7 @@ sealed class CapsayApp
     {
         ServerKey.Migrate();
         SetUpTray();
+        OllamaInstaller.Tidy();
         Updater.Watch(s => tray.Text = s.Length > 0 ? s : "Capsay");
         keys.OnPress = BeginDictation;
         keys.OnCancel = CancelDictation;
