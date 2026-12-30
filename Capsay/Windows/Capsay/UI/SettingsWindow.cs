@@ -244,7 +244,8 @@ sealed class SettingsWindow : Window
             Section("Wake word",
                 Check("Listen for the name, with or without \"Hey\". Say it before each request. Keeps the microphone open; speech is checked on this PC and dropped unless it starts with the name.", s.WakeWord, v => s.WakeWord = v),
                 Field("Name", name),
-                Check("Interrupt by voice: in hands-free, say \"stop\", \"wait\" or the name while it talks. With headphones, anything you say works.", s.Interrupting, v => s.Interrupting = v)),
+                Check("Interrupt by voice: in hands-free, say \"stop\", \"wait\" or the name while it talks. With headphones, anything you say works.", s.Interrupting, v => s.Interrupting = v),
+                Check("Talk during tasks (beta): hands-free keeps listening while a task runs. A change is made right away; another job waits its turn. The volume drops while you speak. It can mistake what it hears, so it's off until you turn it on. Capsay's own models only.", s.TalkDuringTasks, v => s.TalkDuringTasks = v)),
             Section($"Memory",
                 Note("Say \"remember that ...\", \"what do you remember?\" or \"forget ...\". Kept in a text file you can edit."),
                 Row(Theme.Button("Edit Memory File", () =>

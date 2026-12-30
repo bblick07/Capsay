@@ -63,6 +63,14 @@ static class SystemControl
         throw new SayException("I can't do that.");
     }
 
+    public static int? ReadVolume()
+    {
+        int? level = null;
+        try { Speakers(e => level = e.Mute ? null : (int)Math.Round(e.MasterVolumeLevelScalar * 100)); } catch { }
+        return level;
+    }
+    public static void WriteVolume(int percent) { try { Speakers(e => e.MasterVolumeLevelScalar = percent / 100f); } catch { } }
+
     static void Speakers(Action<AudioEndpointVolume> change)
     {
         try

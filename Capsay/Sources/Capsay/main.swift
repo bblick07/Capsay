@@ -131,6 +131,22 @@ if arguments.first == "--try-chat", arguments.count >= 2 {
     Task { @MainActor in await StressHarness.chat(model: arguments[1]) }
     dispatchMain()
 }
+// Capsay --sort-words <file.json>: [[goal, doing, words], ...], how each is taken in the middle of a task.
+if arguments.first == "--sort-words", arguments.count >= 2 {
+    Task.detached {
+        do {
+            let model = try await ActionEngine.resolve("", progress: { _ in })
+            let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
+            for c in cases {
+                let start = Date()
+                let kind = try await TaskWords.sort(c[2], goal: c[0], doing: c[1], waiting: [], model: model)
+                print("\(kind.rawValue)\t\(String(format: "%.2f", Date().timeIntervalSince(start)))\t\(c[2])")
+            }
+            exit(0)
+        } catch { print(error.localizedDescription); exit(1) }
+    }
+    dispatchMain()
+}
 // Capsay --run-real "request" ...: does each one for real on this Mac, answering no to every confirmation.
 if arguments.first == "--run-real", arguments.count >= 2 {
     NSApplication.shared.setActivationPolicy(.accessory)

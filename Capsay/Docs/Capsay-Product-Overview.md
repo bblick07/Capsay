@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 6.1.0** (build 98), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 6.2.0** (build 99), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -44,6 +44,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | **Esc** (panel open) | Closes the panel. During a task, **Esc twice** stops the task. |
 | **Move the mouse or type** (during a task) | Pauses the task; click **Resume** on the bar at the bottom |
 | **Hold Caps Lock** (during a task) | Steer it ("actually make it AAA"); it keeps its progress |
+| **Just talk** (during a task, hands-free, beta) | With **Talk during tasks** on: change the job, line up the next one, or say "stop" |
 | **Return** (a confirmation is showing) | Confirms it, same as clicking Confirm |
 | Say **"actually …"** or **"no, …"** at a confirmation or after an answer | Cancels what was waiting and does the new request instead ("no, Thursday December 17" re-asks for that day) |
 | Say **"Jarvis"** or **"Hey Jarvis"** (optional) | One request. Say the name again before each follow-up; the name can be changed |
@@ -70,6 +71,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 - **Remembers the conversation:** the last 12 messages, plus the apps it opened in order ("go back to the first app").
 - **Memory on request:** "remember that my locker is 214", "what do you remember?", "forget …". It's saved only when you ask.
 - **Hands-free mode:** it keeps listening between turns and switches off after 2 quiet minutes or when the Mac sleeps. You can interrupt it mid-sentence by talking (with headphones, any speech counts) or by holding Caps Lock.
+- **Talk during tasks (beta, off until you turn it on in Settings):** in hands-free, Capsay keeps listening while a task runs. The AI model decides whether what you said changes the running job ("no, mountains instead"), is another job for afterwards ("then open Calculator", shown as "Next" on the bar) or isn't for Capsay. If it can't tell, it asks "Now, or after this?" The volume drops while you speak and then goes back. It can mistake what it hears. It works with Capsay's own Speed and Performance models.
 - **Butler style** (optional): a calm British voice, with "Very good, sir" (or any form of address you choose).
 
 ### Mac Control
@@ -294,3 +296,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **6.0.0** | Mac: choose Speed (Qwen3-VL 4B, the default, unchanged) or Performance (Qwen 3.5 4B) in Settings. Performance picks the right action more often, uses Ollama's tool calling, never deletes files, doesn't type details nobody gave it, and finds and opens files by name, type, folder or day. The bar shown during a screen task names the task and the step. |
 | **6.1.0** | Performance comes to Windows and Linux, with file finding and the task and step in the bar. With Performance, screen tasks get stuck less: they open the app the job names, stop repeating clicks that do nothing, clear Calculator before a new sum, and don't report a number the screen never showed. Mac: "make the screen brighter" and "brightness 60%" work without Siri, and quitting no longer crashes. Both models skip YouTube's ads when picking a video. |
 | **6.1.1** | Windows and Linux: Performance's answers are closer to the Mac's. "Read this to me" looks at the screen, "open my downloads folder" opens the folder, and questions counted from today's date are looked up. |
+| **6.2.0** | The screen-task fixes made for Performance now help Speed too: it starts in the app you named, finishes both parts of a request, types whole sums and presses Return to search. Capsay always asks before pressing Get or Install in an app store. New beta: talk during tasks to change the job or line up the next one, with the volume lowered while you speak. |

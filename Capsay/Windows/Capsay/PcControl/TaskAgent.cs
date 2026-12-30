@@ -25,7 +25,11 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     /// Performance has its own instructions and checks; every other model keeps the ones it was tested with.
     readonly bool tuned = ActionEngine.UsesTools(model);
-    string SystemText => (tuned ? TunedPrompt : Prompt) + (sees ? Seeing : "");
+    /// Checks in code that both of Capsay's models get.
+    readonly bool sturdy = ActionEngine.Sturdy(model);
+    string SystemText => (tuned ? TunedPrompt : sturdy ? Prompt + Sums : Prompt) + (sees ? Seeing : "");
+    /// Clicking a sum in digit by digit, Speed lost its place; after a search it kept clicking around.
+    const string Sums = "\n\nIn Calculator, never click the digits: type the whole sum at once, without id, using * and / and ending with an equals sign, then read the result on the next screen.\nA search is done once its results show, whatever they are. Open one only if the goal asks.";
     /// Everything the screens have shown in this job, to check typed details against.
     string seen = "";
     /// Any part of this job has done something beyond opening an app.
@@ -55,6 +59,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         public sealed record Done(string Say) : Outcome;
         public sealed record Stopped(string Why) : Outcome;
+        public sealed record Turned(string Goal) : Outcome;
     }
 
     sealed class StepTookTooLong : Exception;
@@ -96,7 +101,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             // "In Outlook, email Mom ...": start the part in that app rather than leave it to the model.
             if (parts.Count > 1 && PartApp(part) is { } partApp) await SwitchTo(partApp, token);
             // "Open Notepad and ...": left to the model, it clicked around the app that happened to be in front.
-            else if (tuned && FirstApp(part) is { } first && IsApp(first)) await SwitchTo(first, token);
+            else if (sturdy && FirstApp(part) is { } first && IsApp(first)) await SwitchTo(first, token);
             switch (await RunPart(part, token))
             {
                 case Outcome.Done d:
@@ -105,6 +110,13 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                     break;
                 case Outcome.Stopped s:
                     return s.Why;
+                case Outcome.Turned t:
+                    whole = t.Goal;
+                    addedToCart = false;
+                    stepsTaken = 0;
+                    parts = await Plan(whole, token);
+                    i = -1;
+                    break;
             }
         }
         return last;
@@ -125,6 +137,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         {
             if (++stepsTaken > MaxSteps) return new Outcome.Stopped("That was taking too many steps, so I stopped. Tell me what to do next.");
             await WaitIfPaused(token);
+            if (turned is { } goalNow) { turned = null; return new Outcome.Turned(goalNow); }
             var clock = Stopwatch.StartNew();
             var screen = await Look(true, token);
             var readMs = clock.ElapsedMilliseconds;
@@ -153,6 +166,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             var reply = button != null ? $"{{\"do\":\"click\",\"id\":{screen.Controls.IndexOf(button) + 1}}}" : await Ask(goal, screen, token);
             Log.Info($"task step read={readMs}ms model={asked.ElapsedMilliseconds}ms{(screen.Picture != null ? " picture" : "")}{(screen.Recognized ? " text_recognition" : "")}");
             await WaitIfPaused(token);
+            if (turned != null) continue; // chosen for the job as it was
             if (((tuned ? Several(reply) : null) ?? Parse(reply)) is not { } step)
             {
                 failuresInARow++;
@@ -165,7 +179,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             {
                 var say = Str(step, "say") is { Length: > 0 } s ? s : "Done.";
                 // It typed "48*12", never pressed equals, and reported 576 from its own head.
-                if (tuned && UnseenNumber(say, whole + "\n" + seen) is { } number)
+                if (sturdy && UnseenNumber(say, whole + "\n" + seen) is { } number)
                 {
                     if (++unseenNumbers <= 2)
                     {
@@ -192,10 +206,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 // jobs that ask for more than opening something ("add ... to my cart").
                 var onlyOpening = Regex.IsMatch(goal, @"(?i)\b(?:open|find|read|look|check|see|go to|switch to|launch)\b") && !TaskHint.AsksForMoreThanOpening(goal);
                 // "Add 19.99 and 24.50": part one typed the whole sum, so the next parts have nothing left to do.
-                if (!didSomething && emptyDones < (tuned && didEver ? 1 : 2) && (parts.Count > 1 || TaskHint.AsksForMoreThanOpening(goal)) && !onlyOpening)
+                if (!didSomething && emptyDones < (sturdy && didEver ? 1 : 2) && (parts.Count > 1 || TaskHint.AsksForMoreThanOpening(goal)) && !onlyOpening)
                 {
                     emptyDones++;
-                    steps.Add(new Step($"You replied done, but nothing has been done for this part yet besides opening or waiting. {(tuned && didEver ? "If the screen shows an earlier part already did it, reply done again; if not, do" : "Do")} it now: {goal}", true));
+                    steps.Add(new Step($"You replied done, but nothing has been done for this part yet besides opening or waiting. {(sturdy && didEver ? "If the screen shows an earlier part already did it, reply done again; if not, do" : "Do")} it now: {goal}", true));
                     continue;
                 }
                 // "Add ... to my cart" is done only once Add to Cart was really pressed, whatever the model says.
@@ -232,14 +246,22 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 continue;
             }
             // Click, wait, click, wait: each worked, and nothing came of it.
-            if (tuned && idle.GetValueOrDefault(signature) >= (kind == "wait" ? 2 : 1))
+            if (sturdy && idle.GetValueOrDefault(signature) >= (kind == "wait" ? 2 : 1))
             {
                 if (++blocked >= 4) return new Outcome.Stopped("I kept trying, but nothing changed on the screen, so I stopped.");
                 steps.Add(new Step($"{Describe(step)} changed nothing on the screen, so it wasn't done again. That is not the way: use a different control or a keyboard shortcut, or reply done and say what you couldn't do.", true));
                 continue;
             }
+            // Equals again after a sum that ended with one works out the next: 576 turned into 6,912.
+            if (sturdy && screen.App is { } calc && ActionPolicy.Calculators.Contains(calc.Process) && steps.LastOrDefault() is { Failed: false } sum
+                && Regex.IsMatch(sum.Text, @"^Typed "".*=""") && IsEquals(step, screen))
+            {
+                if (++blocked >= 4) return new Outcome.Stopped("I kept trying, but nothing changed on the screen, so I stopped.");
+                steps.Add(new Step("The sum is already worked out, so equals wasn't pressed again. The result is on the screen: reply done and say it.", true));
+                continue;
+            }
             // Nothing made up goes into a field: an email, time or number has to come from the goal or a screen.
-            if (tuned && InventedDetail(step, whole + "\n" + seen + "\n" + string.Join("\n", steps.Select(s => s.Text))) is { } invented)
+            if (sturdy && InventedDetail(step, whole + "\n" + seen + "\n" + string.Join("\n", steps.Select(s => s.Text))) is { } invented)
             {
                 if (++blocked >= 4) return new Outcome.Stopped($"I needed a detail I don't have, so I stopped before typing “{Text.Brief(invented)}”. Tell me what to put there.");
                 steps.Add(new Step($"Not typed: “{invented}” is not in the goal or on any screen so far. Use the real one, or reply done and say what is missing.", true));
@@ -358,6 +380,14 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     /// keeps everything done so far and changes course from here.
     public void Steer(string words) => steps.Add(new Step($"The user said: “{words}”. Follow this from now on.", false));
 
+    /// The job as it is now, after a change. The task picks it up before its next step, wherever it is.
+    string? turned;
+    public void Turn(string goal, string words)
+    {
+        Steer(words);
+        turned = goal;
+    }
+
     async Task WaitIfPaused(CancellationToken token)
     {
         while (IsPaused && resumed is { } waiting)
@@ -411,7 +441,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         // 20 controls and 300 characters of the most relevant text.
         // An app's window has fewer controls than a web page, and any of them may be the one: all ten
         // of Calculator's digits, or every page in Settings.
-        screen.Controls = Relevant(shot.Controls, focus, tuned && !app.IsBrowser ? 40 : 20);
+        screen.Controls = Relevant(shot.Controls, focus, sturdy && !app.IsBrowser ? 40 : 20);
         screen.Text = RelevantText(shot.Pieces, focus, 300);
         screen.Url = shot.Url;
         screen.Title = shot.Title;
@@ -477,14 +507,14 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             if (steps.Count > 0)
             {
                 lines.Add("Steps so far:");
-                foreach (var (step, i) in steps.TakeLast(6).Select((s, i) => (s, i))) lines.Add($"{i + 1}. {Cut(step.Text, tuned ? 400 : 120)}");
+                foreach (var (step, i) in steps.TakeLast(6).Select((s, i) => (s, i))) lines.Add($"{i + 1}. {Cut(step.Text, sturdy ? 400 : 120)}");
                 lines.Add("");
             }
         }
         else
         {
             // What happened since the last reply: the step's result, and any notes from the guards.
-            var news = steps.Skip(Math.Min(reported, steps.Count)).Select(s => Cut(s.Text, tuned ? 400 : 160)).ToList();
+            var news = steps.Skip(Math.Min(reported, steps.Count)).Select(s => Cut(s.Text, sturdy ? 400 : 160)).ToList();
             lines.AddRange(news.Count == 0 ? ["Nothing was done."] : news);
             lines.Add("");
         }
@@ -502,7 +532,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         var title = screen.Window.Width > 0 ? "" : " (no window)";
         lines.Add($"Screen now. In front: {screen.Name ?? "nothing"}{title}{(screen.Url.Length == 0 ? "" : " at " + ShortUrl(screen.Url))}");
 #if !LINUX
-        if (tuned && screen.App is { } shown && Native.IsZoomed(shown.Window)) lines.Add("(This window is already maximized.)");
+        if (sturdy && screen.App is { } shown && Native.IsZoomed(shown.Window)) lines.Add("(This window is already maximized.)");
 #endif
         if (screen.MoreBelow || screen.MoreAbove)
             lines.Add($"(There is more of the page {(screen.MoreBelow && screen.MoreAbove ? "above and below" : screen.MoreBelow ? "below" : "above")}: scroll to see it.)");
@@ -659,6 +689,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         if (ForegroundApp.Current() is { } front && string.Equals(front.Name, app, StringComparison.OrdinalIgnoreCase)) return;
         var done = await executor.Run(new PcAction.OpenApp(app), token);
+        // Typing before the app's window is in front goes nowhere.
+        for (int i = 0; i < 12 && !(ForegroundApp.Current() is { } now && Text.Key(now.Name) is { Length: > 0 } name
+            && (name.Contains(Text.Key(app)) || Text.Key(app).Contains(name))); i++) await Task.Delay(250, token);
         await ScreenSettle.Wait("open_app", ScreenSettle.Area(Native.GetForegroundWindow()), token);
         steps.Add(new Step(done, false));
         OnDone(done, false);
@@ -738,7 +771,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         {
             var text = await OllamaClient.Post("api/chat", body, TimeSpan.FromSeconds(60), token);
             var split = Parts(JsonNode.Parse(text)?["message"]?["content"]?.GetValue<string>() ?? "", goal);
-            return tuned && StaysInOneApp(split, goal) ? [goal] : split;
+            // "Open the Maps app" for "open Maps and find coffee near me": a part that drops jobs gives way to the person's own words.
+            var dropped = split.Count == 1 && ActionEngine.Jobs(split[0]) < ActionEngine.Jobs(goal);
+            return sturdy && (dropped || StaysInOneApp(split, goal)) ? [goal] : split;
         }
         catch (OperationCanceledException) { throw; }
         catch { return [goal]; }
@@ -1087,7 +1122,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 if (step["id"] != null || step["label"] != null)
                 {
                     var field = Node();
-                    if (tuned && field.Role is ("button" or "splitbutton" or "menuitem" or "checkbox" or "radiobutton" or "link"))
+                    if (sturdy && field.Role is ("button" or "splitbutton" or "menuitem" or "checkbox" or "radiobutton" or "link"))
                         throw new SayException($"“{Text.Brief(field.Labels[0])}” is a button, not a field, so nothing was typed. Click it, or leave out id to type on the keyboard.");
                     OnStep($"Typing into “{Text.Brief(field.Labels[0])}”", field.Box);
                     if (field.Element == null)
@@ -1100,14 +1135,16 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 else
                 {
                     // Nothing is ready to be typed in, and the search is a click away.
-                    if (tuned && Regex.IsMatch(whole, @"(?i)\bsearch\b") && !ActionPolicy.IsTextRole((await Task.Run(UiaScanner.FocusNow, token)).Role)
+                    if (sturdy && Regex.IsMatch(whole, @"(?i)\bsearch\b") && !ActionPolicy.IsTextRole((await Task.Run(UiaScanner.FocusNow, token)).Role)
                         && screen.Controls.FindIndex(c => c.Labels.Any(l => l.StartsWith("search", StringComparison.OrdinalIgnoreCase))) is >= 0 and var at)
                         throw new SayException($"No text field is selected, so nothing was typed. Click “{Text.Brief(screen.Controls[at].Labels[0])}” [{at + 1}] first, then type into its field.");
                     OnStep($"Typing “{Text.Brief(text)}”", null);
-                    if (tuned && ActionPolicy.Calculators.Contains(app.Process) && text.TrimEnd().EndsWith('=')) return await Calculate(text.Trim(), token);
+                    if (sturdy && ActionPolicy.Calculators.Contains(app.Process) && text.TrimEnd().EndsWith('=')) return await Calculate(text.Trim(), token);
                     done = await executor.Run(new PcAction.TypeText(text), token);
                 }
-                if (step["enter"]?.GetValueKind() == JsonValueKind.True && Shortcut.Parse(["enter"]) is { } enter)
+                // Words left in an app's own search box may search for nothing until Enter.
+                var searches = sturdy && !app.IsBrowser && (step["id"] != null || step["label"] != null) && Node().Labels.Any(l => l.Equals("search", StringComparison.OrdinalIgnoreCase));
+                if ((searches || step["enter"]?.GetValueKind() == JsonValueKind.True) && Shortcut.Parse(["enter"]) is { } enter)
                 {
                     await Task.Delay(60, token);
                     await executor.Run(new PcAction.Press(enter), token);
@@ -1141,6 +1178,15 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             case "open_url":
             case "search":
             {
+                // "Open Maps and find coffee": the search is Maps' own, not the web's.
+                if (sturdy && kind == "search" && Str(step, "query") is { Length: > 0 } query && !app.IsBrowser && SearchesInside(app.Name, whole))
+                {
+                    static bool Named(UiaScanner.TaskNode c) => c.Labels.Any(l => l.StartsWith("search", StringComparison.OrdinalIgnoreCase));
+                    if (screen.Controls.FindIndex(c => ActionPolicy.IsTextRole(c.Role) && Named(c)) is >= 0 and var box)
+                        return await Perform(new JsonObject { ["do"] = "type", ["id"] = box + 1, ["text"] = query, ["enter"] = true }, screen, token);
+                    if (screen.Controls.FindIndex(Named) is >= 0 and var button)
+                        throw new SayException($"That would search the web, not {app.Name}. Click “{Text.Brief(screen.Controls[button].Labels[0])}” [{button + 1}], then type into its field.");
+                }
                 var action = kind == "open_url" ? PcAction.Browsing(Str(step, "url"), null, null) : PcAction.Browsing(null, Str(step, "query"), Str(step, "site") ?? "google");
                 if (action == null) throw new SayException("That isn't a web address I can open.");
                 OnStep(Describe(step), null);
@@ -1153,6 +1199,19 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     /// A sum for Calculator: a new one starts clean instead of joining what was left on the display,
     /// and Enter works it out.
+    /// The goal is to search in this app, and says nothing of the web.
+    public static bool SearchesInside(string app, string goal) => app.Length > 0 && goal.Contains(app, StringComparison.OrdinalIgnoreCase)
+        && Regex.IsMatch(goal, @"(?i)\b(?:search|find|look (?:up|for))\b") && !Regex.IsMatch(goal, @"(?i)\b(?:web|online|internet|google|browser)\b");
+
+    /// Enter, "=" or the Equals button.
+    static bool IsEquals(JsonObject step, Screen screen) => Str(step, "do") switch
+    {
+        "key" => string.Join("+", step["keys"] is JsonArray list ? list.Select(k => k?.ToString() ?? "") : [Str(step, "key") ?? ""]).Trim().ToLowerInvariant() is "enter" or "return" or "=",
+        "type" => Str(step, "text")?.Trim() == "=",
+        "click" => ClickedLabel(step, screen)?.ToLowerInvariant() is "equals" or "=",
+        _ => false,
+    };
+
     async Task<string> Calculate(string sum, CancellationToken token)
     {
         if (char.IsDigit(sum[0]) && Shortcut.Parse(["escape"]) is { } clear)
@@ -1265,6 +1324,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         - Match the goal exactly: "AA" is not "AAA"; "cheapest" means compare the prices.
         - If a step fails, wait and try once more, then try another way.
         - Do only what the goal asks: never make, add or change anything else.
+        - A search is done once its results show, whatever they are. Open one only if the goal asks.
         - Never buy, pay, send, delete or check out unless the goal says to. Never type passwords.
         - Human checks ("I am human", CAPTCHA): reply done saying the user must do it.
         - Reply done once the screen shows the goal is reached, not before, and say only what you saw happen.

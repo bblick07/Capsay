@@ -9,6 +9,7 @@ struct ActionContext: Equatable, Sendable {
     var focusedIsSecure = false    // password field or secure keyboard entry
     var elementText = ""           // every label of the element about to be clicked
     var taskGoal: String?          // set while a task runs: the job the person asked for
+    var sturdy = false             // Capsay's own model: see ActionEngine.sturdy
     var keepsFiles = false         // Performance: files are never deleted, not even after asking
 }
 
@@ -94,6 +95,8 @@ enum ActionPolicy {
             if offLimits.contains(c.bundleID) { return .refuse("I don't operate system prompts.") }
             let shown = c.elementText.isEmpty ? label : c.elementText
             if sensitive.contains(where: c.bundleID.hasPrefix) { return .confirm("Click \"\(brief(shown))\" in \(c.appName)?") }
+            // "Get" downloads an app, and is a purchase even when it's free.
+            if stores.contains(c.bundleID), getsApp(shown) { return .confirm("Click \"\(brief(shown))\" in \(c.appName)? This gets an app.") }
             // During a task, only clicks that spend money, delete, send or sign out ask, judged by the
             // button's own name. Hidden descriptions ("Order groceries" on a search box) don't count.
             if let goal = c.taskGoal {
@@ -125,7 +128,7 @@ enum ActionPolicy {
             if terminals.contains(c.bundleID) { return ["cmd+t", "cmd+n", "cmd+tab", "cmd+c"].contains(name) ? .run : ask }
             if sensitive.contains(where: c.bundleID.hasPrefix) { return name == "cmd+tab" ? .run : ask }
             if name == "enter" {
-                if c.keepsFiles, c.bundleID == "com.apple.calculator" { return .run } // equals, and nothing else
+                if c.sturdy, c.bundleID == "com.apple.calculator" { return .run } // equals, and nothing else
                 if c.focusedIsSecure || isEditor(c) || messaging.contains(where: c.bundleID.hasPrefix) { return ask }
                 // In web text areas Return usually sends (chat, mail, comments); in single-line fields it searches.
                 if c.isBrowser { return ["AXTextField", "AXComboBox", "AXSearchField"].contains(c.focusedRole ?? "") ? .run : ask }
@@ -143,6 +146,13 @@ enum ActionPolicy {
 
     static func isTextRole(_ role: String?) -> Bool {
         ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role ?? "")
+    }
+
+    static let stores: Set<String> = ["com.apple.AppStore"]
+
+    /// The store's own buttons: "Get, In‑App Purchases", "$4.99", "Update All". An app called "Get Fit" is a link with more words in it.
+    static func getsApp(_ label: String) -> Bool {
+        label.range(of: #"(?i)^\W*(?:(?:get|install|redownload|re-download|download|buy|update|update all|subscribe)\b\s*(?:$|[,|(])|[$€£¥]\s?\d|\d+[.,]\d\d\s?[$€£¥])"#, options: .regularExpression) != nil
     }
 
     /// Always asked during a task: spending money, deleting, signing out. Asked unless the person's

@@ -2,7 +2,7 @@ import AppKit
 
 /// Keeps a conversation going without the key: listen, notice the end of a sentence,
 /// answer, listen again. The microphone is closed while Capsay thinks, acts or speaks,
-/// so it never hears itself.
+/// so it never hears itself. With "Talk during tasks" on, it stays open while a task works.
 @MainActor
 final class HandsFreeLoop {
     /// What the loop needs from the app.
@@ -44,6 +44,8 @@ final class HandsFreeLoop {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
+
+    func stillHere() { waiting = 0 }
 
     func stop() {
         timer?.invalidate()

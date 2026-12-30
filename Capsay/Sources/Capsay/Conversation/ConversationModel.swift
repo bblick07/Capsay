@@ -92,6 +92,9 @@ final class ConversationModel: ObservableObject {
     func close() {
         liveWords = ""
         isOpen = false
+        waiting = []
+        unsure = nil
+        VolumeDip.up()
         AppWatcher.prepareBrowsers = false
         warming?.cancel()
         cancelReply()
@@ -210,15 +213,17 @@ final class ConversationModel: ObservableObject {
     }
 
     /// Hands-free: the microphone is open but nobody has spoken yet, so an open question keeps its time limit.
-    func waitForSpeech() { status = .listening }
+    func waitForSpeech() { if !hearsTask { status = .listening } }
 
     func listeningStopped() {
         liveWords = ""
+        if taskRunning, confirmation == nil { return cancelTurn() } // a held task goes on
         if status == .listening { status = confirmation == nil ? .ready : .confirming }
     }
 
     /// Hands-free: someone started talking.
     func speechBegan() {
+        if settings.talkDuringTasks, handsFree { VolumeDip.down() }
         if confirmation != nil { confirmationTimeout?.cancel() }
         rewarmIfIdle()
     }
@@ -226,9 +231,13 @@ final class ConversationModel: ObservableObject {
     var isSpeaking: Bool { speaker.isSpeaking }
 
     /// Ready for the next hands-free turn: nothing running and nothing being read aloud.
-    var canListen: Bool { Date() > quietUntil && (status == .ready || status == .confirming) && !speaker.isSpeaking }
+    var canListen: Bool { Date() > quietUntil && (status == .ready || status == .confirming || hearsTask) && !speaker.isSpeaking }
 
-    func startTranscribing() { status = .thinking }
+    /// The beta: hands-free keeps the microphone open while a task works. Only with Capsay's own
+    /// models, which can tell a change from another job and from someone else in the room.
+    var hearsTask: Bool { settings.talkDuringTasks && handsFree && taskRunning && confirmation == nil && !sorting && agent.map { ActionEngine.sturdy($0.model) } == true }
+
+    func startTranscribing() { if !(handsFree && taskRunning && confirmation == nil) { status = .thinking } }
 
     func cancelTurn(error: Error? = nil) {
         liveWords = ""
@@ -257,14 +266,13 @@ final class ConversationModel: ObservableObject {
         liveWords = ""
         if taskRunning, confirmation == nil, let agent {
             steering += 1
-            if text.range(of: #"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b"#, options: .regularExpression) != nil {
+            if text.range(of: #"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b"#, options: .regularExpression) != nil,
+               !hearsTask || text.split(separator: " ").count <= 3 { // "stop pulling the dog's tail" is for someone else
                 return stopTask("Stopped.")
             }
             guard !text.isEmpty else { return resumeTask() }
-            messages.append(ChatMessage(role: .user, text: text))
-            agent.steer(text)
-            TaskOverlay.shared.caption = "Got it: \(text)"
-            resumeTask()
+            if settings.talkDuringTasks, ActionEngine.sturdy(agent.model) { return sort(text, agent) }
+            change(text, agent)
             return
         }
         if let topic = confirmation?.topic {
@@ -297,8 +305,93 @@ final class ConversationModel: ObservableObject {
         }
     }
 
+    // MARK: Talking to a running task (beta)
+
+    /// Jobs said during a task, waiting for it to finish.
+    @Published private(set) var waiting: [String] = [] { didSet { TaskOverlay.shared.next = waiting.first.map { "Next: \($0)" + (waiting.count > 1 ? " (+\(waiting.count - 1))" : "") } ?? "" } }
+    /// Working out what was just said.
+    private var sorting = false
+    /// Words that could be either, until "Now, or after this?" is answered.
+    private var unsure: String?
+
+    private func change(_ text: String, _ agent: TaskAgent) {
+        messages.append(ChatMessage(role: .user, text: text))
+        agent.steer(text)
+        TaskOverlay.shared.caption = "Got it: \(text)"
+        resumeTask()
+    }
+
+    private func sort(_ text: String, _ agent: TaskAgent) {
+        if let open = unsure {
+            unsure = nil
+            if let answer = TaskWords.answer(text) { return take(answer, open, agent) }
+        }
+        let byHand = TaskOverlay.shared.paused // paused by the mouse or a question: other voices don't resume it
+        let doing = TaskOverlay.shared.caption, held = !handsFree
+        agent.pause()
+        sorting = true
+        let turn = steering
+        Task {
+            defer { sorting = false }
+            var kind = (try? await TaskWords.sort(text, goal: executor.taskGoal ?? "", doing: doing, waiting: waiting, model: agent.model)) ?? .unsure
+            guard taskRunning, self.agent === agent, steering == turn else { return }
+            if held, kind == .other { kind = .unsure } // holding the key means it is for Capsay
+            if kind == .other, byHand { return }
+            if kind == .change { return await self.turn(text, agent) }
+            take(kind, text, agent)
+        }
+    }
+
+    /// The running job, rewritten with the change; without a usable rewrite the task just hears the words.
+    private func turn(_ text: String, _ agent: TaskAgent) async {
+        let goal = executor.taskGoal ?? "", at = steering
+        let new = try? await TaskWords.rewrite(goal, with: text, model: agent.model)
+        guard taskRunning, self.agent === agent, steering == at else { return }
+        guard let new else { return change(text, agent) }
+        messages.append(ChatMessage(role: .user, text: text))
+        messages.append(ChatMessage(role: .action, text: "Changed to: \(new)"))
+        executor.taskGoal = new
+        TaskOverlay.shared.goal = new.prefix(1).uppercased() + new.dropFirst()
+        TaskOverlay.shared.caption = "Got it: \(text)"
+        agent.turn(to: new, words: text)
+        resumeTask()
+    }
+
+    private func take(_ kind: TaskWords, _ text: String, _ agent: TaskAgent) {
+        switch kind {
+        case .change: Task { await turn(text, agent) }
+        case .after:
+            waiting.append(TaskWords.job(text))
+            messages.append(ChatMessage(role: .action, text: "Next: \(waiting.last!)"))
+            resumeTask()
+        case .other: resumeTask()
+        case .unsure:
+            unsure = text
+            TaskOverlay.shared.caption = "Now, or after this?"
+            TaskOverlay.shared.hint = "\u{201C}\(text)\u{201D}"
+            TaskOverlay.shared.paused = true
+            if speakReplies { speaker.add("Now, or after this?\n") }
+            // Nobody answers: it waits its turn, and the task goes on.
+            Task {
+                try? await Task.sleep(for: .seconds(12))
+                if unsure == text, taskRunning, self.agent === agent { unsure = nil; take(.after, text, agent) }
+            }
+        }
+    }
+
+    /// The task is over: the next job goes through everything a new request does, confirmations included.
+    private func startNext() {
+        guard !waiting.isEmpty, reply == nil, isOpen else { return }
+        let next = waiting.removeFirst()
+        begin(next)
+    }
+
     func submit(_ text: String) {
         cancelReply()
+        begin(text)
+    }
+
+    private func begin(_ text: String) {
         messages.append(ChatMessage(role: .user, text: text))
         status = .thinking
         reply = Task {
@@ -309,6 +402,7 @@ final class ConversationModel: ObservableObject {
                 if speakReplies { speaker.finish() }
                 reply = nil
                 status = .ready
+                startNext()
             } catch {
                 guard !Task.isCancelled else { return }
                 flushText()
@@ -316,6 +410,7 @@ final class ConversationModel: ObservableObject {
                 reply = nil
                 status = .ready
                 fail(error)
+                startNext()
             }
         }
     }
@@ -833,6 +928,7 @@ final class ConversationModel: ObservableObject {
             overlay.hide()
             taskRunning = false
             self.agent = nil
+            unsure = nil
             executor.taskGoal = nil
         }
         let summary = try await agent.run(goal)
@@ -876,7 +972,8 @@ final class ConversationModel: ObservableObject {
         stopWatchingMouse()
         TaskOverlay.shared.hide()
         taskRunning = false
-        messages.append(ChatMessage(role: .action, text: why))
+        messages.append(ChatMessage(role: .action, text: waiting.isEmpty ? why : "\(why) What was waiting is dropped too."))
+        waiting = []
         status = .ready
     }
 

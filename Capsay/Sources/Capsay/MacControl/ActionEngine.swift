@@ -68,6 +68,16 @@ enum ActionEngine {
         return ModelTier.current == .performance && LocalServer.base == nil && [ModelTier.performance.model, ""].contains(picked)
     }
 
+    /// The screen agent's checks that are Capsay's own code and need nothing from the model: for both
+    /// of Capsay's models, but not another model or server picked over them.
+    static func sturdy(_ model: OllamaModel) -> Bool {
+        usesTools(model) || ModelTier.current == .speed && LocalServer.base == nil && model.name == ModelTier.speed.model
+    }
+    static var sturdyNow: Bool {
+        let picked = UserDefaults.standard.string(forKey: "actionModel") ?? ""
+        return performing || ModelTier.current == .speed && LocalServer.base == nil && [ModelTier.speed.model, ""].contains(picked)
+    }
+
     /// Loading Performance ends in a long read, so it stays loaded for longer.
     static var keepAlive: String { performing ? "15m" : "5m" }
 
@@ -110,6 +120,7 @@ enum ActionEngine {
         var steps: [[String: Any]] = [], calls: [[String: Any]] = []
         // With tools, the first words are held back: "I'll open Notes" before a tool call isn't an answer.
         var held: String? = tools ? "" : nil
+        var written: String?, begun = tools || !sturdy(model)
         try await OllamaClient.stream(request) { line in
             try Task.checkCancellation()
             guard let message = line["message"] as? [String: Any] else { return }
@@ -117,6 +128,10 @@ enum ActionEngine {
                 if let start = held {
                     held = start + text
                     if start.count + text.count > 80 { held = nil; await onText(start + text) }
+                } else if written != nil { written! += text
+                } else if !begun, let mark = text.first(where: { !$0.isWhitespace }) {
+                    begun = true
+                    if "{[`".contains(mark) { written = text } else { await onText(text) }
                 } else { await onText(text) }
             }
             // Ollama's Gemma parser takes {"action": ...} steps for native tool calls and moves them out
@@ -147,17 +162,14 @@ enum ActionEngine {
             }
         }
         if tools, !steps.isEmpty, ActionPolicy.asksToDeleteFiles(asked) { return await onText(ActionPolicy.keepsFiles) }
-        // It opened the app and forgot the "and ..." after it: the whole request becomes a screen job.
-        if tools, steps.count == 1, steps[0]["action"] as? String == "open_app" || steps[0]["url"] != nil,
-           asked.range(of: #"(?i)\b(?:open|launch|start|go to|pull up|bring up)\b.+\b(?:and|then)\s+\w"#, options: .regularExpression) != nil,
-           !(steps[0]["app"] as? String ?? "").lowercased().contains(" and ") { steps = [["action": "do_task", "goal": asked]] }
-        // "Search Photos for beach, then open Calculator and press 5" came back as three steps, one missing.
-        if tools, steps.count > 1, steps.count < Self.jobs(in: asked) || Self.searchesApp(steps, asked) { steps = [["action": "do_task", "goal": asked]] }
-        // "Save this as a PDF" is about what is open, not a file called "this".
-        if tools, steps.count == 1, steps[0]["action"] as? String == "find_file",
-           ["this", "that", "it", "these", "those"].contains((steps[0]["name"] as? String ?? "").lowercased()) { steps = [["action": "do_task", "goal": asked]] }
-        // "Open Photos and search for beach": a screen job or file search runs on its own, so the whole request becomes one screen job.
-        if tools, steps.count > 1, steps.contains(where: { ["do_task", "find_file"].contains($0["action"] as? String) }) { steps = [["action": "do_task", "goal": asked]] }
+        if tools { steps = whole(steps, asked) }
+        // Speed writes its actions as text; the same check reads them there. Anything it can't read goes on as it was.
+        if let written, !written.isEmpty {
+            if let listed = try? MacAction.objects(in: written) {
+                let fixed = whole(listed, asked)
+                if !NSArray(array: fixed).isEqual(to: listed) { steps = fixed } else { await onText(written) }
+            } else { await onText(written) }
+        }
         if !steps.isEmpty, let data = try? JSONSerialization.data(withJSONObject: steps.count == 1 ? steps[0] : steps, options: [.sortedKeys]) {
             await onText(String(decoding: data, as: UTF8.self))
         } else if let held {
@@ -171,6 +183,23 @@ enum ActionEngine {
                 if let text = (line["message"] as? [String: Any])?["content"] as? String, !text.isEmpty { await onText(text) }
             }
         }
+    }
+
+    /// The steps for all of what was asked: a request the model answered with only its first part becomes one screen job.
+    static func whole(_ found: [[String: Any]], _ asked: String) -> [[String: Any]] {
+        var steps = found
+        // It opened the app and forgot the "and ..." after it: the whole request becomes a screen job.
+        if steps.count == 1, steps[0]["action"] as? String == "open_app" || steps[0]["url"] != nil,
+           asked.range(of: #"(?i)\b(?:open|launch|start|go to|pull up|bring up)\b.+\b(?:and|then)\s+\w"#, options: .regularExpression) != nil,
+           !(steps[0]["app"] as? String ?? "").lowercased().contains(" and ") { steps = [["action": "do_task", "goal": asked]] }
+        // "Search Photos for beach, then open Calculator and press 5" came back as three steps, one missing.
+        if steps.count > 1, steps.count < Self.jobs(in: asked) || Self.searchesApp(steps, asked) { steps = [["action": "do_task", "goal": asked]] }
+        // "Save this as a PDF" is about what is open, not a file called "this".
+        if steps.count == 1, steps[0]["action"] as? String == "find_file",
+           ["this", "that", "it", "these", "those"].contains((steps[0]["name"] as? String ?? "").lowercased()) { steps = [["action": "do_task", "goal": asked]] }
+        // "Open Photos and search for beach": a screen job or file search runs on its own, so the whole request becomes one screen job.
+        if steps.count > 1, steps.contains(where: { ["do_task", "find_file"].contains($0["action"] as? String) }) { steps = [["action": "do_task", "goal": asked]] }
+        return steps
     }
 
     /// "Open the App Store and search for Duolingo": typed blind, the words never reach the search box.

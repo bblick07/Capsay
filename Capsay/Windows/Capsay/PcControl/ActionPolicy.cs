@@ -113,6 +113,8 @@ static class ActionPolicy
                 if (OffLimits.Contains(c.Process)) return new Verdict.Refuse("I don't operate system prompts.");
                 var shown = c.ElementText.Length == 0 ? click.Label : c.ElementText;
                 if (IsSensitive(c.Process)) return new Verdict.Confirm($"Click \"{Text.Brief(shown)}\" in {c.AppName}?");
+                // "Get" downloads an app, and is a purchase even when it's free.
+                if (Stores.Contains(c.Process) && GetsApp(shown)) return new Verdict.Confirm($"Click \"{Text.Brief(shown)}\" in {c.AppName}? This gets an app.");
                 // During a task, only clicks that spend money, delete, send or sign out ask, judged by the
                 // button's own name. Hidden descriptions ("Order groceries" on a search box) don't count.
                 if (c.TaskGoal is { } goal)
@@ -154,6 +156,12 @@ static class ActionPolicy
         }
         return new Verdict.Refuse("I can't do that.");
     }
+
+    static readonly HashSet<string> Stores = ["winstore.app", "microsoft.windowsstore", "snap-store", "gnome-software", "plasma-discover"];
+
+    /// The store's own buttons: "Get", "$4.99", "Update all". An app called "Get Fit" has more words in it.
+    public static bool GetsApp(string label) =>
+        Regex.IsMatch(label, @"(?i)^\W*(?:(?:get|install|redownload|re-download|download|buy|update|update all|subscribe)\b\s*(?:$|[,|(])|[$€£¥]\s?\d|\d+[.,]\d\d\s?[$€£¥])");
 
     public static bool NeedsAskingInTask(string label, string goal)
     {

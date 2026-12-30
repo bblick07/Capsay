@@ -33,6 +33,8 @@ sealed class HandsFreeLoop
         timer.Start();
     }
 
+    public void StillHere() => waiting = 0;
+
     public void Stop()
     {
         timer?.Stop();

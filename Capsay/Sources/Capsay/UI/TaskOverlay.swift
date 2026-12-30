@@ -13,6 +13,8 @@ final class TaskOverlay: ObservableObject {
     /// The job, in the user's words, and how far it has got.
     @Published var goal = ""
     @Published var progress = ""
+    /// The job waiting for this one to finish.
+    @Published var next = ""
     @Published var caption = ""
     @Published var hint = TaskOverlay.runningHint
     @Published var paused = false
@@ -168,8 +170,8 @@ private struct TaskPillView: View {
                             .background(Color.accentColor.opacity(0.22), in: Capsule())
                     }
                 }
-                Text(model.paused ? "Paused" : model.caption).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(model.hint).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                Text(model.paused && !model.caption.hasPrefix("Now, or") ? "Paused" : model.caption).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(model.next.isEmpty || model.paused ? model.hint : model.next).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if model.paused {

@@ -123,7 +123,7 @@ sealed class CapsayApp
         handsFree.Begin = BeginHandsFreeTurn;
         handsFree.Finish = () => { EndDictation(); if (oneTurn) StopHandsFree(null); };
         handsFree.Abandon = AbandonHandsFreeTurn;
-        handsFree.SpeechBegan = conversation.SpeechBegan;
+        handsFree.SpeechBegan = () => { if (conversation.TaskRunning) conversation.StartListening(); conversation.SpeechBegan(); };
         handsFree.Trim = () => recorder.KeepLast(1.2);
         handsFree.Loudness = HandsFreeLoudness;
         handsFree.Idle = HandsFreeWentQuiet;
@@ -172,6 +172,7 @@ sealed class CapsayApp
         interrupter.Stop();
         conversation.Close();
         keys.Stop(); // gives Caps Lock back
+        VolumeDip.Up().Wait(1000);
         pipeline.Shutdown();
         tray.Dispose();
         LinuxSession.Stop();
@@ -263,6 +264,7 @@ sealed class CapsayApp
             // Holding the key during hands-free: this turn now ends on release instead of on a pause.
             autoRecording = false;
             pressedAt = DateTime.Now;
+            if (conversation.TaskRunning) conversation.StartListening(); // the key holds the task still
             conversation.SpeechBegan();
             return;
         }
@@ -302,6 +304,7 @@ sealed class CapsayApp
         tapToggledAt = default;
         if (phase != Phase.Recording) return;
         session++;
+        _ = VolumeDip.Up();
         autoRecording = false;
         previewStop?.Cancel();
         holdLimit?.Stop();
@@ -316,6 +319,7 @@ sealed class CapsayApp
     {
         if (phase != Phase.Recording) return;
         phase = Phase.Processing;
+        _ = VolumeDip.Up();
         holdLimit?.Stop();
         var current = session;
         var target = this.target;
@@ -545,6 +549,7 @@ sealed class CapsayApp
 
     void HandsFreeWentQuiet()
     {
+        if (conversation.TaskRunning) { handsFree.StillHere(); return; } // a long task isn't silence
         if (oneTurn) { StopHandsFree(null); return; } // back to waiting for the name
         StopHandsFree(handsFree.IdleLimit > 60 ? "Hands-free off: nothing heard for 2 minutes" : null);
     }
@@ -559,7 +564,7 @@ sealed class CapsayApp
         pressedAt = DateTime.Now;
         SetStatus("Listening");
         conversation.WaitForSpeech();
-        StartPreview(current);
+        if (!conversation.TaskRunning) StartPreview(current); // the panel is hidden during a task
         recorder.Start(error =>
         {
             if (error == null || session != current || phase != Phase.Recording) return;
@@ -570,6 +575,7 @@ sealed class CapsayApp
     void AbandonHandsFreeTurn()
     {
         if (!autoRecording) return;
+        _ = VolumeDip.Up();
         autoRecording = false;
         session++;
         previewStop?.Cancel();
@@ -585,6 +591,7 @@ sealed class CapsayApp
         switch (conversation.Current)
         {
             case ConversationModel.Status.Listening: break;
+            case ConversationModel.Status.Acting when conversation.HearsTask && !conversation.IsSpeaking: break;
             case ConversationModel.Status.Ready or ConversationModel.Status.Confirming: conversation.WaitForSpeech(); break; // a card opened or closed under the open microphone
             default: AbandonHandsFreeTurn(); return null;
         }

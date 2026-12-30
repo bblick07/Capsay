@@ -54,7 +54,7 @@ final class ActionExecutor {
             let context = try await approve(action)
             // An app that takes keys rather than text reads only the first character of each event:
             // "48*12" reached Calculator as "4".
-            let keys = context.keepsFiles && !context.isBrowser && !ActionPolicy.isTextRole(context.focusedRole)
+            let keys = context.sturdy && !context.isBrowser && !ActionPolicy.isTextRole(context.focusedRole)
             // A whole new sum starts clean instead of joining what was left on the display.
             if keys, context.bundleID == "com.apple.calculator", text.hasSuffix("="), text.first?.isNumber == true, let clear = Shortcut(["escape"]) {
                 for _ in 0..<2 { _ = InputInjector.press(clear); try await Task.sleep(for: .milliseconds(60)) }
@@ -302,7 +302,7 @@ final class ActionExecutor {
         return ActionContext(
             bundleID: app.bundleIdentifier ?? "", appName: app.localizedName ?? "this app", isBrowser: browser,
             focusedRole: focus.role, focusedIsSecure: focus.isSecure || IsSecureEventInputEnabled(), elementText: elementText,
-            taskGoal: taskGoal, keepsFiles: ActionEngine.performing)
+            taskGoal: taskGoal, sturdy: ActionEngine.sturdyNow, keepsFiles: ActionEngine.performing)
     }
 
     /// The job a running task was asked to do; clicks are then judged by the narrower task rules.
@@ -428,7 +428,7 @@ final class ActionExecutor {
         let label = node.labels.first ?? ""
         if case .refuse(let why) = ActionPolicy.verdict(.click(label), ActionContext(bundleID: app.bundleIdentifier ?? "")) { throw Failure.refused(why) }
         // Choosing a page in System Settings' sidebar changes nothing; everything on the page still asks.
-        let turnsPage = ActionEngine.performing && app.bundleIdentifier == "com.apple.systempreferences" && node.role == "AXRow"
+        let turnsPage = ActionEngine.sturdyNow && app.bundleIdentifier == "com.apple.systempreferences" && node.role == "AXRow"
         if !turnsPage { try await approve(.click(label), elementText: node.labels.joined(separator: " | ")) }
         let done = "Clicked \"\(ActionPolicy.brief(label))\""
         if !AXScanner.isChromium(app), !ActionPolicy.isTextRole(node.role), AXScanner.actions(node.element).contains(kAXPressAction) {
@@ -524,10 +524,10 @@ final class ActionExecutor {
         try await Task.sleep(for: .milliseconds(120))
     }
 
-    /// Something lies over the spot: Performance brings the app's own window forward once, then looks again.
+    /// Something lies over the spot: Capsay brings the app's own window forward once, then looks again.
     private func uncover(_ point: CGPoint, pid: pid_t) async throws {
         if Self.topWindowOwner(at: point) == pid { return }
-        guard ActionEngine.performing, let window = AXScanner.window(pid) else { throw Failure.covered }
+        guard ActionEngine.sturdyNow, let window = AXScanner.window(pid) else { throw Failure.covered }
         NSRunningApplication(processIdentifier: pid)?.activate()
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         // Moving to a full-screen app slides the whole screen over first.

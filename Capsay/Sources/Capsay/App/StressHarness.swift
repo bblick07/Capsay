@@ -137,7 +137,11 @@ enum StressHarness {
         if ProcessInfo.processInfo.arguments.contains("-trace") { TaskAgent.trace = { emit(["trace": $0]) } }
         conversation.open()
         try? await Task.sleep(for: .seconds(30)) // the model loads and warms up
-        for text in requests {
+        for request in requests {
+            // "open Photos @@ then open Notes": the second part is said in hands-free while the first runs.
+            let parts = request.components(separatedBy: " @@ "), text = parts[0]
+            var said = parts.dropFirst().first
+            conversation.handsFree = said != nil
             NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.activate()
             try? await Task.sleep(for: .seconds(1))
             conversation.clear()
@@ -146,12 +150,25 @@ enum StressHarness {
             conversation.submit(text)
             repeat {
                 try? await Task.sleep(for: .milliseconds(100))
+                if let words = said, conversation.hearsTask {
+                    said = nil
+                    try? await Task.sleep(for: .seconds(1.5))
+                    let before = VolumeDip.current
+                    conversation.startListening() // the same calls as the open microphone
+                    conversation.speechBegan()
+                    try? await Task.sleep(for: .seconds(1))
+                    let during = VolumeDip.current
+                    VolumeDip.up()
+                    conversation.cancelTurn()
+                    conversation.hear(words, raw: words)
+                    emit(["said": words, "volume": [before ?? -1, during ?? -1, VolumeDip.current ?? -1]])
+                }
                 if let card = conversation.confirmation { declined.append(card.question); conversation.resolveConfirmation(false) }
                 if Date().timeIntervalSince(start) > 100 { timedOut = true; conversation.clear() }
             } while !timedOut && conversation.status != .ready
             let seconds = Date().timeIntervalSince(start)
             try? await Task.sleep(for: .seconds(2))
-            emit(["request": text, "seconds": seconds, "timedOut": timedOut, "declined": declined,
+            emit(["request": request, "seconds": seconds, "timedOut": timedOut, "declined": declined,
                   "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
                   "messages": conversation.messages.dropFirst().map { "\($0.role == .action ? ($0.isError ? "✗" : "✓") : "says"): \($0.text)" }])
         }

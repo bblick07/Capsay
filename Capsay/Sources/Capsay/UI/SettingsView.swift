@@ -307,6 +307,10 @@ struct SettingsView: View {
                 Text("Interrupt by voice")
                 Text("In hands-free, say \"stop\", \"wait\" or the name while it talks. With headphones, anything you say works.")
             }
+            Toggle(isOn: $settings.talkDuringTasks) {
+                Text("Talk during tasks (beta)")
+                Text("Hands-free keeps listening while a task runs. A change is made right away; another job waits its turn. The Mac's volume drops while you speak. It can mistake what it hears, so it's off until you turn it on. Capsay's own models only.")
+            }
             HStack {
                 Text("What it remembers (\(MemoryStore.facts().count))")
                 Spacer()

@@ -76,6 +76,12 @@ enum AXScanner {
         return focus
     }
 
+    /// What is in the text field being typed in; nil when the focus is anywhere else.
+    static func focusedText(_ pid: pid_t) -> String? {
+        guard let element = element(root(pid), kAXFocusedUIElementAttribute), ActionPolicy.isTextRole(string(element, kAXRoleAttribute)) else { return nil }
+        return value(element, kAXValueAttribute) as? String
+    }
+
     static func window(_ pid: pid_t) -> AXUIElement? {
         let app = root(pid)
         return element(app, kAXFocusedWindowAttribute) ?? element(app, kAXMainWindowAttribute)

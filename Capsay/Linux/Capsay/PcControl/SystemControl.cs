@@ -52,6 +52,9 @@ static class SystemControl
         throw new SayException("I can't do that.");
     }
 
+    public static int? ReadVolume() => GetVolume();
+    public static void WriteVolume(int percent) { try { SetVolume(percent); } catch { } }
+
     static int? GetVolume()
     {
         var r = Sh.Run("pactl", "get-sink-volume", "@DEFAULT_SINK@");

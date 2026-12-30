@@ -56,7 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self?.oneTurn == true { self?.stopHandsFree(notice: nil) }
         },
         abandon: { [weak self] in self?.abandonHandsFreeTurn() },
-        speechBegan: { [weak self] in self?.conversation.speechBegan() },
+        speechBegan: { [weak self] in
+            guard let self else { return }
+            if self.conversation.taskRunning { self.conversation.startListening() } // the task holds still while you talk
+            self.conversation.speechBegan()
+        },
         trim: { [weak self] in self?.recorder.keepLast(seconds: 1.2) },
         loudness: { [weak self] in self?.handsFreeLoudness() },
         idle: { [weak self] in self?.handsFreeWentQuiet() }))
@@ -190,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wake.stop()
         interrupter.stop()
         conversation.close()
+        VolumeDip.up()
         keys.stop() // gives Caps Lock back
         // Leaving the usual way frees the graphics memory while the cleanup model still uses it, and
         // llama.cpp then crashes on the way out. macOS takes all of it back anyway.
@@ -279,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Holding the key during hands-free: this turn now ends on release instead of on a pause.
             autoRecording = false
             pressedAt = .now
+            if conversation.taskRunning { conversation.startListening() } // the key holds the task still
             conversation.speechBegan()
             return
         }
@@ -323,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tapToggledAt = nil
         guard phase == .recording else { return }
         session += 1
+        VolumeDip.up()
         autoRecording = false
         preview?.cancel()
         holdLimit?.cancel()
@@ -335,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func endDictation() {
         guard phase == .recording else { return }
         phase = .processing
+        VolumeDip.up()
         holdLimit?.cancel()
         let current = session
         let target = target
@@ -574,6 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func handsFreeWentQuiet() {
+        if conversation.taskRunning { return handsFree.stillHere() } // a long task isn't silence
         if oneTurn { return stopHandsFree(notice: nil) } // back to waiting for the name
         stopHandsFree(notice: handsFree.idleLimit > 60 ? "Hands-free off: nothing heard for 2 minutes" : nil)
     }
@@ -588,7 +597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pressedAt = .now
         state.status = .listening
         conversation.waitForSpeech()
-        startPreview(session: current)
+        if !conversation.taskRunning { startPreview(session: current) } // the panel is hidden during a task
         recorder.start { [weak self] error in
             guard let self, let error, self.session == current, self.phase == .recording else { return }
             self.stopHandsFree(notice: error.localizedDescription)
@@ -597,6 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func abandonHandsFreeTurn() {
         guard autoRecording else { return }
+        VolumeDip.up()
         autoRecording = false
         session += 1
         preview?.cancel()
@@ -610,6 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handsFreeLoudness() -> Double? {
         switch conversation.status {
         case .listening: break
+        case .acting where conversation.hearsTask && !conversation.isSpeaking: break
         case .ready, .confirming: conversation.waitForSpeech() // a card opened or closed under the open microphone
         default:
             abandonHandsFreeTurn()

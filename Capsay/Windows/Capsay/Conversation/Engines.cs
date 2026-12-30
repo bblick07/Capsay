@@ -187,8 +187,15 @@ static class ActionEngine
     public static bool Performing => Settings.Shared.ModelTier == ModelTier.Performance && LocalServer.Base == null
         && CustomModels.AiName == null && (Settings.Shared.ActionModel is "" or ModelTiers.Performance);
 
+    /// The screen agent's checks that are Capsay's own code and need nothing from the model: for both
+    /// of Capsay's models, but not another model or server picked over them.
+    public static bool Sturdy(OllamaModel model) => UsesTools(model)
+        || Settings.Shared.ModelTier == ModelTier.Speed && LocalServer.Base == null && model.Name == ModelTier.Speed.Model();
+    public static bool SturdyNow => Performing || Settings.Shared.ModelTier == ModelTier.Speed && LocalServer.Base == null
+        && CustomModels.AiName == null && (Settings.Shared.ActionModel.Length == 0 || Settings.Shared.ActionModel == ModelTier.Speed.Model());
+
     /// Loading Performance ends in a long read, so it stays loaded for longer.
-    static string KeepAlive(OllamaModel model) => UsesTools(model) ? "15m" : "5m";
+    public static string KeepAlive(OllamaModel model) => UsesTools(model) ? "15m" : "5m";
     /// Questions, commands and tasks all ask for this, so the model never reloads between them.
     public const int ContextTokens = 8192;
 
@@ -252,10 +259,16 @@ static class ActionEngine
         messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = "Ready." });
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = Question(LocalServer.Shareable(history, model.Name)) });
         var steps = new List<JsonObject>();
+        // Speed writes its actions as text. They are held until complete, to check nothing asked was left out; words go straight on.
+        string? written = Sturdy(model) ? "" : null;
         await OllamaClient.Stream("api/chat", Body(model, messages, true, 400), TimeSpan.FromSeconds(120), line =>
         {
             token.ThrowIfCancellationRequested();
-            if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text) onText(text);
+            if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text)
+            {
+                if (written == null) onText(text);
+                else if ((written += text).TrimStart() is { Length: > 0 } begun && begun[0] is not ('{' or '[' or '`')) { var start = written; written = null; onText(start); }
+            }
             // Ollama's Gemma parser takes {"action": ...} steps for native tool calls and moves them out
             // of the text; put them back in the shape everything else reads.
             foreach (var call in line["message"]?["tool_calls"] as JsonArray ?? [])
@@ -267,7 +280,20 @@ static class ActionEngine
             }
             return Task.CompletedTask;
         }, token);
+        if (written is { Length: > 0 }) onText(Whole(written, history.LastOrDefault(m => m.Role == ChatMessage.Roles.User)?.Text ?? ""));
         if (steps.Count > 0) onText(steps.Count == 1 ? steps[0].ToJsonString() : new JsonArray([.. steps]).ToJsonString());
+    }
+
+    /// Speed's written steps, or one screen job for the whole request if they leave part of it out. Anything unreadable stays as it was.
+    public static string Whole(string written, string asked)
+    {
+        try
+        {
+            var root = JsonNode.Parse(Regex.Replace(written.Trim(), @"^```[a-zA-Z]*\s*|\s*```$", ""));
+            var steps = root is JsonArray list ? list.OfType<JsonObject>().ToList() : root is JsonObject one ? [one] : [];
+            return steps.Count > 0 && IsScreenJob(steps, asked) ? new JsonObject { ["action"] = "do_task", ["goal"] = asked }.ToJsonString() : written;
+        }
+        catch (System.Text.Json.JsonException) { return written; }
     }
 
     static async Task ReplyWithTools(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token)

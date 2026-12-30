@@ -123,7 +123,7 @@ sealed class Settings : INotifyPropertyChanged
     S1Styling s1Styling = S1Styling.SemiFormal;
     bool bypassCleanup;
     string ollamaModel = "", vocabulary = "", askModel = "", voiceId = "", addressAs = "", assistantName = "Jarvis", actionModel = "", snippets = "";
-    bool speakRepliesByDefault, butler, wakeWord, interrupting = true, pcControl = true, launchAtLogin;
+    bool speakRepliesByDefault, butler, wakeWord, interrupting = true, talkDuringTasks, pcControl = true, launchAtLogin;
     double panelBacking = 0.6, voicePitch = 1, voiceSpeed = 1;
 
     TalkKey talkKey;
@@ -167,6 +167,8 @@ sealed class Settings : INotifyPropertyChanged
     /// Listens for the assistant's name. Off until switched on: the microphone stays open.
     public bool WakeWord { get => wakeWord; set => Set(ref wakeWord, value); }
     public string AssistantName { get => assistantName; set => Set(ref assistantName, value); }
+    /// Beta: hands-free listens while a task runs, sorts what it hears, and turns the PC down while you talk.
+    public bool TalkDuringTasks { get => talkDuringTasks; set => Set(ref talkDuringTasks, value); }
     public bool Interrupting { get => interrupting; set => Set(ref interrupting, value); }
     /// Whether spoken commands may act on the PC.
     public bool PcControl { get => pcControl; set => Set(ref pcControl, value); }

@@ -93,6 +93,8 @@ final class Settings: ObservableObject {
     @Published var wakeWord: Bool { didSet { d.set(wakeWord, forKey: "wakeWord") } }
     @Published var assistantName: String { didSet { d.set(assistantName, forKey: "assistantName") } }
     @Published var interrupting: Bool { didSet { d.set(interrupting, forKey: "interrupting") } }
+    /// Beta: hands-free listens while a task runs, sorts what it hears, and turns the Mac down while you talk.
+    @Published var talkDuringTasks: Bool { didSet { d.set(talkDuringTasks, forKey: "talkDuringTasks") } }
     @Published var macControl: Bool { didSet { d.set(macControl, forKey: "macControlAllowed") } }
     /// Empty means automatic.
     @Published var actionModel: String { didSet { d.set(actionModel, forKey: "actionModel") } }
@@ -119,6 +121,7 @@ final class Settings: ObservableObject {
         wakeWord = d.bool(forKey: "wakeWord")
         assistantName = d.string(forKey: "assistantName") ?? "Jarvis"
         interrupting = d.object(forKey: "interrupting") as? Bool ?? true
+        talkDuringTasks = d.bool(forKey: "talkDuringTasks")
         panelBacking = d.object(forKey: "panelBacking") as? Double ?? 0.6
         macControl = d.object(forKey: "macControlAllowed") as? Bool ?? true
         actionModel = d.string(forKey: "actionModel") ?? ""

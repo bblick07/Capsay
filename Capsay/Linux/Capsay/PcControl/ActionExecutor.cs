@@ -383,12 +383,12 @@ sealed class ActionExecutor
         return down ? "Scrolled down" : "Scrolled up";
     }
 
-    /// Something lies over the spot: Performance brings the app's own window forward once, then looks again.
+    /// Something lies over the spot: Capsay brings the app's own window forward once, then looks again.
     static async Task Uncover(Native.POINT at, ForegroundApp app, CancellationToken token)
     {
         bool Clear() => !X11.Available || X11.Pid(X11.At(at.X, at.Y, skipSelf: true)) == app.Pid;
         if (Clear()) return;
-        if (ActionEngine.Performing)
+        if (ActionEngine.SturdyNow)
         {
             BringToFront(app.Window);
             for (int i = 0; i < 6; i++) { await Task.Delay(250, token); if (Clear()) return; }

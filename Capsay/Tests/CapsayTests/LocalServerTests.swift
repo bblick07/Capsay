@@ -249,4 +249,46 @@ final class LocalServerTests: XCTestCase {
         XCTAssertNil(level("what is brightness"))
         XCTAssertNil(level("make the photo brighter"))
     }
+
+    func testAppsOwnSearch() {
+        XCTAssertTrue(TaskAgent.searchesInside("Maps", goal: "open Maps and find coffee near me"))
+        XCTAssertFalse(TaskAgent.searchesInside("Notes", goal: "search the web for pasta and put it in Notes"))
+        XCTAssertFalse(TaskAgent.searchesInside("Notes", goal: "open Notes and write the capital of Peru"))
+        XCTAssertFalse(TaskAgent.searchesInside("Finder", goal: "open Maps and find coffee near me"))
+    }
+
+    func testWordsDuringATask() {
+        XCTAssertEqual(TaskWords.answer("after this"), .after)
+        XCTAssertEqual(TaskWords.answer("now"), .change)
+        XCTAssertNil(TaskWords.answer("what did you have for lunch"))
+        XCTAssertEqual(TaskWords.job("and then text Sam"), "text Sam")
+        XCTAssertEqual(TaskWords.job("When you're done, open Notes"), "open Notes")
+        XCTAssertEqual(TaskWords.job("open Notes next"), "open Notes next")
+    }
+
+    func testGettingAnAppAsks() {
+        for tier in [true, false] {
+            func asks(_ label: String, _ goal: String?) -> Bool {
+                if case .confirm = ActionPolicy.verdict(.click(label), ActionContext(bundleID: "com.apple.AppStore", appName: "App Store", taskGoal: goal, sturdy: tier)) { return true } else { return false }
+            }
+            for label in ["Get, In\u{2011}App Purchases", "Get", "$4.99", "Redownload", "Update All", "Install"] {
+                XCTAssertTrue(asks(label, "search for Duolingo"), label); XCTAssertTrue(asks(label, nil), label)
+            }
+            for label in ["Search", "Updates", "Get Fit: Workouts, Health", "Duolingo, Learn languages"] { XCTAssertFalse(asks(label, "search for Duolingo"), label) }
+        }
+    }
+
+    func testEqualsIsPressedOnce() {
+        XCTAssertTrue(TaskAgent.workedOut("Typed \"48*12=\""))
+        XCTAssertFalse(TaskAgent.workedOut("Typed \"48*12\""))
+        XCTAssertFalse(TaskAgent.workedOut("Clicked \"Equals\""))
+    }
+
+    func testDroppedPartsBecomeOneJob() {
+        func whole(_ json: String, _ asked: String) -> String? { (try? MacAction.objects(in: json)).map { ActionEngine.whole($0, asked) }?.first?["action"] as? String }
+        XCTAssertEqual(whole(#"{"action":"open_app","app":"Photos"}"#, "open Photos and search for beach"), "do_task")
+        XCTAssertEqual(whole(#"{"action":"open_app","app":"Photos"}"#, "open Photos"), "open_app")
+        XCTAssertEqual(whole(#"[{"action":"open_app","app":"Notes"},{"action":"input_or_shortcut","text":"buy milk"}]"#, "open Notes and type buy milk"), "open_app")
+        XCTAssertEqual(whole(#"{"action":"system_control","command":"mute"}"#, "mute and stay quiet"), "system_control")
+    }
 }

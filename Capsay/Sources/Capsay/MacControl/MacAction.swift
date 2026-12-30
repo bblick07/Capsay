@@ -32,6 +32,14 @@ enum MacAction: Equatable, Sendable {
     }
 
     static func parse(_ reply: String) throws -> [MacAction] {
+        let objects = try objects(in: reply)
+        let actions = try objects.flatMap(one)
+        guard !actions.isEmpty else { throw Failure.notJSON }
+        guard objects.count <= maxSteps else { throw Failure.tooMany }
+        return actions
+    }
+
+    static func objects(in reply: String) throws -> [[String: Any]] {
         var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             text = text.replacingOccurrences(of: #"^```[a-zA-Z]*\s*|\s*```$"#, with: "", options: .regularExpression)
@@ -40,14 +48,9 @@ enum MacAction: Equatable, Sendable {
         // The model sometimes lists objects without the surrounding brackets.
         let joined = "[" + text.replacingOccurrences(of: #"\}\s*,?\s*\{\s*"action""#, with: #"},{"action""#, options: .regularExpression) + "]"
         guard let root = decode(text) ?? decode(joined) else { throw Failure.notJSON }
-        let objects: [[String: Any]]
-        if let one = root as? [String: Any] { objects = [one] }
-        else if let many = root as? [[String: Any]] { objects = many }
-        else { throw Failure.notJSON }
-        let actions = try objects.flatMap(one)
-        guard !actions.isEmpty else { throw Failure.notJSON }
-        guard objects.count <= maxSteps else { throw Failure.tooMany }
-        return actions
+        if let one = root as? [String: Any] { return [one] }
+        guard let many = root as? [[String: Any]] else { throw Failure.notJSON }
+        return many
     }
 
     private static func one(_ object: [String: Any]) throws -> [MacAction] {

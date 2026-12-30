@@ -110,7 +110,7 @@ final class TaskAgent {
     var onDone: (_ text: String, _ failed: Bool) -> Void = { _, _ in }
 
     private let executor: ActionExecutor
-    private let model: OllamaModel
+    let model: OllamaModel
     private let sees: Bool
     private let contextTokens: Int
     private var steps: [Step] = []
@@ -139,7 +139,7 @@ final class TaskAgent {
     }
 
     /// Returns what to tell the person at the end.
-    private enum Outcome { case done(String), stopped(String) }
+    private enum Outcome { case done(String), stopped(String), turned(String) }
 
     /// The whole job as asked, and the parts it was split into.
     private var whole = ""
@@ -179,19 +179,28 @@ final class TaskAgent {
         didEver = false
         parts = try await plan(job)
         var last = "Done."
-        for (i, part) in parts.enumerated() {
+        var next = 0
+        while next < parts.count {
+            let i = next, part = parts[i]
+            next += 1
             partIndex = i
             if parts.count > 1 { onProgress(i + 1, parts.count, stepNumber); onStep(part, nil) }
             // "In Messages, text Mom ...": start the part in that app rather than leave it to the model.
             if parts.count > 1, let app = Self.partApp(part) { try await switchTo(app) }
             // "Open Notes and ...": left to the model, it clicked around the app that happened to be in front.
-            else if tuned, world == nil, scriptedReplies == nil, let app = Self.firstApp(part), AppFinder.installed(app, fuzzy: false) != nil { try await switchTo(app) }
+            else if sturdy, world == nil, scriptedReplies == nil, let app = Self.firstApp(part), AppFinder.installed(app, fuzzy: false) != nil { try await switchTo(app) }
             switch try await runPart(part) {
             case .done(let say):
                 last = say
                 if parts.count > 1 { steps.append(Step(text: "Finished part \(i + 1) (\(part)): \(say)", failed: false)) }
             case .stopped(let why):
                 return why
+            case .turned(let goal):
+                whole = goal
+                addedToCart = false
+                stepsTaken = 0
+                parts = try await plan(goal)
+                next = 0
             }
         }
         return last
@@ -199,7 +208,10 @@ final class TaskAgent {
 
     /// Performance has its own instructions; every other model keeps the ones it was tested with.
     private var tuned: Bool { ActionEngine.usesTools(model) }
-    private var prompt: String { tuned ? Self.tunedPrompt : Self.prompt }
+    private var sturdy: Bool { ActionEngine.sturdy(model) }
+    private var prompt: String { tuned ? Self.tunedPrompt : sturdy ? Self.prompt + Self.sums : Self.prompt }
+    /// Clicking a sum in digit by digit, Speed lost its place; after a search it kept clicking around.
+    private static let sums = "\n\nIn Calculator, never click the digits: type the whole sum at once, without id, using * and / and ending with an equals sign, then read the result on the next screen.\nA search is done once its results show, whatever they are. Open one only if the goal asks."
 
     /// Everything the screens have shown in this job, to check typed details against.
     private var seen = ""
@@ -226,6 +238,7 @@ final class TaskAgent {
             stepsTaken += 1
             if stepsTaken > maxSteps { return .stopped("That was taking too many steps, so I stopped. Tell me what to do next.") }
             try await waitIfPaused()
+            if let goal = turned { turned = nil; return .turned(goal) }
             var timing: [String: Double] = [:]
             let stepStart = Date()
             defer { record(&timing, since: stepStart) }
@@ -262,6 +275,7 @@ final class TaskAgent {
             timing["llm_ms"] = Date().timeIntervalSince(asked) * 1000
             timing.merge(lastStats) { $1 }
             try await waitIfPaused()
+            if turned != nil { continue } // chosen for the job as it was
             guard let step = (tuned ? Self.several(reply) : nil) ?? Self.parse(reply) else {
                 failuresInARow += 1
                 steps.append(Step(text: "Replied with something that wasn't a step; reply with one JSON object", failed: true))
@@ -272,7 +286,7 @@ final class TaskAgent {
             if kind == "done" {
                 var say = (step["say"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
                 // It typed "48*12", never pressed equals, and reported 576 from its own head.
-                if tuned, let number = Self.unseenNumber(in: say, seen: whole + "\n" + seen + "\n" + screen.text + "\n" + screen.controls.map { $0.labels[0] + " " + ($0.value ?? "") }.joined(separator: "\n")) {
+                if sturdy, let number = Self.unseenNumber(in: say, seen: whole + "\n" + seen + "\n" + screen.text + "\n" + screen.controls.map { $0.labels[0] + " " + ($0.value ?? "") }.joined(separator: "\n")) {
                     unseenNumbers += 1
                     if unseenNumbers <= 2 {
                         steps.append(Step(text: "You said \(number), but that is not on the screen. Finish the job so the screen shows the result, then report what it shows.", failed: true))
@@ -301,9 +315,9 @@ final class TaskAgent {
                 let onlyOpening = goal.range(of: #"(?i)\b(?:open|find|read|look|check|see|go to|switch to|launch)\b"#, options: .regularExpression) != nil
                     && !TaskHint.asksForMoreThanOpening(goal)
                 // "Add 19.99 and 24.50": part one typed the whole sum, so the next parts have nothing left to do.
-                if !didSomething, emptyDones < (tuned && didEver ? 1 : 2), (parts.count > 1 || TaskHint.asksForMoreThanOpening(goal)), !onlyOpening {
+                if !didSomething, emptyDones < (sturdy && didEver ? 1 : 2), (parts.count > 1 || TaskHint.asksForMoreThanOpening(goal)), !onlyOpening {
                     emptyDones += 1
-                    steps.append(Step(text: "You replied done, but nothing has been done for this part yet besides opening or waiting. \(tuned && didEver ? "If the screen shows an earlier part already did it, reply done again; if not, do" : "Do") it now: \(goal)", failed: true))
+                    steps.append(Step(text: "You replied done, but nothing has been done for this part yet besides opening or waiting. \(sturdy && didEver ? "If the screen shows an earlier part already did it, reply done again; if not, do" : "Do") it now: \(goal)", failed: true))
                     continue
                 }
                 // "Add ... to my cart" is done only once Add to Cart was really pressed, whatever the model says.
@@ -338,8 +352,15 @@ final class TaskAgent {
                 steps.append(Step(text: "You already tried \(Self.describe(step)) and it failed, so it wasn't done again. Choose a different way: another control, a keyboard shortcut (cmd+s saves, cmd+w closes, enter submits), the menu bar, or reply done and explain the problem.", failed: true))
                 continue
             }
+            // Equals again after a sum that ended with one works out the next: 576 turned into 6,912.
+            if sturdy, screen.app?.bundleIdentifier == "com.apple.calculator", let last = steps.last, !last.failed, Self.workedOut(last.text), equals(step, on: screen) {
+                steps.append(Step(text: "The sum is already worked out, so equals wasn't pressed again. The result is on the screen: reply done and say it.", failed: true))
+                blocked += 1
+                if blocked >= 4 { return .stopped("I kept trying, but nothing changed on the screen, so I stopped.") }
+                continue
+            }
             // Click, wait, click, wait: each worked, and nothing came of it.
-            if tuned, idle[signature, default: 0] >= (kind == "wait" ? 2 : 1) {
+            if sturdy, idle[signature, default: 0] >= (kind == "wait" ? 2 : 1) {
                 blocked += 1
                 if blocked >= 4 { return .stopped("I kept trying, but nothing changed on the screen, so I stopped.") }
                 steps.append(Step(text: "\(Self.describe(step)) changed nothing on the screen, so it wasn't done again. That is not the way: use a different control or a keyboard shortcut, or reply done and say what you couldn't do.", failed: true))
@@ -354,7 +375,7 @@ final class TaskAgent {
             }
 
             // Nothing made up goes into a field: an email, time or number has to come from the goal or a screen.
-            if tuned, let invented = Self.inventedDetail(in: step, seen: whole + "\n" + seen + "\n" + steps.map(\.text).joined(separator: "\n")) {
+            if sturdy, let invented = Self.inventedDetail(in: step, seen: whole + "\n" + seen + "\n" + steps.map(\.text).joined(separator: "\n")) {
                 blocked += 1
                 if blocked >= 3 { return .stopped("I stopped because I couldn't find the right details to type in.") }
                 steps.append(Step(text: "Not typed: \u{201C}\(invented)\u{201D} is not in the goal or on any screen so far. Use the real one, or reply done and say what is missing.", failed: true))
@@ -471,6 +492,13 @@ final class TaskAgent {
         steps.append(Step(text: "The user said: \u{201C}\(words)\u{201D}. Follow this from now on.", failed: false))
     }
 
+    /// The job as it is now, after a change. The task picks it up before its next step, wherever it is.
+    private var turned: String?
+    func turn(to goal: String, words: String) {
+        steer(words)
+        turned = goal
+    }
+
     private func waitIfPaused() async throws {
         while isPaused {
             await withTaskCancellationHandler {
@@ -546,7 +574,7 @@ final class TaskAgent {
         let pid = app.processIdentifier
         if AXScanner.isChromium(app) { executor.expose(pid) }
         // One pass for controls and text, visible part only.
-        let browser = AXScanner.isBrowser(app), rows = tuned
+        let browser = AXScanner.isBrowser(app), rows = sturdy
         var shot = await Task.detached { AXScanner.snapshot(pid: pid, controlLimit: 120, browser: browser, rows: rows) }.value
         // A page that has just opened isn't in the tree yet: wait for it (up to 2 s) rather than
         // show the model only the browser's toolbar.
@@ -569,8 +597,8 @@ final class TaskAgent {
             : shot.controls
         // An app's window has fewer controls than a web page, and any of them may be the one: all ten
         // of Calculator's digits, or every page in System Settings.
-        screen.controls = Self.relevant(offered, to: focus, limit: tuned && !browser ? 40 : 20)
-        if tuned { screen.controls = screen.controls.map(Self.named) }
+        screen.controls = Self.relevant(offered, to: focus, limit: sturdy && !browser ? 40 : 20)
+        if sturdy { screen.controls = screen.controls.map(Self.named) }
         screen.text = Self.relevantText(shot.pieces, to: focus, limit: 300)
         screen.url = shot.url
         screen.title = shot.title
@@ -585,7 +613,7 @@ final class TaskAgent {
         }
         // Little to read through Accessibility (a game, a canvas), or two failures in a row: read the
         // words off the screen with macOS's text recognition. A third of a second, not a picture for the model.
-        if (screen.controls.count < 3 || failStreak >= 2), shot.window.width > 0, ScreenGrab.allowed, !tuned || ActionExecutor.hasWindow(pid) {
+        if (screen.controls.count < 3 || failStreak >= 2), shot.window.width > 0, ScreenGrab.allowed, !sturdy || ActionExecutor.hasWindow(pid) {
             let words = await ScreenGrab.recognizeText(in: shot.window)
             let dummy = AXUIElementCreateApplication(pid)
             let start = screen.controls.count
@@ -658,7 +686,7 @@ final class TaskAgent {
             if !steps.isEmpty {
                 lines.append("Steps so far:")
                 for (i, step) in steps.suffix(6).enumerated() {
-                    lines.append("\(i + 1). " + (step.text.count > (tuned ? 400 : 120) ? step.text.prefix(tuned ? 397 : 117) + "..." : step.text))
+                    lines.append("\(i + 1). " + (step.text.count > (sturdy ? 400 : 120) ? step.text.prefix(sturdy ? 397 : 117) + "..." : step.text))
                 }
                 lines.append("")
             }
@@ -680,7 +708,7 @@ final class TaskAgent {
         }
         lastScreenKey = key
         lines.append("Screen now. In front: \(screen.name ?? "nothing")\(title)\(screen.url.isEmpty ? "" : " at \(Self.shortURL(screen.url))")")
-        if tuned, let pid = screen.app?.processIdentifier, let window = AXScanner.window(pid), AXScanner.value(window, "AXFullScreen") as? Bool == true {
+        if sturdy, let pid = screen.app?.processIdentifier, let window = AXScanner.window(pid), AXScanner.value(window, "AXFullScreen") as? Bool == true {
             lines.append("(This window is already full screen.)")
         }
         if screen.moreBelow || screen.moreAbove {
@@ -840,6 +868,27 @@ final class TaskAgent {
         return name.isEmpty || name.contains(".") || site(in: name) != nil ? nil : name
     }
 
+    /// The step typed a whole sum: `Typed "48*12="`.
+    nonisolated static func workedOut(_ step: String) -> Bool { step.range(of: #"^Typed .*=\W*$"#, options: .regularExpression) != nil }
+
+    /// The goal is to search in this app, and says nothing of the web.
+    nonisolated static func searchesInside(_ app: String, goal: String) -> Bool {
+        let goal = goal.lowercased()
+        return !app.isEmpty && goal.contains(app.lowercased())
+            && goal.range(of: #"\b(?:search|find|look (?:up|for))\b"#, options: .regularExpression) != nil
+            && goal.range(of: #"\b(?:web|online|internet|google|browser)\b"#, options: .regularExpression) == nil
+    }
+
+    nonisolated static func isSearchBox(_ field: AXScanner.Node) -> Bool {
+        field.role == "AXSearchField" || field.labels.contains { $0.lowercased() == "search" }
+    }
+
+    private func equals(_ step: [String: Any], on screen: Screen) -> Bool {
+        if let keys = step["keys"] as? [String] { return keys.count == 1 && ["enter", "return", "="].contains(keys[0].lowercased()) }
+        guard step["do"] as? String == "click", let id = Self.number(step["id"]).map({ Int($0) }), screen.controls.indices.contains(id - 1) else { return false }
+        return screen.controls[id - 1].labels.contains { $0.lowercased() == "equals" }
+    }
+
     /// The app a job starts by opening: "open Calculator and work out ..." is Calculator.
     nonisolated static func firstApp(_ part: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: #"^(?i)(?:please )?(?:open|launch|start|go to|switch to)(?: up)? (?:the |my )?(.{2,30}?)(?: app)?(?:,|,? and|,? then|$)(?:\s|$)"#),
@@ -849,7 +898,7 @@ final class TaskAgent {
 
     private func switchTo(_ app: String) async throws {
         let front = world == nil ? NSWorkspace.shared.frontmostApplication : nil
-        if let front, front.localizedName?.lowercased() == app.lowercased(), !tuned || ActionExecutor.hasWindow(front.processIdentifier) { return }
+        if let front, front.localizedName?.lowercased() == app.lowercased(), !sturdy || ActionExecutor.hasWindow(front.processIdentifier) { return }
         let done: String
         if let world {
             done = try await world.perform(["do": "open_app", "app": app])
@@ -858,6 +907,11 @@ final class TaskAgent {
                   let action = actions.first else { return }
             done = try await executor.run(action)
             try await ScreenSettle.waitAX(after: "open_app", pid: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            // An app is in front before its window is up, and words typed then went nowhere.
+            for _ in 0..<15 where sturdy {
+                if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, ActionExecutor.hasWindow(pid) { break }
+                try await Task.sleep(for: .milliseconds(200))
+            }
         }
         steps.append(Step(text: done, failed: false))
         onDone(done, false)
@@ -952,7 +1006,9 @@ final class TaskAgent {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let content = (root["message"] as? [String: Any])?["content"] as? String else { return [goal] }
         let parts = Self.parts(from: content, goal: goal)
-        return tuned && Self.staysInOneApp(parts, goal: goal) ? [goal] : parts
+        // "Open the Maps app" was all that was left of "open Maps and find coffee near me".
+        let dropped = parts.count == 1 && ActionEngine.jobs(in: parts[0]) < ActionEngine.jobs(in: goal)
+        return sturdy && (dropped || Self.staysInOneApp(parts, goal: goal)) ? [goal] : parts
     }
 
     /// "Open Calculator and add 19.99 and 24.50" came back as five parts, one per key. Parts are for jobs
@@ -1199,6 +1255,12 @@ final class TaskAgent {
             let target = try node()
             try checkCartItem(target, on: screen)
             onStep("Clicking \u{201C}\(ActionPolicy.brief(target.labels[0]))\u{201D}\(why)", target.box)
+            // In a Mac app, "Search" beside the box is its magnifying glass and does nothing: Return is what searches.
+            if sturdy, target.role == "AXButton", target.labels[0].lowercased() == "search", let app = NSWorkspace.shared.frontmostApplication, !AXScanner.isBrowser(app),
+               AXScanner.focusedText(pid)?.isEmpty == false {
+                _ = try await executor.run(.shortcut(Shortcut(["enter"])!))
+                return "Pressed Return to search"
+            }
             if target.role == "OCRText" { // seen on screen, not in Accessibility: click where it is
                 return try await executor.clickPoint(CGPoint(x: target.box.midX, y: target.box.midY), label: target.labels[0], pid: pid)
             }
@@ -1220,7 +1282,7 @@ final class TaskAgent {
             var done: String
             if step["id"] != nil || step["label"] != nil {
                 let field = try node()
-                if tuned, ["AXButton", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXLink"].contains(field.role) {
+                if sturdy, ["AXButton", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXLink"].contains(field.role) {
                     throw MacAction.Failure.invalid("\u{201C}\(ActionPolicy.brief(field.labels[0]))\u{201D} is a button, not a field, so nothing was typed. Click it, or leave out id to type on the keyboard")
                 }
                 onStep("Typing into \u{201C}\(ActionPolicy.brief(field.labels[0]))\u{201D}", field.box)
@@ -1232,14 +1294,17 @@ final class TaskAgent {
                 }
             } else {
                 // Nothing is ready to be typed in, and the search is a click away.
-                if tuned, whole.range(of: #"(?i)\bsearch\b"#, options: .regularExpression) != nil, !ActionPolicy.isTextRole(AXScanner.focus(pid).role),
+                if sturdy, whole.range(of: #"(?i)\bsearch\b"#, options: .regularExpression) != nil, !ActionPolicy.isTextRole(AXScanner.focus(pid).role),
                    let i = screen.controls.firstIndex(where: { $0.labels.contains { $0.lowercased().hasPrefix("search") } }) {
                     throw MacAction.Failure.invalid("No text field is selected, so nothing was typed. Click \u{201C}\(ActionPolicy.brief(screen.controls[i].labels[0]))\u{201D} [\(i + 1)] first, then type into its field")
                 }
                 onStep("Typing \u{201C}\(ActionPolicy.brief(text))\u{201D}", nil)
                 done = try await executor.run(.type(text))
             }
-            if step["enter"] as? Bool == true, !(tuned && text.hasSuffix("=")) { // after an equals sign, Return repeats the sum
+            // Words left in a Mac app's search box search for nothing until Return.
+            let searches = try sturdy && (step["id"] != nil || step["label"] != nil) && Self.isSearchBox(try node())
+                && NSWorkspace.shared.frontmostApplication.map(AXScanner.isBrowser) == false
+            if step["enter"] as? Bool == true || searches, !(sturdy && text.hasSuffix("=")) { // after an equals sign, Return repeats the sum
                 try await Task.sleep(for: .milliseconds(60))
                 _ = try await executor.run(.shortcut(Shortcut(["enter"])!))
                 done += " and pressed Return"
@@ -1261,6 +1326,16 @@ final class TaskAgent {
             try await ScreenSettle.waitAX(after: "wait", pid: pid)
             return "Waited for the page"
         case "open_app", "open_url", "search":
+            // "Open Maps and find coffee": the search is Maps' own, not the web's.
+            if sturdy, kind == "search", let query = step["query"] as? String, let app = NSWorkspace.shared.frontmostApplication, !AXScanner.isBrowser(app),
+               Self.searchesInside(app.localizedName ?? "", goal: whole) {
+                if let i = screen.controls.firstIndex(where: { ActionPolicy.isTextRole($0.role) && Self.isSearchBox($0) }) {
+                    return try await perform(["do": "type", "id": i + 1, "text": query, "enter": true], on: screen)
+                }
+                if let i = screen.controls.firstIndex(where: { $0.labels.contains { $0.lowercased().hasPrefix("search") } }) {
+                    throw MacAction.Failure.invalid("That would search the web, not \(app.localizedName ?? "this app"). Click \u{201C}\(ActionPolicy.brief(screen.controls[i].labels[0]))\u{201D} [\(i + 1)], then type into its field")
+                }
+            }
             var legacy: [String: Any] = [:]
             if kind == "open_app" { legacy = ["action": "open_app", "app": step["app"] ?? ""] }
             if kind == "open_url" { legacy = ["action": "browser_action", "url": step["url"] ?? ""] }
@@ -1406,6 +1481,7 @@ final class TaskAgent {
     - Match the goal exactly: "AA" is not "AAA"; "cheapest" means compare the prices.
     - If a step fails, wait and try once more, then try another way.
     - Do only what the goal asks: never make, add or change anything else.
+    - A search is done once its results show, whatever they are. Open one only if the goal asks.
     - Never buy, pay, send, delete or check out unless the goal says to. Never type passwords.
     - Human checks ("I am human", CAPTCHA): reply done saying the user must do it.
     - Reply done once the screen shows the goal is reached, not before, and say only what you saw happen.

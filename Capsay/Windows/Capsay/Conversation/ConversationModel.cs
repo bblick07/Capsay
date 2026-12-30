@@ -103,6 +103,9 @@ sealed class ConversationModel
     {
         LiveWords = "";
         IsOpen = false;
+        waiting.Clear();
+        unsure = null;
+        _ = VolumeDip.Up();
         CancelReply();
         SetStatus(new Status.Ready());
     }
@@ -228,26 +231,32 @@ sealed class ConversationModel
     }
 
     /// Hands-free: the microphone is open but nobody has spoken yet, so an open question keeps its time limit.
-    public void WaitForSpeech() => SetStatus(new Status.Listening());
+    public void WaitForSpeech() { if (!HearsTask) SetStatus(new Status.Listening()); }
 
     public void ListeningStopped()
     {
         LiveWords = "";
+        if (TaskRunning && Pending == null) { CancelTurn(); return; } // a held task goes on
         if (Current is Status.Listening) SetStatus(Pending == null ? new Status.Ready() : new Status.Confirming());
     }
 
     /// Hands-free: someone started talking.
     public void SpeechBegan()
     {
+        if (settings.TalkDuringTasks && HandsFree) VolumeDip.Down();
         if (Pending != null) confirmationTimeout?.Cancel();
     }
 
     public bool IsSpeaking => speaker.IsSpeaking;
 
     /// Ready for the next hands-free turn: nothing running and nothing being read aloud.
-    public bool CanListen => DateTime.Now > QuietUntil && Current is Status.Ready or Status.Confirming && !speaker.IsSpeaking;
+    public bool CanListen => DateTime.Now > QuietUntil && (Current is Status.Ready or Status.Confirming || HearsTask) && !speaker.IsSpeaking;
 
-    public void StartTranscribing() => SetStatus(new Status.Thinking());
+    /// The beta: hands-free keeps the microphone open while a task works. Only with Capsay's own
+    /// models, which can tell a change from another job and from someone else in the room.
+    public bool HearsTask => settings.TalkDuringTasks && HandsFree && TaskRunning && Pending == null && !sorting && taskModel is { } m && ActionEngine.Sturdy(m);
+
+    public void StartTranscribing() { if (!(HandsFree && TaskRunning && Pending == null)) SetStatus(new Status.Thinking()); }
 
     public void CancelTurn(Exception? error = null)
     {
@@ -279,12 +288,11 @@ sealed class ConversationModel
         if (TaskRunning && Pending == null && agent != null)
         {
             steering++;
-            if (Regex.IsMatch(text, @"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b")) { StopTask("Stopped."); return; }
+            if (Regex.IsMatch(text, @"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b")
+                && (!HearsTask || text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 3)) { StopTask("Stopped."); return; }
             if (text.Length == 0) { ResumeTask(); return; }
-            Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
-            agent.Steer(text);
-            Overlay.Caption = "Got it: " + text;
-            ResumeTask();
+            if (settings.TalkDuringTasks && taskModel is { } model && ActionEngine.Sturdy(model)) { _ = Sort(text, agent, model); return; }
+            Change(text, agent);
             return;
         }
         if (Pending is { } pending)
@@ -321,10 +329,109 @@ sealed class ConversationModel
         if (text.Length > 0) Submit(text); // also declines an open question
     }
 
+    // Talking to a running task (beta)
+
+    /// Jobs said during a task, waiting for it to finish.
+    readonly List<string> waiting = [];
+    OllamaModel? taskModel;
+    /// Working out what was just said.
+    bool sorting;
+    /// Words that could be either, until "Now, or after this?" is answered.
+    string? unsure;
+
+    string RunningHint => waiting.Count == 0 ? TaskOverlay.RunningHint : $"Next: {waiting[0]}" + (waiting.Count > 1 ? $" (+{waiting.Count - 1})" : "");
+
+    void Change(string text, TaskAgent task)
+    {
+        Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
+        task.Steer(text);
+        ResumeTask();
+        Overlay.Caption = "Got it: " + text;
+    }
+
+    async Task Sort(string text, TaskAgent task, OllamaModel model)
+    {
+        if (unsure is { } open)
+        {
+            unsure = null;
+            if (TaskWords.Answer(text) is { } answered) { Take(answered, open, task); return; }
+        }
+        var byHand = Overlay.Paused; // paused by the mouse or a question: other voices don't resume it
+        var held = !HandsFree;
+        var turn = steering;
+        task.Pause();
+        sorting = true;
+        TaskWords.Kind kind;
+        try { kind = await TaskWords.Sort(text, Executor.TaskGoal ?? "", Overlay.Caption, [.. waiting], model); }
+        finally { sorting = false; }
+        if (!TaskRunning || agent != task || steering != turn) return;
+        if (held && kind == TaskWords.Kind.Other) kind = TaskWords.Kind.Unsure; // holding the key means it is for Capsay
+        if (kind == TaskWords.Kind.Other && byHand) return;
+        if (kind == TaskWords.Kind.Change) { await Turn(text, task); return; }
+        Take(kind, text, task);
+    }
+
+    /// The running job, rewritten with the change; without a usable rewrite the task just hears the words.
+    async Task Turn(string text, TaskAgent task)
+    {
+        var at = steering;
+        var goal = taskModel is { } model ? await TaskWords.Rewrite(Executor.TaskGoal ?? "", text, model) : null;
+        if (!TaskRunning || agent != task || steering != at) return;
+        if (goal == null) { Change(text, task); return; }
+        Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Changed to: " + goal });
+        Executor.TaskGoal = goal;
+        Overlay.Goal = char.ToUpperInvariant(goal[0]) + goal[1..];
+        task.Turn(goal, text);
+        ResumeTask();
+        Overlay.Caption = "Got it: " + text;
+    }
+
+    void Take(TaskWords.Kind kind, string text, TaskAgent task)
+    {
+        switch (kind)
+        {
+            case TaskWords.Kind.Change: _ = Turn(text, task); break;
+            case TaskWords.Kind.After:
+                waiting.Add(TaskWords.Job(text));
+                Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Next: " + waiting[^1] });
+                ResumeTask();
+                break;
+            case TaskWords.Kind.Other: ResumeTask(); break;
+            default:
+                unsure = text;
+                Overlay.Paused = true;
+                Overlay.Caption = "Now, or after this?";
+                Overlay.Hint = $"“{text}”";
+                if (SpeakReplies) speaker.Add("Now, or after this?\n");
+                // Nobody answers: it waits its turn, and the task goes on.
+                _ = Task.Delay(12_000).ContinueWith(_ =>
+                {
+                    if (unsure == text && TaskRunning && agent == task) { unsure = null; Take(TaskWords.Kind.After, text, task); }
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+                break;
+        }
+    }
+
+    /// The task is over: the next job goes through everything a new request does, confirmations included.
+    void StartNext()
+    {
+        if (waiting.Count == 0 || reply != null || !IsOpen) return;
+        var next = waiting[0];
+        waiting.RemoveAt(0);
+        Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = next });
+        Begin(next);
+    }
+
     public void Submit(string text)
     {
         CancelReply();
         Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
+        Begin(text);
+    }
+
+    void Begin(string text)
+    {
         SetStatus(new Status.Thinking());
         var cts = new CancellationTokenSource();
         reply = cts;
@@ -340,6 +447,7 @@ sealed class ConversationModel
             if (SpeakReplies) speaker.Finish();
             if (reply == cts) reply = null;
             SetStatus(new Status.Ready());
+            StartNext();
         }
         catch (Exception e)
         {
@@ -348,6 +456,7 @@ sealed class ConversationModel
             if (reply == cts) reply = null;
             SetStatus(new Status.Ready());
             Fail(e);
+            StartNext();
         }
     }
 
@@ -842,6 +951,7 @@ sealed class ConversationModel
         var model = await Ready(Kind.Act, token);
         var task = new TaskAgent(Executor, model, model.CanSee);
         agent = task;
+        taskModel = model;
         Overlay.OnPause = () => PauseTask(null);
         Overlay.OnResume = ResumeTask;
         Overlay.OnStop = () => StopTask("Stopped.");
@@ -878,6 +988,7 @@ sealed class ConversationModel
             Overlay.Hide();
             TaskRunning = false;
             agent = null;
+            unsure = null;
             Executor.TaskGoal = null;
             TaskRunningChanged?.Invoke(false);
             Notify();
@@ -917,7 +1028,7 @@ sealed class ConversationModel
         if (!TaskRunning || agent == null) return;
         takeoverQuietUntil = DateTime.Now.AddSeconds(1.5);
         Overlay.Paused = false;
-        Overlay.Hint = TaskOverlay.RunningHint;
+        Overlay.Hint = RunningHint;
         SetStatus(new Status.Acting());
         agent.Resume();
     }
@@ -928,7 +1039,8 @@ sealed class ConversationModel
         CancelReply(); // cancels the task's turn; RunTask tidies up
         agent?.Resume(); // let a paused task see that it was cancelled
         Overlay.Hide();
-        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = why });
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = waiting.Count == 0 ? why : why + " What was waiting is dropped too." });
+        waiting.Clear();
         SetStatus(new Status.Ready());
     }
 
