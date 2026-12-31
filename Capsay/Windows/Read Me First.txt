@@ -23,7 +23,8 @@ INSTALL
 UPDATING
   Right-click the keycap icon in the system tray and choose Check for updates.
   Say Yes and Capsay downloads the new version and restarts itself. Your settings,
-  memory and models stay. It only checks when you ask.
+  memory and models stay. Capsay also checks GitHub for a new version when it
+  starts and once a day, and asks before installing it.
 
 USE IT
   Hold Caps Lock, talk, release ......... your words are typed where the cursor is.

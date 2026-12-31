@@ -47,4 +47,4 @@ This was written and cross-compiled on a Mac. Every part builds, but none of it 
 
 ## Updates
 
-The tray menu's **Check for updates** reads this repository's releases, downloads the newest `windows-v*` zip, checks GitHub's SHA-256 for it, and swaps the files in place. It runs only when asked. Releases must be tagged `windows-vX.Y.Z` and attach `Capsay-Windows.zip`.
+The tray menu's **Check for updates** reads this repository's releases, downloads the newest `windows-v*` zip, checks GitHub's SHA-256 for it, and swaps the files in place. Capsay also checks at startup and once a day, and asks before installing. Releases must be tagged `windows-vX.Y.Z` and attach `Capsay-Windows.zip`.
