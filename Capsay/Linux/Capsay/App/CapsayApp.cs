@@ -19,6 +19,12 @@ sealed class CapsayApp
     readonly WakeListener wake = new();
     readonly InterruptListener interrupter = new();
     readonly HandsFreeLoop handsFree = new();
+    /// Hands-free dictation: types what is said, sentence after sentence. The microphone stays open while one
+    /// is being typed, so talking straight on loses nothing. No AI chat, no commands.
+    readonly HandsFreeLoop dictation = new();
+    bool dictating, dictationTurn;
+    /// Sentences are typed one after another, in the order they were said.
+    Task typing = Task.CompletedTask;
     readonly Tray tray = new();
     SettingsWindow? settingsWindow;
 
@@ -99,6 +105,7 @@ sealed class CapsayApp
         keys.OnRelease = EndDictation;
         keys.OnToggleConversation = ToggleConversation;
         keys.OnToggleHandsFree = ToggleHandsFree;
+        keys.OnDoubleTap = DoubleTalkKey;
         keys.OnDoubleControl = DoubleControl;
         keys.OnEscape = () => { if (conversation.TaskRunning) conversation.EscapeDuringTask(); else ExitConversation(); };
         keys.OnTakeover = how => conversation.Takeover(how);
@@ -106,16 +113,27 @@ sealed class CapsayApp
         conversation.Level = () => recorder.Level;
         recorder.OnInterruption = () =>
         {
-            if (autoRecording) StopHandsFree("The microphone was disconnected"); else EndDictation();
+            if (dictating) StopDictating("The microphone was disconnected"); else if (autoRecording) StopHandsFree("The microphone was disconnected"); else EndDictation();
         };
         // Never listen to an unattended computer.
         LinuxSession.Changed += away => Ui(() =>
         {
             screenAsleep = away;
-            if (screenAsleep) { StopHandsFree(null); keys.Reset(); }
+            if (screenAsleep) { StopHandsFree(null); StopDictating(null); keys.Reset(); }
         });
         LinuxSession.Start();
 
+        dictation.CanListen = () => dictating && phase == Phase.Recording;
+        dictation.IsSpeaking = dictation.IsAnswering = () => false;
+        dictation.IsRecording = () => dictationTurn;
+        dictation.Begin = () => dictationTurn = true;
+        dictation.Finish = TypeWhatWasSaid;
+        dictation.Abandon = () => dictationTurn = false;
+        dictation.SpeechBegan = () => { };
+        dictation.Trim = () => recorder.KeepLast(1.2);
+        dictation.Loudness = () => recorder.TakeLoudness();
+        dictation.Idle = () => StopDictating("Hands-free dictation off: nothing heard for 2 minutes");
+        _ = MusicDip.Up(); // left low by a crash
         handsFree.CanListen = () => phase == Phase.Idle && conversation.IsOpen && conversation.CanListen;
         handsFree.IsSpeaking = () => conversation.IsSpeaking;
         handsFree.IsAnswering = () => conversation.Pending != null;
@@ -173,6 +191,7 @@ sealed class CapsayApp
         conversation.Close();
         keys.Stop(); // gives Caps Lock back
         VolumeDip.Up().Wait(1000);
+        MusicDip.Up().Wait(1500);
         pipeline.Shutdown();
         tray.Dispose();
         LinuxSession.Stop();
@@ -258,6 +277,7 @@ sealed class CapsayApp
 
     void BeginDictation()
     {
+        if (dictating) return; // already listening: what is said while the key is held is typed anyway
         wake.Yield();
         if (autoRecording)
         {
@@ -302,7 +322,7 @@ sealed class CapsayApp
         // A quick tap had already switched Caps Lock; switch it back.
         if (DateTime.Now - tapToggledAt < TimeSpan.FromSeconds(0.5)) CapsLock.Toggle();
         tapToggledAt = default;
-        if (phase != Phase.Recording) return;
+        if (phase != Phase.Recording || dictating) return;
         session++;
         _ = VolumeDip.Up();
         autoRecording = false;
@@ -317,7 +337,7 @@ sealed class CapsayApp
 
     async void EndDictation()
     {
-        if (phase != Phase.Recording) return;
+        if (phase != Phase.Recording || dictating) return;
         phase = Phase.Processing;
         _ = VolumeDip.Up();
         holdLimit?.Stop();
@@ -374,8 +394,7 @@ sealed class CapsayApp
             var text = await Spaced(saved ?? result.Text, front);
             if (session != current) return;
             await paster.Paste(text);
-            if (front != null && text.Length > 0 && !char.IsWhiteSpace(text[^1])) keys.NotePasted(front.Pid);
-            if (front != null) lastPaste = (front.Pid, text.Length, keys.Inputs);
+            NotePasted(text, front);
             var seconds = samples.Length / (double)AudioRecorder.SampleRate;
             state.LastTiming = $"{seconds:0.0} s of speech: {released.Elapsed.TotalMilliseconds:0} ms total (speech {result.SttMs:0}, cleanup {result.CleanupMs:0})";
             Log.Info(state.LastTiming + (result.Fallback != null ? $" [{result.Fallback}]" : ""));
@@ -389,21 +408,118 @@ sealed class CapsayApp
         }
     }
 
+    // Hands-free dictation
+
+    /// The talk key tapped twice: hands-free dictation on or off. In the AI panel the key is for talking to it.
+    async void DoubleTalkKey()
+    {
+        // The first tap switched Caps Lock; switch it back.
+        if (DateTime.Now - tapToggledAt < TimeSpan.FromSeconds(1)) CapsLock.Toggle();
+        tapToggledAt = default;
+        if (dictating) { StopDictating("Hands-free dictation off"); return; }
+        if (conversation.IsOpen) return;
+        if (phase == Phase.Recording) CancelDictation(); // what the second tap began
+        // Its microphone has to be closed first, and a dictation still being typed comes first too.
+        await recorder.Stop();
+        while (phase == Phase.Processing) await Task.Delay(20);
+        StartDictating();
+    }
+
+    void StartDictating()
+    {
+        if (dictating || conversation.IsOpen || phase != Phase.Idle) return;
+        if (keys.Problem != null) { hud.ShowNotice(keys.Problem); return; }
+        if (!speechReady)
+        {
+            hud.ShowNotice(speechError == null ? $"Speech model: {state.SpeechStatus}" : "Speech model failed to load. See Settings.");
+            return;
+        }
+        wake.Yield();
+        readyUntil?.Stop();
+        dictating = true;
+        dictationTurn = false;
+        target = Target.Paste;
+        phase = Phase.Recording;
+        var current = ++session;
+        SetStatus("Listening");
+        hud.StaysListening = () => recorder.Level;
+        hud.ShowListening(hud.StaysListening);
+        recorder.Start(error =>
+        {
+            if (error == null || session != current || !dictating) return;
+            StopDictating(error.Message);
+        });
+        if (!dictating) return;
+        System.Media.SystemSounds.Asterisk.Play();
+        dictation.IdleLimit = 120;
+        MusicDip.Down();
+        dictation.Start();
+    }
+
+    /// What was said up to now is still typed.
+    async void StopDictating(string? notice)
+    {
+        if (!dictating) return;
+        var midSentence = dictation.IsHearing;
+        dictation.Stop();
+        _ = MusicDip.Up();
+        dictating = dictationTurn = false;
+        hud.StaysListening = null;
+        phase = Phase.Idle;
+        if (notice != null) hud.ShowNotice(notice); else hud.Hide();
+        RefreshStatus();
+        var rest = recorder.Stop();
+        if (midSentence) typing = TypeAfter(typing, await rest);
+    }
+
+    void TypeWhatWasSaid()
+    {
+        dictationTurn = false; // the loop starts on the next sentence at once
+        typing = TypeAfter(typing, recorder.Take());
+    }
+
+    async Task TypeAfter(Task before, float[] samples)
+    {
+        await before;
+        try
+        {
+            var result = await pipeline.Process(samples, settings.VocabularyTerms, settings.BypassCleanup, _ => false);
+            if (VoiceShortcuts.IsScratch(result.Raw)) { hud.ShowNotice(Scratched()); return; }
+            var saved = VoiceShortcuts.Snippet(result.Raw, settings.Snippets);
+            if (saved == null && result.Text.Length == 0) return;
+            var front = ForegroundApp.Current();
+            var text = await Spaced(saved ?? result.Text, front);
+            await paster.Paste(text);
+            NotePasted(text, front);
+        }
+        catch (Exception e)
+        {
+            Log.Error("dictation failed: " + e);
+            hud.ShowNotice(e is SayException ? e.Message : "Something went wrong: " + e.Message);
+        }
+    }
+
+    void NotePasted(string text, ForegroundApp? front)
+    {
+        if (front == null) return;
+        if (text.Length > 0 && !char.IsWhiteSpace(text[^1])) keys.NotePasted(front.Pid);
+        lastPaste = (front.Pid, text.Length, keys.Inputs);
+    }
+
     /// Takes back the last paste, but only if nothing has been typed or clicked since.
-    void Scratch()
+    void Scratch() => Finish(Scratched());
+
+    string Scratched()
     {
         var front = ForegroundApp.Current();
         if (lastPaste is not { } last || front == null || front.Pid != last.pid || keys.Inputs != last.mark)
-        {
-            Finish("Nothing to remove: you've typed, clicked or changed apps since");
-            return;
-        }
+            return "Nothing to remove: you've typed, clicked or changed apps since";
         lastPaste = null;
         // Ctrl+Z means something else in a terminal, so erase the characters there.
         if (ActionPolicy.Terminals.Contains(front.Process))
             for (var i = 0; i < last.length; i++) InputInjector.Tap(Native.VK_BACK);
         else InputInjector.Press(new Shortcut(["ctrl"], "z"));
-        Finish("Removed");
+        return "Removed";
     }
 
     /// Adds a space in front when the cursor sits right after existing text.
@@ -451,6 +567,7 @@ sealed class CapsayApp
     void EnterConversation()
     {
         if (conversation.IsOpen) return;
+        StopDictating(null);
         keys.ConversationOpen = true;
         panel.Show();
         conversation.Open();
@@ -541,6 +658,7 @@ sealed class CapsayApp
     {
         if (!handsFree.IsOn) return;
         handsFree.Stop();
+        _ = MusicDip.Up();
         oneTurn = false;
         conversation.HandsFree = false;
         if (notice != null) hud.ShowNotice(notice);
@@ -557,6 +675,7 @@ sealed class CapsayApp
     void BeginHandsFreeTurn()
     {
         if (phase != Phase.Idle || !conversation.IsOpen) return;
+        MusicDip.Down();
         target = Target.Conversation;
         phase = Phase.Recording;
         autoRecording = true;
@@ -663,6 +782,12 @@ sealed class CapsayApp
         menu.Separator();
         menu.Item(conversation.IsOpen ? $"Close Ask AI (Shift + {Hotkeys.Name})" : $"Ask AI (Shift + {Hotkeys.Name})", null, ToggleConversation);
         menu.Item($"Hands-Free (Ctrl + Shift + {Hotkeys.Name})", handsFree.IsOn, ToggleHandsFree);
+        menu.Item($"Hands-Free Dictation (tap {Hotkeys.Name} twice)", dictating, () =>
+        {
+            if (dictating) { StopDictating("Hands-free dictation off"); return; }
+            ExitConversation();
+            StartDictating();
+        });
         menu.Item($"Listen for \"Hey {settings.AssistantName}\"", settings.WakeWord, () => settings.WakeWord = !settings.WakeWord);
         menu.Item("PC Control", settings.PcControl, () => settings.PcControl = !settings.PcControl);
         menu.Item("Speak AI Replies", conversation.SpeakReplies, () => conversation.SpeakReplies = !conversation.SpeakReplies);

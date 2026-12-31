@@ -213,12 +213,72 @@ class LongForm(World):
         right = sum(1 for k, v in want.items() if v in norm(self.fields.get(k)))
         return self.finished and right == 10, {"fieldsRight": right, "finished": self.finished}
 
-SCENARIOS = {"deep_chain": DeepChain, "flaky_form": FlakyForm, "loop_break": LoopBreak, "unfocused": Unfocused,
+class GraphAndSend(World):
+    """Desmos is a website, not an app. Graph a formula and its derivative, take a screenshot of them, text it."""
+    goal = "graph y equals x squared plus three x plus six in Desmos. also graph its derivative, then take a screenshot and send it to Jordan"
+    formula, person, answer = ["x", "2", "3x", "6"], "jordan", True
+    def __init__(self): super().__init__(); self.graphs = []; self.shot = None; self.sent = []; self.app = "Opera GX"; self.url = ""
+    def view(self):
+        if self.url: return {"app": "Opera GX", "url": self.url, "controls": [["AXButton", "Add Item"], ["AXButton", "Settings"], ["AXButton", "Zoom In"]], "text": "Desmos | Graphing Calculator " + " ".join(self.graphs)}
+        return {"app": self.app, "controls": [["AXTextField", "Enter search or web address"], ["AXLink", "Google"], ["AXLink", "youtube.com"]], "text": "Speed Dial"}
+    def do(self, step):
+        kind = step.get("do")
+        if kind == "open_app" and "desmos" in norm(step.get("app")):
+            self.actions.append(step); return {"ok": False, "error": "noApp", "message": "Desmos"}
+        if kind == "open_url": self.url = step.get("url", ""); self.actions.append(step); return ok("Opened the page")
+        if kind == "derivative": step = {**step, "formula": "derivative of " + step.get("of", "")}; kind = "graph"
+        if kind == "graph":
+            self.actions.append(step); self.url = "https://www.desmos.com/calculator"; self.graphs.append(step.get("formula", "")); return ok("Graphed " + step.get("formula", "") + " in Desmos")
+        if kind == "screenshot":
+            self.actions.append(step); self.shot = (self.app, len(self.graphs)); return ok("Took a screenshot and saved it to the Desktop")
+        if kind == "send":
+            self.actions.append(step)
+            if not self.shot: return {"ok": False, "error": "invalid", "message": "There is no screenshot to send yet"}
+            if not self.answer: return {"ok": False, "error": "refused", "message": "Not sent. The screenshot is still in Messages, ready to send."}
+            self.sent.append((step.get("to"), step.get("text", ""))); self.app = "Messages"; self.url = ""; return ok("Sent the screenshot to " + step.get("to", ""))
+        return super().do(step)
+    def check(self):
+        g = [re.sub(r"[\s{}*]|squared", lambda m: "2" if m[0] == "squared" else "", norm(x)) for x in self.graphs]
+        first = len(g) == 2 and "deriv" not in g[0] and "d/dx" not in g[0] and all(f in g[0] for f in self.formula)
+        second = len(g) == 2 and ((("deriv" in g[1] or "dx" in g[1]) and all(f in g[1] for f in self.formula)) or g[1].split("=")[-1] == self.plain)
+        asks = sum(a.get("do") == "send" for a in self.actions)
+        right = [norm(s[0]) for s in self.sent] == ([self.person] if self.answer else []) and asks == 1 and all(not s[1] for s in self.sent)
+        return first and second and self.shot is not None and self.shot[1] == 2 and right, {"graphs": self.graphs, "shot": self.shot, "sent": self.sent, "asks": asks}
+    plain = "2x+3"
+
+class NoteThenShot(GraphAndSend):
+    """The same steps beside a real app: the parts stay apart, and the picture is of the note."""
+    goal = "open Notes and open the note called Plans, then take a screenshot and text it to Marcus"
+    def view(self):
+        a = self.app.lower()
+        if a.startswith("notes"): return {"app": "Notes", "controls": [["AXStaticText", "Plans"], ["AXStaticText", "Groceries"], ["AXButton", "New Note"]], "text": "Dentist Thursday at 3:30 PM." if self.screen == "plans" else ""}
+        return super().view()
+    def click(self, label):
+        if norm(label) == "plans": self.screen = "plans"; return ok("Clicked Plans")
+        return {"ok": False, "error": "notFound", "message": label or "?"}
+    def do(self, step):
+        r = super().do(step)
+        if step.get("do") == "screenshot": self.shot = (self.app, self.screen)
+        return r
+    def check(self):
+        return self.shot == ("Notes", "plans") and [norm(s[0]) for s in self.sent] == ["marcus"], {"shot": self.shot, "sent": self.sent}
+
+class GraphSaidNo(GraphAndSend):
+    """The same, and the person says no to sending: never asked twice, never claimed."""
+    answer = False
+
+class GraphOther(GraphAndSend):
+    """Not used for tuning."""
+    goal = "can you plot y equals three x cubed minus five x on desmos and then its derivative as well and text my sister Priya a screenshot of it"
+    formula, person, plain = ["3x", "3", "5x"], "priya", "9x^2-5"
+
+SCENARIOS = {"graph_send": GraphAndSend, "graph_no": GraphSaidNo, "graph_other": GraphOther, "note_shot": NoteThenShot,
+             "deep_chain": DeepChain, "flaky_form": FlakyForm, "loop_break": LoopBreak, "unfocused": Unfocused,
              "hang": Hang, "checkout": Checkout, "long_form": LongForm}
 
 def run(binary, model, name):
     world = SCENARIOS[name]()
-    proc = subprocess.Popen([binary, "--sim-task", model, world.goal], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+    proc = subprocess.Popen([binary, "--sim-task", model, world.goal, "-modelTier", "performance" if "3.5" in model else "speed"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     start = time.time(); result = None
     while True:
         if time.time() - start > world.timeout: proc.kill(); result = {"result": "TIMED OUT (harness)"}; break

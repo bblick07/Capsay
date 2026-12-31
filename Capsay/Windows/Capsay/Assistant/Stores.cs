@@ -99,6 +99,12 @@ sealed class TimerCenter
         S.Timers.Add(entry);
         S.Save();
         Watch(entry);
+        Made.Last = new(reminder ? Made.Kind.Reminder : alarm ? Made.Kind.Alarm : Made.Kind.Timer, () =>
+        {
+            if (pending.Remove(entry.Id, out var timer)) timer.Stop();
+            S.Timers.RemoveAll(t => t.Id == entry.Id);
+            S.Save();
+        });
     }
 
     public int CancelAll(bool includeReminders = false)

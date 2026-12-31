@@ -35,6 +35,13 @@ final class TimerCenter {
                                                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, end.timeIntervalSinceNow), repeats: false)))
         entries.append(entry)
         watch(entry)
+        Made.last = Made.Item(kind: alarm ? .alarm : .timer) { [weak self] in self?.cancel(entry.id) }
+    }
+
+    private func cancel(_ id: String) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        pending.removeValue(forKey: id)?.invalidate()
+        entries.removeAll { $0.id == id }
     }
 
     func cancelAll() -> Int {

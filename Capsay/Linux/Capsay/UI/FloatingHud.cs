@@ -73,6 +73,17 @@ sealed class FloatingHud
         meter.Start();
     }
 
+    /// Hands-free dictation is on: a notice gives way to the bars again, so an open microphone always shows.
+    public Func<float>? StaysListening;
+    int notices;
+
+    async void BackToListening(TimeSpan after)
+    {
+        var mine = ++notices;
+        await Task.Delay(after);
+        if (mine == notices && StaysListening is { } level) ShowListening(level);
+    }
+
     public void ShowNotice(string message)
     {
         meter.Stop();
@@ -80,7 +91,8 @@ sealed class FloatingHud
         SetBars(false);
         text.Text = message;
         text.IsVisible = true;
-        Show(TimeSpan.FromSeconds(Math.Clamp(message.Length / 14.0, 2.5, 6)));
+        var time = TimeSpan.FromSeconds(Math.Clamp(message.Length / 14.0, 2.5, 6));
+        if (StaysListening != null) { Show(null); BackToListening(time); } else Show(time);
     }
 
     public void Hide()

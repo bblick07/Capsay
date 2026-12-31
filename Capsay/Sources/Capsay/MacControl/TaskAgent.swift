@@ -143,7 +143,7 @@ final class TaskAgent {
 
     /// The whole job as asked, and the parts it was split into.
     private var whole = ""
-    private var parts: [String] = []
+    private(set) var parts: [String] = []
     private var partIndex = 0
     private var stepsTaken = 0
 
@@ -177,16 +177,20 @@ final class TaskAgent {
         let job = world == nil && scriptedReplies == nil && Self.site(in: goal) != nil ? Self.afterOpening(goal) : goal
         whole = job
         didEver = false
-        parts = try await plan(job)
+        parts = sturdy && TaskExtras(goal: job).stages != nil ? [job] : try await plan(job)
         var last = "Done."
         var next = 0
         while next < parts.count {
             let i = next, part = parts[i]
             next += 1
             partIndex = i
+            // "Open Desmos" or "Open Messages" as a part of its own: the step that follows opens it.
+            if sturdy, i < parts.count - 1, TaskExtras(goal: whole).onlyOpens(part) { continue }
             if parts.count > 1 { onProgress(i + 1, parts.count, stepNumber); onStep(part, nil) }
             // "In Messages, text Mom ...": start the part in that app rather than leave it to the model.
-            if parts.count > 1, let app = Self.partApp(part) { try await switchTo(app) }
+            // Graphs and screenshots have steps of their own that need no app brought up first: with Messages in
+            // front, the screenshot would be of Messages.
+            if parts.count > 1, let app = Self.partApp(part) { if !extras.covers(app) { try await start(in: app) } }
             // "Open Notes and ...": left to the model, it clicked around the app that happened to be in front.
             else if sturdy, world == nil, scriptedReplies == nil, let app = Self.firstApp(part), AppFinder.installed(app, fuzzy: false) != nil { try await switchTo(app) }
             switch try await runPart(part) {
@@ -196,10 +200,11 @@ final class TaskAgent {
             case .stopped(let why):
                 return why
             case .turned(let goal):
+                if sturdy { keepWhatStands(from: whole, to: goal) }
                 whole = goal
                 addedToCart = false
                 stepsTaken = 0
-                parts = try await plan(goal)
+                parts = sturdy && TaskExtras(goal: goal).stages != nil ? [goal] : try await plan(goal)
                 next = 0
             }
         }
@@ -209,7 +214,93 @@ final class TaskAgent {
     /// Performance has its own instructions; every other model keeps the ones it was tested with.
     private var tuned: Bool { ActionEngine.usesTools(model) }
     private var sturdy: Bool { ActionEngine.sturdy(model) }
-    private var prompt: String { tuned ? Self.tunedPrompt : sturdy ? Self.prompt + Self.sums : Self.prompt }
+    private var basePrompt: String { tuned ? Self.tunedPrompt : sturdy ? Self.prompt + Self.sums : Self.prompt }
+    private var prompt: String { extras.added(to: basePrompt) }
+    /// Steps offered only to the jobs that need them, so every other job reads the same instructions as before.
+    /// In a job of several parts, only the part being done: told of them all, the model did the whole job in part one, then again.
+    private var extras: TaskExtras {
+        guard sturdy else { return TaskExtras() }
+        var extras = TaskExtras(goal: parts.count > 1 ? parts[partIndex] : whole, whole: whole)
+        if derivativeLeft, extras.derivative { extras.onlyDerivative = true }
+        return extras
+    }
+    /// The model graphed the formula and then asked for it again: only its derivative is left.
+    private var derivativeLeft = false
+    private var tookScreenshot = false
+    /// The kinds of step tried in this part, and in the whole job.
+    private var tried = Set<String>(), everTried = Set<String>()
+    private var tookHere = false
+    private var derived: Bool { ownDone.contains { $0.contains("{dx}") } }
+    private var left: TaskExtras {
+        guard let stages = extras.stages else { return extras.left(done: tookHere ? ["screenshot"] : [], derived: derived) }
+        // In the order asked, one at a time.
+        let done = tried.subtracting(failedKinds)
+        return extras.only(stages.first { !done.contains($0) && !($0 == "derivative" && derived) }.map { [$0] } ?? [])
+    }
+    /// Own steps that failed last time they were tried, and those already chosen: the other formulas, the other people.
+    private var failedKinds = Set<String>(), queue: [[String: Any]] = []
+    /// The next step, when Capsay can tell without asking a model.
+    private func known() -> String? {
+        func json(_ step: [String: Any]) -> String? { (try? JSONSerialization.data(withJSONObject: step)).map { String(decoding: $0, as: UTF8.self) } }
+        guard failedKinds.isEmpty else { return nil }
+        if !queue.isEmpty { return json(queue.removeFirst()) }
+        guard extras.stages != nil else { return nil }
+        let left = left
+        if left.onlyDerivative, left.derivative, extras.ofLast || extras.ofSame, let last = executor.lastFormula, !last.contains("{dx}"), extras.ofLast || !last.replacingOccurrences(of: "y=", with: "").contains("=") { return json(["do": "derivative", "of": last]) }
+        if left.graph, !left.onlyDerivative, let all = extras.formulas {
+            queue = all.dropFirst().map { ["do": "graph", "formula": $0] }
+            return json(["do": "graph", "formula": all[0]])
+        }
+        if left.screenshot, !left.graph { return json(["do": "screenshot"]) }
+        return nil
+    }
+    /// Steps of this job that a change to it leaves as they are, for the part that starts over.
+    private var stands = Set<String>()
+    /// The one graph made so far was of the wrong formula: the right one takes its line.
+    private var overwrites = false
+
+    /// "Send it to Jake instead" keeps the graph and the picture; another formula makes both out of date.
+    private func keepWhatStands(from old: String, to new: String) {
+        func wanted(_ goal: String) -> Set<String>? {
+            TaskExtras(goal: goal).formulas.map { Set($0.compactMap { Self.ownStep(["do": "graph", "formula": $0]) }) }
+        }
+        let graphs = ownDone.filter { $0 != "screenshot" && !$0.contains("{dx}") }
+        let before = wanted(old), after = wanted(new)
+        stands = []
+        let same = before == after && (after != nil || SpokenMath.numbers(old) == SpokenMath.numbers(new))
+        if same || TaskExtras(goal: new).graph == false {
+            if !graphs.isEmpty, after?.isSubset(of: graphs) != false { stands.insert("graph") }
+            if tookScreenshot { stands.insert("screenshot") }
+        } else {
+            overwrites = graphs.count == 1 && !derived && after?.count == 1
+            ownDone = ownDone.filter { graphs.contains($0) && after?.contains($0) == true }
+            if ownDone.isEmpty == false, after?.isSubset(of: ownDone) == true { stands.insert("graph") }
+            tookScreenshot = false
+            sentTo = []
+        }
+    }
+
+    /// What the person said before this job, latest last.
+    var earlier: [String] = []
+    /// Graphs and screenshots made in this job.
+    private var ownDone = Set<String>()
+    /// The same graph however it is written: 3*x^3 is 3x^3.
+    private static let notAFormula = "That isn't one formula Desmos can graph. Write the user's own formula alone, starting with y="
+
+    nonisolated static func ownStep(_ step: [String: Any]) -> String? {
+        switch step["do"] as? String {
+        case "screenshot": return "screenshot"
+        case "graph", "derivative": return formula(step)?.replacingOccurrences(of: "\\cdot ", with: "").replacingOccurrences(of: "y=", with: "")
+        default: return nil
+        }
+    }
+
+    nonisolated static func formula(_ step: [String: Any], last: String? = nil) -> String? {
+        if step["do"] as? String == "derivative" { return (step["of"] as? String).flatMap { SpokenMath.written("derivative of " + $0, last: last) } }
+        return (step["formula"] as? String).flatMap { SpokenMath.written($0, last: last) }
+    }
+    /// Who has been sent the screenshot in this job. Nobody gets it twice.
+    private var sentTo = Set<String>()
     /// Clicking a sum in digit by digit, Speed lost its place; after a search it kept clicking around.
     private static let sums = "\n\nIn Calculator, never click the digits: type the whole sum at once, without id, using * and / and ending with an equals sign, then read the result on the next screen.\nA search is done once its results show, whatever they are. Open one only if the goal asks."
 
@@ -226,9 +317,16 @@ final class TaskAgent {
         var earlyDones = 0
         var blocked = 0
         var failed: [String: Int] = [:]
+        derivativeLeft = false
+        tried = stands
+        everTried.formUnion(stands)
+        tookHere = stands.contains("screenshot")
+        stands = []
+        failedKinds = []
+        queue = []
         var didSomething = false // beyond opening an app or waiting, in this part
         var emptyDones = 0
-        var falseClaims = 0
+        var falseClaims = 0, missedSteps = 0
         var emptyCartDones = 0
         var lastError = ""
         var triedReady = false
@@ -271,18 +369,48 @@ final class TaskAgent {
                 ready = #"{"do":"click","id":\#(index + 1)}"#
             }
             let reply: String
-            if let ready { reply = ready } else { reply = try await ask(goal: goal, screen: screen) }
+            // Nothing it asks for is left.
+            if ready == nil, extras.alone, !left.offered, queue.isEmpty { return .done(steps.last { !$0.failed }?.text ?? "Done.") }
+            // It can't stop, or say a step couldn't be done, before trying it.
+            let mayStop = (didSomething || failuresInARow > 0) && !extras.untried(tried, derived: derived)
+            if ready == nil { ready = known() }
+            if let ready { reply = ready } else { reply = extras.alone && failuresInARow < 2 ? try await askAlone(goal: goal, mayStop: mayStop) : try await ask(goal: goal, screen: screen) }
             timing["llm_ms"] = Date().timeIntervalSince(asked) * 1000
             timing.merge(lastStats) { $1 }
             try await waitIfPaused()
             if turned != nil { continue } // chosen for the job as it was
-            guard let step = (tuned ? Self.several(reply) : nil) ?? Self.parse(reply) else {
+            guard var step = (tuned ? Self.several(reply) : nil) ?? Self.parse(reply) else {
                 failuresInARow += 1
                 steps.append(Step(text: "Replied with something that wasn't a step; reply with one JSON object", failed: true))
                 if failuresInARow >= 3 { return .stopped("I got stuck and stopped.") }
                 continue
             }
-            let kind = step["do"] as? String ?? ""
+            var kind = step["do"] as? String ?? ""
+            // "Its derivative" is of the formula Capsay graphed last, not of one the model came up with.
+            if let items = step["items"] as? [[String: Any]] {
+                step["items"] = nil
+                step["formula"] = items.enumerated().compactMap { i, item -> String? in
+                    // Beyond the first, a formula has only numbers that were said.
+                    if item["a"] == nil, i > 0, !SpokenMath.numbers(item["formula"] as? String ?? "").isSubset(of: SpokenMath.numbers(whole)) { return nil }
+                    let equation = GraphShape.equation(item)
+                    if item["a"] != nil, let formula = equation.flatMap({ SpokenMath.written($0) }) { executor.shapes[formula] = GraphShape.json(item) }
+                    return equation
+                }
+            }
+            let fromShapes = extras.shaped
+            for field in ["to", "formula"] {
+                guard var all = step[field] as? [String] else { continue }
+                // Beyond the first, a formula has only numbers that were said.
+                if field == "formula", !fromShapes { all = all.enumerated().filter { $0.offset == 0 || Self.formula(["formula": $0.element]) != nil && SpokenMath.numbers($0.element).isSubset(of: SpokenMath.numbers(whole)) }.map(\.element) }
+                queue = all.dropFirst().map { step.merging([field: $0]) { $1 } }
+                step[field] = all.first ?? ""
+            }
+            if kind == "derivative" || kind == "graph", extras.ofLast || TaskExtras(goal: whole).ofLast {
+                guard let last = executor.lastFormula else { return .stopped("I'm not sure which formula you mean. Say it with the request, like \u{201C}graph the derivative of x squared\u{201D}.") }
+                if last.replacingOccurrences(of: "y=", with: "").contains(where: { "=<>".contains($0) }) { return .stopped("The last graph isn't a y = function, so I can't graph its derivative.") }
+                if !last.contains("{dx}") { step = ["do": "derivative", "of": last]; kind = "derivative" }
+            }
+            if kind == "send" { step["text"] = extras.words(step["text"] as? String ?? "") }
             if kind == "done" {
                 var say = (step["say"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
                 // It typed "48*12", never pressed equals, and reported 576 from its own head.
@@ -308,6 +436,15 @@ final class TaskAgent {
                         return .stopped("I couldn't confirm that worked. The last step failed\(lastError.isEmpty ? "" : ": \(lastError)").")
                     }
                     steps.append(Step(text: "Your last step failed, so nothing on screen shows the goal was reached yet. Try it again or another way; reply done only to say it couldn't be done.", failed: true))
+                    continue
+                }
+                // "I sent it", with nothing sent: what was asked for has to have been done, or said not to be.
+                if sturdy, let missing = (partIndex == parts.count - 1 ? TaskExtras(goal: whole) : extras).missing(took: tookScreenshot, sent: !sentTo.isEmpty, derived: derived),
+                   // "His contact information was not available", said without looking: only a step that was tried can have failed.
+                   !everTried.contains(missing.kind) || Self.claimsSuccessAfterFailure(lastFailed: true, say: say) {
+                    missedSteps += 1
+                    if missedSteps > 2 { return .stopped(everTried.contains(missing.kind) ? say + " But \(missing.spoken)." : "\(missing.spoken), so that part is still to do.") }
+                    steps.append(Step(text: missing.hint, failed: true))
                     continue
                 }
                 // A part (not the last) that only opened an app hasn't been done yet.
@@ -359,11 +496,39 @@ final class TaskAgent {
                 if blocked >= 4 { return .stopped("I kept trying, but nothing changed on the screen, so I stopped.") }
                 continue
             }
+            // Its own step again, already done: what this part asked for is there.
+            if let own = Self.ownStep(step), ownDone.contains(own) {
+                if kind == "graph", !derivativeLeft, extras.derivative, !ownDone.contains(where: { $0.contains("{dx}") }) {
+                    derivativeLeft = true
+                    steps.append(Step(text: "That formula is graphed already. Now graph its derivative with derivative.", failed: true))
+                    continue
+                }
+                if didSomething, !extras.untried(tried, derived: derived) { return .done(steps.last { !$0.failed }?.text ?? "Done.") }
+                if kind != "screenshot" {
+                    blocked += 1
+                    if blocked >= 4 { return .stopped("I kept trying the same thing without getting further, so I stopped.") }
+                    steps.append(Step(text: "\(Self.describe(step)) was already done in an earlier part, so it wasn't done again. Do what this part asks for.", failed: true))
+                    continue
+                }
+            }
             // Click, wait, click, wait: each worked, and nothing came of it.
             if sturdy, idle[signature, default: 0] >= (kind == "wait" ? 2 : 1) {
                 blocked += 1
                 if blocked >= 4 { return .stopped("I kept trying, but nothing changed on the screen, so I stopped.") }
                 steps.append(Step(text: "\(Self.describe(step)) changed nothing on the screen, so it wasn't done again. That is not the way: use a different control or a keyboard shortcut, or reply done and say what you couldn't do.", failed: true))
+                continue
+            }
+            if kind == "send", sentTo.contains((step["to"] as? String ?? "").lowercased()) {
+                blocked += 1
+                if blocked >= 3 { return .done("Sent the screenshot to \(step["to"] ?? "them").") }
+                steps.append(Step(text: "The screenshot was already sent to \(step["to"] ?? "them"), so it wasn't sent again. Do what is left, or reply done.", failed: true))
+                continue
+            }
+            // A message goes only to someone the person named.
+            if kind == "send", !extras.maySend(to: step["to"] as? String ?? "", earlier: earlier) {
+                blocked += 1
+                if blocked >= 3 { return .stopped("I wasn't sure who to send it to, so I didn't send anything.") }
+                steps.append(Step(text: "Not sent: \u{201C}\(step["to"] as? String ?? "")\u{201D} is not who the goal names. Use the name in the goal.", failed: true))
                 continue
             }
             // The same successful step twice in a row: its result is already on screen.
@@ -414,17 +579,25 @@ final class TaskAgent {
             do {
                 let acted = Date()
                 let ticket = InputInjector.holds
-                let done = try await Self.limited(Self.stepLimit) {
+                tried.insert(kind)
+                everTried.insert(kind)
+                failedKinds.insert(kind)
+                let done = try await Self.limited(TaskExtras.kinds.contains(kind) ? .seconds(30) : Self.stepLimit, unless: { [executor] in executor.isAsking }) {
                     try await InputInjector.$since.withValue(ticket) { try await self.perform(step, on: screen) }
                 }
                 timing["ax_exec_ms"] = Date().timeIntervalSince(acted) * 1000
+                failedKinds = []
                 lastAction = signature
                 if Self.isAddToCart(Self.clickedLabel(step, on: screen)) { addedToCart = true }
                 if !["open_app", "wait", "look", "scroll"].contains(kind) { didSomething = true; didEver = true }
+                if kind == "screenshot" { tookScreenshot = true; tookHere = true }
+                if let own = Self.ownStep(step) { ownDone.insert(own) }
+                if kind == "send" { sentTo.insert((step["to"] as? String ?? "").lowercased()) }
                 steps.append(Step(text: done, failed: false))
                 onDone(done, false)
                 failuresInARow = 0
                 lastFailed = false
+                if parts.count > 1, extras.single, queue.isEmpty { return .done(done + ".") }
                 let settled = Date()
                 try await ScreenSettle.waitAX(after: kind, pid: screen.app?.processIdentifier)
                 timing["settle_ms"] = Date().timeIntervalSince(settled) * 1000
@@ -434,6 +607,7 @@ final class TaskAgent {
                 case .cancelled: return .stopped("Okay, I stopped there.")
                 case .moved, .permission: throw error
                 case .refused(ActionPolicy.keepsFiles): return .stopped(ActionPolicy.keepsFiles)
+                case .refused(let why) where kind == "send": return .stopped(why) // asked and answered: never asked again
                 default: break
                 }
                 failuresInARow += 1
@@ -444,10 +618,13 @@ final class TaskAgent {
                 let hint: String
                 if case .notFound = error { hint = "It may still be loading: wait, then try it again (or press Return in the last field)." }
                 else { hint = "Try a different way." }
-                let text = "\(Self.describe(step)) failed: \(error.localizedDescription). \(hint)"
+                var text = "\(Self.describe(step)) failed: \(error.localizedDescription). \(hint)"
+                if sturdy, case .noApp(let name) = error { text = Self.notAnApp(name) }
                 steps.append(Step(text: text, failed: true))
                 onDone(error.localizedDescription, true)
                 if failuresInARow >= 3 { return .stopped("I couldn't get past that, so I stopped. \(error.localizedDescription)") }
+            } catch let error as ContactFinder.Failure {
+                return .stopped(error.localizedDescription)
             } catch is InputInjector.Held {
                 // The person paused between choosing the step and doing it: it is chosen again from a fresh look.
                 steps.append(Step(text: "\(Self.describe(step)) wasn't done: the user paused first. Look at the screen again.", failed: false))
@@ -748,12 +925,26 @@ final class TaskAgent {
         return short.count > 90 ? String(short.prefix(90)) : short
     }
 
-    private func send(_ messages: [[String: Any]], screen: Screen) async throws -> String {
+    /// A part that is only graphs, screenshots or sending one needs no list of what is on the screen.
+    private func askAlone(goal: String, mayStop: Bool) async throws -> String {
+        var lines = ["Whole goal: \(whole)"]
+        if parts.count > 1 {
+            lines.append("Its parts: " + parts.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " "))
+            lines.append("Now do only part \(partIndex + 1): \(goal)")
+        }
+        if extras.namesNobody, !earlier.isEmpty { lines.append("Earlier the user said, only to tell who is meant: " + earlier.joined(separator: " / ")) }
+        lines.append(steps.isEmpty ? "\nNo steps so far." : "\nSteps so far:\n" + steps.suffix(8).map { "- " + ($0.failed ? "FAILED: " : "") + $0.text.prefix(300) }.joined(separator: "\n"))
+        lines.append("\nNext step, or done if this \(parts.count > 1 ? "part" : "goal") is finished?")
+        return try await send([["role": "system", "content": left.alonePrompt(mayStop: mayStop)], ["role": "user", "content": lines.joined(separator: "\n")]], format: left.aloneFormat(mayStop: mayStop))
+    }
+
+    private func send(_ messages: [[String: Any]], format: [String: Any]? = nil, screen: Screen = Screen()) async throws -> String {
         if LocalServer.hidesScreen(from: model.name) { throw OllamaClient.Failure.server(LocalServer.screenRefused) }
         var body: [String: Any] = [
             "model": model.name, "messages": messages, "stream": false, "keep_alive": "30m", // never unloads mid-task
             "options": ["num_ctx": contextTokens, "num_predict": 256, "temperature": 0], // a step or a batch of up to 6
         ]
+        if let format { body["format"] = format }
         if model.thinks { body["think"] = false }
         if let dump = ProcessInfo.processInfo.environment["CAPSAY_DUMP_REQUEST"],
            let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) { try? data.write(to: URL(fileURLWithPath: dump)) }
@@ -779,7 +970,7 @@ final class TaskAgent {
             if let json = try? JSONSerialization.data(withJSONObject: step) { reply = String(decoding: json, as: UTF8.self) }
         }
         Self.trace?("SHOWN:\n\(messages.last?["content"] as? String ?? "")\nANSWER: \(reply)")
-        conversation.append(["role": "assistant", "content": reply])
+        if format == nil { conversation.append(["role": "assistant", "content": reply]) }
         // A picture in the history would be sent again with every step: start over next time instead.
         if screen.picture != nil { conversation = [] }
         return reply
@@ -896,6 +1087,22 @@ final class TaskAgent {
         return String(part[r])
     }
 
+    /// The part's first words only look like an app: "In Desmos, graph ..." names a website, and the
+    /// whole job once ended there. What can't be opened is one failed step, and the model goes on from it.
+    private func start(in app: String) async throws {
+        do { try await switchTo(app) } catch where sturdy && !(error is CancellationError) {
+            switch error as? ActionExecutor.Failure {
+            case .cancelled, .moved, .permission, .refused: throw error
+            case .noApp: steps.append(Step(text: Self.notAnApp(app), failed: true))
+            default: steps.append(Step(text: "Opening \(app) failed: \(error.localizedDescription) Try a different way.", failed: true))
+            }
+        }
+    }
+
+    nonisolated static func notAnApp(_ name: String) -> String {
+        "There is no app called \(name) on this Mac. If it is a website, go to it with open_url; if you don't know the address, use search."
+    }
+
     private func switchTo(_ app: String) async throws {
         let front = world == nil ? NSWorkspace.shared.frontmostApplication : nil
         if let front, front.localizedName?.lowercased() == app.lowercased(), !sturdy || ActionExecutor.hasWindow(front.processIdentifier) { return }
@@ -991,7 +1198,7 @@ final class TaskAgent {
         onStep("Planning", nil)
         let messages: [[String: Any]] = [
             // The same system prompt as the steps, so Ollama's saved copy of it carries into the first step.
-            ["role": "system", "content": sees ? prompt + Self.seeing : prompt],
+            ["role": "system", "content": sees ? basePrompt + Self.seeing : basePrompt],
             ["role": "user", "content": Self.planPrompt + "\n\nGoal: " + goal],
         ]
         var body: [String: Any] = ["model": model.name, "messages": messages, "stream": false, "keep_alive": ActionEngine.keepAlive,
@@ -1110,7 +1317,8 @@ final class TaskAgent {
 
     /// Runs `work`, giving up after `limit`. The work isn't stopped (an app call can't be), but
     /// the task moves on and learns the step took too long.
-    static func limited<T>(_ limit: Duration, _ work: @escaping @MainActor () async throws -> T) async throws -> T {
+    /// Time spent waiting for a yes or no doesn't count.
+    static func limited<T>(_ limit: Duration, unless waiting: @escaping @MainActor () -> Bool = { false }, _ work: @escaping @MainActor () async throws -> T) async throws -> T {
         let once = OnceFlag()
         return try await withCheckedThrowingContinuation { continuation in
             Task { @MainActor in
@@ -1123,6 +1331,7 @@ final class TaskAgent {
             }
             Task { @MainActor in
                 try? await Task.sleep(for: limit)
+                while !once.done, waiting() { try? await Task.sleep(for: .seconds(1)) }
                 if !once.done { once.done = true; continuation.resume(throwing: StepTookTooLong()) }
             }
         }
@@ -1224,7 +1433,10 @@ final class TaskAgent {
                 try checkCartItem(screen.controls[id - 1], on: screen)
             }
             onStep(Self.describe(step), nil)
-            return try await world.perform(resolved)
+            if ["graph", "derivative"].contains(step["do"] as? String), Self.formula(step, last: executor.lastFormula) == nil { throw MacAction.Failure.invalid(Self.notAFormula) }
+            let done = try await world.perform(resolved)
+            if extras.graph, let formula = Self.formula(step, last: executor.lastFormula) { executor.lastFormula = formula }
+            return done
         }
         let kind = step["do"] as? String ?? ""
         let why = (step["why"] as? String).map { " to \($0)" } ?? ""
@@ -1239,6 +1451,25 @@ final class TaskAgent {
                 throw MacAction.Failure.invalid("There is no control with that number.")
             }
             return screen.controls[id - 1]
+        }
+        switch kind {
+        case "graph" where extras.graph, "derivative" where extras.graph:
+            guard let formula = Self.formula(step, last: executor.lastFormula) else {
+                throw MacAction.Failure.invalid(Self.notAFormula)
+            }
+            onStep("Graphing \(SpokenMath.readable(formula))", nil)
+            if overwrites {
+                overwrites = false
+                if let done = try? await executor.changeGraph(to: formula) { return done }
+            }
+            return try await executor.graph(formula)
+        case "screenshot" where extras.screenshot:
+            onStep("Taking a screenshot", nil)
+            return try await executor.screenshot(showing: screen.window)
+        case "send" where extras.send:
+            onStep("Texting \(step["to"] as? String ?? "them") the screenshot", nil)
+            return try await executor.sendScreenshot(to: step["to"] as? String ?? "", text: step["text"] as? String ?? "")
+        default: break
         }
         guard let pid = screen.app?.processIdentifier else { throw ActionExecutor.Failure.nothingInFront }
         // Clicking Capsay's panel or bar makes it the front app, and Capsay never acts on itself
@@ -1396,7 +1627,7 @@ final class TaskAgent {
     }
 
     private static func signature(_ step: [String: Any]) -> String {
-        let keys = ["do", "id", "label", "text", "keys", "app", "url", "query", "x", "y", "direction"]
+        let keys = ["do", "id", "label", "text", "keys", "app", "url", "query", "x", "y", "direction", "formula", "of", "to"]
         var parts = keys.map { "\(step[$0] ?? "")" }
         if let inner = step["steps"], let data = try? JSONSerialization.data(withJSONObject: inner, options: [.sortedKeys]) {
             parts.append(String(decoding: data, as: UTF8.self))
@@ -1409,6 +1640,10 @@ final class TaskAgent {
         switch kind {
         case "open_app": return "Opening \(step["app"] ?? "the app")"
         case "open_url": return "Going to \(step["url"] ?? "the page")"
+        case "graph": return "Graphing \(step["formula"] ?? "the formula")"
+        case "derivative": return "Graphing the derivative of \(step["of"] ?? "the formula")"
+        case "screenshot": return "Taking a screenshot"
+        case "send": return "Sending the screenshot to \(step["to"] ?? "them")"
         case "search": return "Searching for \u{201C}\(step["query"] ?? "")\u{201D}"
         case "click": return (step["label"] as? String).map { "Clicking \u{201C}\($0)\u{201D}" } ?? "Clicking [\(step["id"] ?? "?")]"
         case "type": return "Typing \u{201C}\(ActionPolicy.brief(step["text"] as? String ?? ""))\u{201D}"

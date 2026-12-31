@@ -27,7 +27,71 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     readonly bool tuned = ActionEngine.UsesTools(model);
     /// Checks in code that both of Capsay's models get.
     readonly bool sturdy = ActionEngine.Sturdy(model);
-    string SystemText => (tuned ? TunedPrompt : sturdy ? Prompt + Sums : Prompt) + (sees ? Seeing : "");
+    string BaseText => tuned ? TunedPrompt : sturdy ? Prompt + Sums : Prompt;
+    string SystemText => (Extras?.AddedTo(BaseText) ?? BaseText) + (sees ? Seeing : "");
+    /// Steps offered only to the jobs that need them, so every other job reads the same instructions as before.
+    /// In a job of several parts, only the part being done: told of them all, the model did the whole job in part one, then again.
+    TaskExtras? Extras => sturdy && whole.Length > 0 ? Offered() : null;
+    TaskExtras Offered()
+    {
+        var extras = new TaskExtras(parts.Count > 1 ? parts[partIndex] : whole, whole);
+        return derivativeLeft && extras.Derivative ? new TaskExtras(parts.Count > 1 ? parts[partIndex] : whole, whole) { OnlyDerivative = true } : extras;
+    }
+    /// The model graphed the formula and then asked for it again: only its derivative is left.
+    bool derivativeLeft;
+    bool tookScreenshot;
+    /// The kinds of step tried in this part and in the whole job, those that failed last time, and those already chosen: the other formulas.
+    readonly HashSet<string> tried = [], everTried = [], failedKinds = [];
+    readonly Queue<JsonObject> queue = new();
+    bool Derived => ownDone.Any(d => d.Contains("{dx}"));
+    /// The next stage of a job made only of graphs and a screenshot; "" when none is left, null when it isn't such a job.
+    string? Stage => Extras?.Stages is { } stages ? stages.FirstOrDefault(s => (!tried.Contains(s) || failedKinds.Contains(s)) && !(s == "derivative" && Derived)) ?? "" : null;
+    /// The next step, when Capsay can tell without asking a model.
+    string? Known()
+    {
+        if (failedKinds.Count > 0) return null;
+        if (queue.TryDequeue(out var next)) return next.ToJsonString();
+        var extras = Extras!;
+        switch (Stage)
+        {
+            case "graph" when extras.Formulas is { } all:
+                foreach (var f in all.Skip(1)) queue.Enqueue(new JsonObject { ["do"] = "graph", ["formula"] = f });
+                return new JsonObject { ["do"] = "graph", ["formula"] = all[0] }.ToJsonString();
+            case "derivative" when (extras.OfLast || extras.OfSame) && executor.LastFormula is { } last && !last.Contains("{dx}") && (extras.OfLast || !last.Replace("y=", "").Contains('=')):
+                return new JsonObject { ["do"] = "derivative", ["of"] = last }.ToJsonString();
+            case "screenshot": return new JsonObject { ["do"] = "screenshot" }.ToJsonString();
+        }
+        return null;
+    }
+    /// Steps of this job that a change to it leaves as they are, for the part that starts over.
+    readonly HashSet<string> stands = [];
+    /// The one graph made so far was of the wrong formula: the right one takes its line.
+    bool overwrites;
+
+    /// "Skip the screenshot" keeps the graph; another formula makes the derivative and the picture out of date.
+    void KeepWhatStands(string old, string now)
+    {
+        static HashSet<string>? Wanted(string goal) => new TaskExtras(goal).Formulas is { } all
+            ? all.Select(f => TaskExtras.OwnStep(new JsonObject { ["do"] = "graph", ["formula"] = f })).OfType<string>().ToHashSet() : null;
+        var graphs = ownDone.Where(d => d != "screenshot" && !d.Contains("{dx}")).ToHashSet();
+        var before = Wanted(old);
+        var after = Wanted(now);
+        stands.Clear();
+        var same = after != null ? before != null && before.SetEquals(after) : before == null && SpokenMath.Numbers(old).SetEquals(SpokenMath.Numbers(now));
+        if (same || !new TaskExtras(now).Graph)
+        {
+            if (graphs.Count > 0 && after?.IsSubsetOf(graphs) != false) stands.Add("graph");
+            if (tookScreenshot) stands.Add("screenshot");
+            return;
+        }
+        overwrites = graphs.Count == 1 && !Derived && after?.Count == 1;
+        ownDone.RemoveWhere(d => !(graphs.Contains(d) && after?.Contains(d) == true));
+        if (ownDone.Count > 0 && after!.IsSubsetOf(ownDone)) stands.Add("graph");
+        tookScreenshot = false;
+    }
+
+    /// Graphs and screenshots made in this job.
+    readonly HashSet<string> ownDone = [];
     /// Clicking a sum in digit by digit, Speed lost its place; after a search it kept clicking around.
     const string Sums = "\n\nIn Calculator, never click the digits: type the whole sum at once, without id, using * and / and ending with an equals sign, then read the result on the next screen.\nA search is done once its results show, whatever they are. Open one only if the goal asks.";
     /// Everything the screens have shown in this job, to check typed details against.
@@ -91,15 +155,21 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             // gets only the rest. Given the whole sentence, it took "go to Amazon" as the job and stopped.
             whole = AfterOpening(goal);
         }
-        parts = await Plan(whole, token);
+        parts = sturdy && new TaskExtras(whole).Stages != null ? [whole] : await Plan(whole, token);
         var last = "Done.";
         for (int i = 0; i < parts.Count; i++)
         {
             partIndex = i;
             var part = parts[i];
+            if (sturdy && parts.Count > 1 && new TaskExtras(whole) is { } job)
+            {
+                // "Open Desmos" as a part of its own: graphing opens it. Sending the screenshot is said at the end, not tried.
+                if (i < parts.Count - 1 && job.OnlyOpens(part)) continue;
+                if (job.WantsSending && tookScreenshot && new TaskExtras(part, whole).OnlySends) continue;
+            }
             if (parts.Count > 1) { OnProgress(i + 1, parts.Count, stepNumber); OnStep(part, null); }
             // "In Outlook, email Mom ...": start the part in that app rather than leave it to the model.
-            if (parts.Count > 1 && PartApp(part) is { } partApp) await SwitchTo(partApp, token);
+            if (parts.Count > 1 && PartApp(part) is { } partApp) { if (Extras?.Covers(partApp) != true) await StartIn(partApp, token); }
             // "Open Notepad and ...": left to the model, it clicked around the app that happened to be in front.
             else if (sturdy && FirstApp(part) is { } first && IsApp(first)) await SwitchTo(first, token);
             switch (await RunPart(part, token))
@@ -111,20 +181,30 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 case Outcome.Stopped s:
                     return s.Why;
                 case Outcome.Turned t:
+                    if (sturdy) KeepWhatStands(whole, t.Goal);
                     whole = t.Goal;
                     addedToCart = false;
                     stepsTaken = 0;
-                    parts = await Plan(whole, token);
+                    parts = sturdy && new TaskExtras(whole).Stages != null ? [whole] : await Plan(whole, token);
                     i = -1;
                     break;
             }
         }
+        if (sturdy && tookScreenshot && new TaskExtras(whole).WantsSending)
+            last = last.TrimEnd('.', ' ') + ". I can't send pictures from this computer, so the screenshot is in Pictures, under Screenshots, for you to send.";
         return last;
     }
 
     async Task<Outcome> RunPart(string goal, CancellationToken token)
     {
-        int failuresInARow = 0, repeats = 0, earlyDones = 0, blocked = 0, emptyDones = 0, falseClaims = 0, emptyCartDones = 0;
+        int failuresInARow = 0, repeats = 0, earlyDones = 0, blocked = 0, emptyDones = 0, falseClaims = 0, emptyCartDones = 0, missedSteps = 0;
+        derivativeLeft = false;
+        tried.Clear();
+        tried.UnionWith(stands);
+        everTried.UnionWith(stands);
+        stands.Clear();
+        failedKinds.Clear();
+        queue.Clear();
         var lastAction = "";
         var failed = new Dictionary<string, int>();
         var didSomething = false; // beyond opening an app or waiting, in this part
@@ -163,7 +243,12 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             var button = !triedReady && !addedToCart && partIndex == parts.Count - 1
                 ? ReadyCartButton(whole, screen.Controls, screen.Title, screen.Url) : null;
             triedReady |= button != null;
-            var reply = button != null ? $"{{\"do\":\"click\",\"id\":{screen.Controls.IndexOf(button) + 1}}}" : await Ask(goal, screen, token);
+            // Nothing it asks for is left.
+            if (button == null && Stage == "" && queue.Count == 0) return new Outcome.Done(steps.LastOrDefault(s => !s.Failed)?.Text ?? "Done.");
+            // It can't stop, or say a step couldn't be done, before trying it.
+            var mayStop = (didSomething || failuresInARow > 0) && Extras?.Untried(tried, Derived) != true;
+            var known = button == null && Extras != null ? Known() : null;
+            var reply = known ?? (button != null ? $"{{\"do\":\"click\",\"id\":{screen.Controls.IndexOf(button) + 1}}}" : Extras is { Alone: true } && failuresInARow < 2 ? await AskAlone(goal, mayStop, token) : await Ask(goal, screen, token));
             Log.Info($"task step read={readMs}ms model={asked.ElapsedMilliseconds}ms{(screen.Picture != null ? " picture" : "")}{(screen.Recognized ? " text_recognition" : "")}");
             await WaitIfPaused(token);
             if (turned != null) continue; // chosen for the job as it was
@@ -175,6 +260,30 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 continue;
             }
             var kind = Str(step, "do") ?? "";
+            if (step["items"] is JsonArray items)
+            {
+                foreach (var shape in items.OfType<JsonObject>().Where(s => s["a"] != null))
+                    if (GraphShape.Equation(shape) is { } eq && SpokenMath.Written(eq) is { } key) executor.Shapes[key] = shape.ToJsonString();
+                // Beyond the first, a formula has only numbers that were said.
+                var all = items.OfType<JsonObject>().Where((item, i) => i == 0 || item["a"] != null || SpokenMath.Numbers(Str(item, "formula") ?? "").IsSubsetOf(SpokenMath.Numbers(whole)))
+                    .Select(GraphShape.Equation).OfType<string>().ToList();
+                foreach (var f in all.Skip(1)) queue.Enqueue(new JsonObject { ["do"] = "graph", ["formula"] = f });
+                step = new JsonObject { ["do"] = "graph", ["formula"] = all.FirstOrDefault() ?? "" };
+            }
+            if (step["formula"] is JsonArray list)
+            {
+                // Beyond the first, a formula has only numbers that were said.
+                var all = list.Select(f => f?.ToString() ?? "").Where((f, i) => i == 0 || SpokenMath.Written(f) != null && SpokenMath.Numbers(f).IsSubsetOf(SpokenMath.Numbers(whole))).ToList();
+                foreach (var f in all.Skip(1)) queue.Enqueue(new JsonObject { ["do"] = "graph", ["formula"] = f });
+                step["formula"] = all.FirstOrDefault() ?? "";
+            }
+            // "Its derivative" is of the formula Capsay graphed last, not of one the model came up with.
+            if (kind is "derivative" or "graph" && (Extras?.OfLast == true || sturdy && new TaskExtras(whole).OfLast))
+            {
+                if (executor.LastFormula is not { } about) return new Outcome.Stopped("I'm not sure which formula you mean. Say it with the request, like “graph the derivative of x squared”.");
+                if (about.Replace("y=", "").IndexOfAny(['=', '<', '>']) >= 0) return new Outcome.Stopped("The last graph isn't a y = function, so I can't graph its derivative.");
+                if (!about.Contains("{dx}")) { step = new JsonObject { ["do"] = "derivative", ["of"] = about }; kind = "derivative"; }
+            }
             if (kind == "done")
             {
                 var say = Str(step, "say") is { Length: > 0 } s ? s : "Done.";
@@ -200,6 +309,15 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 {
                     if (++falseClaims > 3) return new Outcome.Stopped($"I couldn't confirm that worked. The last step failed{(lastError.Length == 0 ? "" : ": " + lastError)}.");
                     steps.Add(new Step("Your last step failed, so nothing on screen shows the goal was reached yet. Try it again or another way; reply done only to say it couldn't be done.", true));
+                    continue;
+                }
+                // "I took it", with nothing taken: what was asked for has to have been done, or said not to be.
+                if (sturdy && (partIndex == parts.Count - 1 ? new TaskExtras(whole) : Extras)?.Missing(ownDone, tookScreenshot) is { } left
+                    // "It wasn't available", said without trying: only a step that was tried can have failed.
+                    && (!everTried.Contains(left.Kind) || ClaimsSuccessAfterFailure(true, say)))
+                {
+                    if (++missedSteps > 2) return new Outcome.Stopped(left.Spoken + ".");
+                    steps.Add(new Step(left.Hint, true));
                     continue;
                 }
                 // A part (not the last) that only opened an app hasn't been done yet. Also for one-part
@@ -244,6 +362,23 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 if (++blocked >= 3) return new Outcome.Stopped("I tried every way I could think of and couldn't get past that, so I stopped.");
                 steps.Add(new Step($"You already tried {Describe(step)} and it failed, so it wasn't done again. Choose a different way: another control, a keyboard shortcut (ctrl+s saves, ctrl+w closes, enter submits), or reply done and explain the problem.", true));
                 continue;
+            }
+            // Its own step again, already done: what this part asked for is there.
+            if (TaskExtras.OwnStep(step) is { } own && ownDone.Contains(own))
+            {
+                if (kind == "graph" && !derivativeLeft && Extras is { Derivative: true } && !ownDone.Any(d => d.Contains("{dx}")))
+                {
+                    derivativeLeft = true;
+                    steps.Add(new Step("That formula is graphed already. Now graph its derivative with derivative.", true));
+                    continue;
+                }
+                if (didSomething && Extras?.Untried(tried, Derived) != true) return new Outcome.Done(steps.LastOrDefault(s => !s.Failed)?.Text ?? "Done.");
+                if (kind != "screenshot")
+                {
+                    if (++blocked >= 4) return new Outcome.Stopped("I kept trying the same thing without getting further, so I stopped.");
+                    steps.Add(new Step($"{Describe(step)} was already done in an earlier part, so it wasn't done again. Do what this part asks for.", true));
+                    continue;
+                }
             }
             // Click, wait, click, wait: each worked, and nothing came of it.
             if (sturdy && idle.GetValueOrDefault(signature) >= (kind == "wait" ? 2 : 1))
@@ -312,14 +447,21 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             try
             {
                 var ticket = InputHold.Holds;
-                var done = await Limited(() => InputHold.Under(ticket, () => Perform(step, screen, token)), token);
+                tried.Add(kind);
+                everTried.Add(kind);
+                failedKinds.Add(kind);
+                var done = await Limited(() => InputHold.Under(ticket, () => Perform(step, screen, token)), token, TaskExtras.Kinds.Contains(kind) ? TimeSpan.FromSeconds(30) : null);
                 lastAction = signature;
+                failedKinds.Clear();
                 if (IsAddToCart(ClickedLabel(step, screen))) addedToCart = true;
                 if (kind is not ("open_app" or "wait" or "look" or "scroll")) didSomething = didEver = true;
+                if (kind == "screenshot") tookScreenshot = true;
+                if (TaskExtras.OwnStep(step) is { } made) ownDone.Add(made);
                 steps.Add(new Step(done, false));
                 OnDone(done, false);
                 failuresInARow = 0;
                 LastFailed = false;
+                if (parts.Count > 1 && Extras is { Single: true } && queue.Count == 0) return new Outcome.Done(done + ".");
                 await ScreenSettle.Wait(kind, ScreenSettle.Area(screen.App?.Window ?? IntPtr.Zero), token);
             }
             catch (HeldException)
@@ -347,7 +489,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 lastError = e.Message;
                 // A missing button has usually not loaded yet: say so, or the model gives up.
                 var hint = e is NotFoundException ? "It may still be loading: wait, then try it again (or press Enter in the last field)." : "Try a different way.";
-                steps.Add(new Step($"{Describe(step)} failed: {e.Message} {hint}", true));
+                steps.Add(new Step(sturdy && e is NoAppException missing ? NotAnApp(missing.Name) : $"{Describe(step)} failed: {e.Message} {hint}", true));
                 OnDone(e.Message, true);
                 if (failuresInARow >= 3) return new Outcome.Stopped("I couldn't get past that, so I stopped. " + e.Message);
             }
@@ -571,7 +713,25 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         return shortUrl.Length > 90 ? shortUrl[..90] : shortUrl;
     }
 
-    async Task<string> Send(Screen screen, CancellationToken token)
+    /// A part that is only graphs or a screenshot needs no list of what is on the screen.
+    async Task<string> AskAlone(string goal, bool mayStop, CancellationToken token)
+    {
+        var extras = Extras!;
+        var lines = new List<string> { $"Whole goal: {whole}" };
+        if (parts.Count > 1)
+        {
+            lines.Add("Its parts: " + string.Join(" ", parts.Select((p, i) => $"{i + 1}. {p}")));
+            lines.Add($"Now do only part {partIndex + 1}: {goal}");
+        }
+        lines.Add(steps.Count == 0 ? "\nNo steps so far." : "\nSteps so far:\n" + string.Join("\n", steps.TakeLast(8).Select(s => "- " + (s.Failed ? "FAILED: " : "") + Cut(s.Text, 300))));
+        lines.Add($"\nNext step, or done if this {(parts.Count > 1 ? "part" : "goal")} is finished?");
+        conversation = [new JsonObject { ["role"] = "system", ["content"] = extras.AlonePrompt(mayStop) }, new JsonObject { ["role"] = "user", ["content"] = string.Join("\n", lines) }];
+        var reply = await Send(new Screen(), token, extras.AloneFormat(mayStop));
+        conversation = [];
+        return reply;
+    }
+
+    async Task<string> Send(Screen screen, CancellationToken token, JsonObject? format = null)
     {
         if (LocalServer.HidesScreen(model.Name)) throw new SayException(LocalServer.ScreenRefused);
         var body = new JsonObject
@@ -579,6 +739,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             ["model"] = model.Name, ["messages"] = conversation.DeepClone(), ["stream"] = false, ["keep_alive"] = "30m", // never unloads mid-task
             ["options"] = new JsonObject { ["num_ctx"] = ActionEngine.ContextTokens, ["num_predict"] = 256, ["temperature"] = 0 }, // a step or a batch of up to 6
         };
+        if (format != null) body["format"] = format;
         if (model.Thinks) body["think"] = false;
         var text = await OllamaClient.Post("api/chat", body, TimeSpan.FromSeconds(120), token);
         var message = JsonNode.Parse(text)?["message"] ?? throw OllamaClient.NotRunning();
@@ -685,6 +846,20 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         return !parts.Any(p => Site(p) != null || (PartApp(p) ?? FirstApp(p))?.ToLowerInvariant() is { } other && other != first && other != first + " app");
     }
 
+    /// The part's first words only look like an app: "In Desmos, graph ..." names a website, and the
+    /// whole job once ended there. What can't be opened is one failed step, and the model goes on from it.
+    async Task StartIn(string app, CancellationToken token)
+    {
+        try { await SwitchTo(app, token); }
+        catch (Exception e) when (sturdy && e is not OperationCanceledException && e.Message != "Cancelled" && e.Message != ActionPolicy.KeepsFiles && !e.Message.StartsWith("You switched apps"))
+        {
+            steps.Add(new Step(e is NoAppException ? NotAnApp(app) : $"Opening {app} failed: {e.Message} Try a different way.", true));
+        }
+    }
+
+    public static string NotAnApp(string name) =>
+        $"There is no app called {name} on this PC. If it is a website, go to it with open_url; if you don't know the address, use search.";
+
     async Task SwitchTo(string app, CancellationToken token)
     {
         if (ForegroundApp.Current() is { } front && string.Equals(front.Name, app, StringComparison.OrdinalIgnoreCase)) return;
@@ -762,7 +937,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             ["model"] = model.Name, ["stream"] = false, ["keep_alive"] = tuned ? "15m" : "5m",
             // The same system prompt as the steps, so Ollama's saved copy of it carries into the first step.
             ["messages"] = new JsonArray(
-                new JsonObject { ["role"] = "system", ["content"] = SystemText },
+                new JsonObject { ["role"] = "system", ["content"] = BaseText + (sees ? Seeing : "") },
                 new JsonObject { ["role"] = "user", ["content"] = PlanPrompt + "\n\nGoal: " + goal }),
             ["options"] = new JsonObject { ["num_ctx"] = ActionEngine.ContextTokens, ["num_predict"] = 200, ["temperature"] = 0 },
         };
@@ -983,10 +1158,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     /// Runs `work`, giving up after the step limit. The work isn't stopped (an app call can't be),
     /// but the task moves on and learns the step took too long.
-    static async Task<string> Limited(Func<Task<string>> work, CancellationToken token)
+    static async Task<string> Limited(Func<Task<string>> work, CancellationToken token, TimeSpan? limit = null)
     {
         var task = work();
-        var winner = await Task.WhenAny(task, Task.Delay(StepLimit, token));
+        var winner = await Task.WhenAny(task, Task.Delay(limit ?? StepLimit, token));
         if (winner == task) return await task;
         token.ThrowIfCancellationRequested();
         _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
@@ -1084,6 +1259,25 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 return Control(label, screen.Controls, Int(step["occurrence"]) ?? 0) ?? throw new NotFoundException(label, screen.Name ?? "this app");
             if (Int(step["id"]) is not int id || id < 1 || id > screen.Controls.Count) throw new SayException("There is no control with that number.");
             return screen.Controls[id - 1];
+        }
+        if (Extras is { } extras)
+        {
+            if (kind is "graph" or "derivative" && extras.Graph)
+            {
+                var formula = TaskExtras.Formula(step, executor.LastFormula) ?? throw new SayException("That isn't one formula Desmos can graph. Write the user's own formula alone, starting with y=.");
+                OnStep("Graphing " + SpokenMath.Readable(formula), null);
+                if (overwrites)
+                {
+                    overwrites = false;
+                    try { return await executor.ChangeGraph(formula, token); } catch (SayException) { }
+                }
+                return await executor.Graph(formula, token);
+            }
+            if (kind == "screenshot" && extras.Screenshot)
+            {
+                OnStep("Taking a screenshot", null);
+                return await executor.Screenshot(screen.Window.Width > 0 ? screen.Window : null, token);
+            }
         }
         var app = screen.App ?? throw new SayException("No app is in front.");
         // Clicking Capsay's task bar makes nothing else the front app, but a stray focus change
@@ -1247,7 +1441,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     static string Signature(JsonObject step)
     {
-        var keys = new[] { "do", "id", "label", "text", "keys", "app", "url", "query", "x", "y", "direction" };
+        var keys = new[] { "do", "id", "label", "text", "keys", "app", "url", "query", "x", "y", "direction", "formula", "of" };
         var parts = keys.Select(k => step[k]?.ToJsonString() ?? "").ToList();
         if (step["steps"] is JsonNode inner) parts.Add(inner.ToJsonString());
         return string.Join("|", parts);
@@ -1257,6 +1451,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         "open_app" => $"Opening {Str(step, "app") ?? "the app"}",
         "open_url" => $"Going to {Str(step, "url") ?? "the page"}",
+        "graph" => $"Graphing {Str(step, "formula")}",
+        "derivative" => $"Graphing the derivative of {Str(step, "of")}",
+        "screenshot" => "Taking a screenshot",
         "search" => $"Searching for “{Str(step, "query") ?? ""}”",
         "click" => Str(step, "label") is { } l ? $"Clicking “{l}”" : $"Clicking [{step["id"]?.ToJsonString() ?? "?"}]",
         "type" => $"Typing “{Text.Brief(Str(step, "text") ?? "")}”",

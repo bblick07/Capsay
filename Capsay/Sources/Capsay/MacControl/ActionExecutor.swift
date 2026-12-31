@@ -6,6 +6,13 @@ import Carbon
 final class ActionExecutor {
     /// Shows the question in the panel; returns true only for Confirm or a spoken yes.
     var confirm: (String, SpokenAnswer.Topic) async -> Bool = { _, _ in false }
+    /// A yes or no is being waited for, so a slow step isn't stuck.
+    private(set) var isAsking = false
+    private func asked(_ question: String, _ topic: SpokenAnswer.Topic) async -> Bool {
+        isAsking = true
+        defer { isAsking = false }
+        return await confirm(question, topic)
+    }
     var remind: (String) async throws -> String = { $0 }
     /// Lets clicks pass through the panel while the pointer is being driven.
     var setPanelClickThrough: (Bool) -> Void = { _ in }
@@ -60,6 +67,8 @@ final class ActionExecutor {
                 for _ in 0..<2 { _ = InputInjector.press(clear); try await Task.sleep(for: .milliseconds(60)) }
             }
             try await InputInjector.type(text, oneByOne: keys)
+            // Typed into Desmos rather than graphed: still what "its derivative" is about.
+            if context.isBrowser, let formula = SpokenMath.written(text), await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true { lastFormula = formula }
             return "Typed \"\(ActionPolicy.brief(text))\""
         case .shortcut(let shortcut):
             try await approve(action)
@@ -72,7 +81,7 @@ final class ActionExecutor {
             // A panel-less app has no front window to tile; everything else works regardless.
             let front = NSWorkspace.shared.frontmostApplication
             if case .confirm(let question) = ActionPolicy.verdict(action, ActionContext()) {
-                guard await confirm(question, action.topic(frontApp: "")) else { throw Failure.cancelled }
+                guard await asked(question, action.topic(frontApp: "")) else { throw Failure.cancelled }
                 try Task.checkCancellation()
             }
             var target = front?.processIdentifier
@@ -172,7 +181,7 @@ final class ActionExecutor {
             if !ready { try await Task.sleep(for: .milliseconds(250)) }
         }
         guard ready else { throw Failure.refused("I opened Messages for \(person.name) but couldn't check the draft, so I didn't send it.") }
-        guard await confirm("Send to \(person.name) (\(TextMessage.tail(person.number)))?\n\"\(text)\"", MacAction.message(to: name, text: text).topic(frontApp: ""))
+        guard await asked("Send to \(person.name) (\(TextMessage.tail(person.number)))?\n\"\(text)\"", MacAction.message(to: name, text: text).topic(frontApp: ""))
         else { throw Failure.refused("Not sent. The draft is still in Messages.") }
         try Task.checkCancellation()
         // The draft must still be there, untouched and focused, at the moment Return is pressed.
@@ -184,6 +193,193 @@ final class ActionExecutor {
             if await !draftIsReady(text) { return "Sent to \(person.name)" }
         }
         throw Failure.refused("I pressed Return but the draft is still there. Check Messages.")
+    }
+
+    // MARK: Screenshots
+
+    /// The last screenshot Capsay took: what "send it" means.
+    private(set) var lastScreenshot: URL?
+
+    /// Saved on the Desktop, where macOS puts its own.
+    func screenshot(showing area: CGRect?) async throws -> String {
+        guard ScreenGrab.allowed else {
+            ScreenGrab.ask()
+            throw Failure.refused("Capsay needs Screen Recording permission to take a screenshot. It's under Privacy & Security in System Settings.")
+        }
+        try await Task.sleep(for: .milliseconds(400)) // let a page finish drawing
+        let png = try await ScreenGrab.png(showing: area)
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/Screenshot \(stamp.string(from: Date())).png")
+        do { try png.write(to: file, options: .withoutOverwriting) } catch { throw Failure.refused("I took the screenshot but couldn't save it to the Desktop.") }
+        lastScreenshot = file
+        return "Took a screenshot and saved it to the Desktop"
+    }
+
+    /// "That screenshot": the newest, Capsay's or one made on this Mac in the past hour.
+    private func screenshotToSend() -> URL? {
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
+        let files = (try? FileManager.default.contentsOfDirectory(at: desktop, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        func made(_ f: URL) -> Date? { try? f.resourceValues(forKeys: [.creationDateKey]).creationDate }
+        let mine = lastScreenshot.flatMap { f in made(f).map { (f, $0) } }
+        let recent = files.filter { $0.lastPathComponent.hasPrefix("Screen") && $0.pathExtension.lowercased() == "png" }
+            .compactMap { f in made(f).map { (f, $0) } }.filter { Date().timeIntervalSince($0.1) < 3600 }
+        guard let newest = recent.max(by: { $0.1 < $1.1 }) else { return mine?.0 }
+        if let mine, newest.1.timeIntervalSince(mine.1) < 2 { return mine.0 }
+        // With a second display, macOS makes one picture of each, and the main one has the plain name.
+        return recent.filter { newest.1.timeIntervalSince($0.1) < 2 }.min { $0.0.lastPathComponent.count < $1.0.lastPathComponent.count }?.0
+    }
+
+    /// Drafts the picture in Messages, checks the draft, and presses Return only after a yes. Messages opens with
+    /// a few words of Capsay's own first: seeing them in the box shows it is the right conversation, and an empty one.
+    func sendScreenshot(to name: String, text: String) async throws -> String {
+        guard AXIsProcessTrusted() else { throw Failure.permission }
+        guard let file = screenshotToSend(), let png = try? Data(contentsOf: file) else {
+            throw MacAction.Failure.invalid("There is no screenshot to send yet. If the goal is to take one, do that first; if not, reply done and say there isn't one")
+        }
+        let person = try await ContactFinder.find(name)
+        let words = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let marker = words.isEmpty ? "Adding the picture" : words
+        guard let url = TextMessage.draftURL(number: person.number, text: marker),
+              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.messages) else { throw Failure.noApp("Messages") }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = true
+        try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: options)
+        try await waitUntilInFront(Self.messages)
+        guard await wait(4, { await self.draft { TextMessage.matches($0, marker) } }) else {
+            throw Failure.refused("I opened Messages for \(person.name) but couldn't check the draft, so I didn't send the screenshot.")
+        }
+        try InputInjector.check()
+        // The marker is replaced; words of the person's own stay, with the picture after them.
+        guard InputInjector.press(Shortcut(words.isEmpty ? ["cmd", "a"] : ["cmd", "down"])!) else { throw Failure.key("Command") }
+        try await Task.sleep(for: .milliseconds(150))
+        PasteManager().paste(picture: png)
+        let ready: (String?) -> Bool = { TextMessage.holdsPicture($0, words) }
+        guard await wait(5, { await self.draft(ready) }) else {
+            throw Failure.refused("I couldn't check that the screenshot was in the message to \(person.name), so I didn't send it. It's on your Desktop.")
+        }
+        let question = "Send the screenshot to \(person.name) (\(TextMessage.tail(person.number)))?" + (words.isEmpty ? "" : "\n\"\(words)\"")
+        guard await asked(question, MacAction.message(to: name, text: words).topic(frontApp: "")) else {
+            throw Failure.refused("Not sent. The screenshot is still in Messages, ready to send.")
+        }
+        try Task.checkCancellation()
+        guard await wait(1, { await self.draft(ready) }) else { throw Failure.refused("The draft changed, so I didn't send it.") }
+        try InputInjector.check()
+        guard InputInjector.press(Shortcut(["enter"])!) else { throw Failure.key("Return") }
+        guard await wait(4, { await !self.draft(ready) }) else { throw Failure.refused("I pressed Return but the screenshot is still there. Check Messages.") }
+        return "Sent the screenshot to \(person.name)"
+    }
+
+    private func wait(_ seconds: Double, _ check: () async -> Bool) async -> Bool {
+        for _ in 0..<Int(seconds * 4) {
+            if await check() { return true }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return await check()
+    }
+
+    private func draft(_ holds: @escaping (String?) -> Bool) async -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == Self.messages, !IsSecureEventInputEnabled() else { return false }
+        let pid = app.processIdentifier
+        let value = await Task.detached { () -> String? in
+            guard let field = AXScanner.element(AXScanner.root(pid), kAXFocusedUIElementAttribute),
+                  ActionPolicy.isTextRole(AXScanner.string(field, kAXRoleAttribute)) else { return nil }
+            return AXScanner.string(field, kAXValueAttribute) ?? ""
+        }.value
+        return value != nil && holds(value)
+    }
+
+    // MARK: Graphs
+
+    /// The last thing graphed: what "that" means in the next graph.
+    var lastFormula: String?
+    /// The shapes behind the formulas graphed, for changing one later: "make it radius 4".
+    var shapes: [String: String] = [:]
+
+    /// The number of the calculator line it went in, and what else that line may still read as: Desmos
+    /// reads a changed line out again only once the cursor has left it.
+    private var lastLine: (number: Int, was: String?)?
+
+    /// Puts the cursor in the last line of the calculator, for after a click or a drag on the graph took it away.
+    private func enterList() async throws {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        let there = await Task.detached { () -> Bool in
+            if AXScanner.isInPageField(pid: pid) { return true }
+            guard let end = AXScanner.graphLines(pid: pid).last, AXScanner.enter(end.field) else { return false }
+            return await Self.cursorArrives(pid)
+        }.value
+        if !there { throw Failure.refused("The cursor isn't in Desmos's list. Click a line there and ask again.") }
+    }
+
+    /// Puts the cursor in the line Capsay wrote, and in no other: the rest are the person's own.
+    private func enterLastLine() async throws {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        let last = lastLine, formula = lastFormula ?? ""
+        let there = await Task.detached { () -> Bool in
+            guard let last else { return false }
+            func isIt(_ held: String) -> Bool { GraphChange.reads(held, as: formula) || last.was.map { GraphChange.reads(held, as: $0) } == true }
+            if let at = AXScanner.graphLine(pid: pid).flatMap(GraphChange.line), at.number == last.number, at.held.isEmpty || isIt(at.held) { return true }
+            // A line above it may have gone, and its number changed.
+            let lines = AXScanner.graphLines(pid: pid).compactMap { l in GraphChange.line(l.name).map { (number: $0.number, held: $0.held, field: l.field) } }.filter { isIt($0.held) }
+            guard let line = lines.first(where: { $0.number == last.number }) ?? lines.last, AXScanner.enter(line.field) else { return false }
+            return await Self.cursorArrives(pid)
+        }.value
+        if !there { throw Failure.refused("I can't find the graph I made any more, so I changed nothing. Say the whole new one and I'll add it.") }
+    }
+
+    private nonisolated static func cursorArrives(_ pid: pid_t) async -> Bool {
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(60))
+            if AXScanner.isInPageField(pid: pid) { return true }
+        }
+        return false
+    }
+
+    private func noteLine(was: String?) async {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        let number = await Task.detached { AXScanner.graphLine(pid: pid).flatMap(GraphChange.line)?.number }.value
+        lastLine = number.map { ($0, was) }
+    }
+
+    /// Writes over the formula Capsay graphed last.
+    func changeGraph(to formula: String) async throws -> String {
+        guard await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true, !IsSecureEventInputEnabled() else { throw Failure.refused("Desmos isn't in front, so I didn't change the graph.") }
+        guard let all = Shortcut(["cmd", "a"]) else { throw Failure.key("Command-A") }
+        try await enterLastLine()
+        let was = lastFormula
+        try InputInjector.check()
+        guard InputInjector.press(all) else { throw Failure.key("Command-A") }
+        try await Task.sleep(for: .milliseconds(120))
+        try InputInjector.check()
+        PasteManager().paste(formula)
+        lastFormula = formula
+        try await Task.sleep(for: .milliseconds(600)) // the clipboard is put back after the paste
+        await noteLine(was: was)
+        return "Changed the graph to \(SpokenMath.readable(formula))"
+    }
+
+    /// Types a formula into Desmos by pasting it, so fractions and powers come out as maths.
+    /// On the calculator already, it goes on a new line under the others.
+    func graph(_ formula: String) async throws -> String {
+        if await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true {
+            // Return only starts a new line here, so there is nothing to ask about.
+            guard let enter = Shortcut(["enter"]), !IsSecureEventInputEnabled() else { throw Failure.key("Return") }
+            try await enterList()
+            try InputInjector.check()
+            guard InputInjector.press(enter) else { throw Failure.key("Return") }
+        } else {
+            _ = try await run(try MacAction.browse(url: "https://www.desmos.com/calculator", query: nil, site: nil))
+            try await ScreenSettle.waitForPageField(most: .milliseconds(3500)) // the calculator loads and puts the cursor on line 1
+        }
+        try Task.checkCancellation()
+        guard await TabSwitcher.frontURL()?.contains("desmos.com") != false else { throw Failure.refused("Desmos didn't come to the front, so I didn't type anything.") }
+        try InputInjector.check()
+        PasteManager().paste(formula)
+        lastFormula = formula
+        try await Task.sleep(for: .milliseconds(600)) // the clipboard is put back after the paste
+        await noteLine(was: nil)
+        return "Graphed \(SpokenMath.readable(formula)) in Desmos"
     }
 
     private func draftIsReady(_ text: String) async -> Bool {
@@ -322,7 +518,7 @@ final class ActionExecutor {
         case .refuse(let why): throw Failure.refused(why)
         case .confirm(let question):
             approvalAsked = true
-            guard await confirm(question, action.topic(frontApp: before.appName)) else { throw Failure.cancelled }
+            guard await asked(question, action.topic(frontApp: before.appName)) else { throw Failure.cancelled }
             let after = await context(try front(), elementText: elementText)
             guard after.bundleID == before.bundleID, after.focusedIsSecure == before.focusedIsSecure,
                   ActionPolicy.verdict(action, after) != .refuse("I don't type into password fields.") else { throw Failure.moved }

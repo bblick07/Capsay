@@ -94,7 +94,7 @@ enum OllamaClient {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // Tools become part of the prompt: in a different order each time, Ollama would read it all again.
-        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: body["tools"] == nil ? [] : .sortedKeys)
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: body["tools"] == nil && body["format"] == nil ? [] : .sortedKeys) // a format is filled in the order it is sent
         Recorder.save(path, body: request.httpBody)
         return request
     }

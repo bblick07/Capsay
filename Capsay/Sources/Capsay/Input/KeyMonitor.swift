@@ -11,6 +11,8 @@ final class KeyMonitor {
     var onCancel: (@MainActor () -> Void)?
     var onToggleConversation: (@MainActor () -> Void)?
     var onToggleHandsFree: (@MainActor () -> Void)?
+    /// The talk key tapped twice by itself.
+    var onDoubleTap: (@MainActor () -> Void)?
     /// Command tapped twice by itself.
     var onDoubleCommand: (@MainActor () -> Void)?
     var onEscape: (@MainActor () -> Void)?
@@ -185,6 +187,7 @@ final class KeyMonitor {
         case .cancel: handler = onCancel
         case .toggleConversation: handler = onToggleConversation
         case .toggleHandsFree: handler = onToggleHandsFree
+        case .doubleTap: handler = onDoubleTap
         case .escape: handler = onEscape
         }
         DispatchQueue.main.async { MainActor.assumeIsolated { handler?() } }

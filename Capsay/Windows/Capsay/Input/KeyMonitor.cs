@@ -19,7 +19,7 @@ enum LastInput { Text, Space, Other }
 /// toggles the lock, so its light and state never change while Capsay runs.
 sealed class KeyMonitor
 {
-    public Action? OnPress, OnRelease, OnCancel, OnToggleConversation, OnToggleHandsFree, OnDoubleControl, OnEscape;
+    public Action? OnPress, OnRelease, OnCancel, OnToggleConversation, OnToggleHandsFree, OnDoubleTap, OnDoubleControl, OnEscape;
     /// Enter approves the confirmation card. Set from the UI thread while one is showing.
     public volatile bool Confirming;
     public Action? OnConfirm;
@@ -139,6 +139,7 @@ sealed class KeyMonitor
                 case KeyStateMachine.Action.Release: Post(OnRelease); break;
                 case KeyStateMachine.Action.ToggleConversation: Post(OnToggleConversation); break;
                 case KeyStateMachine.Action.ToggleHandsFree: Post(OnToggleHandsFree); break;
+                case KeyStateMachine.Action.DoubleTap: Post(OnDoubleTap); break;
                 case KeyStateMachine.Action.Escape: Post(OnEscape); break;
             }
             if (outcome.Consume) return 1;

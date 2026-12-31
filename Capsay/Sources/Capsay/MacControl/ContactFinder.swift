@@ -53,7 +53,7 @@ enum ContactFinder {
         return nil
     }
 
-    /// A full name that sounds the same ("Ethan Elliassi", "Ethan L. Lease"). The first name must
+    /// A full name that sounds the same ("Jordan Delanie", "Jordan D. Laney"). The first name must
     /// match and nobody else may come close. The real name and number are shown before sending.
     static func soundalike(_ name: String, from fullNames: [String]) -> Int? {
         func parts(_ s: String) -> [String] {
@@ -61,18 +61,21 @@ enum ContactFinder {
                 .split(whereSeparator: { !$0.isLetter }).map(String.init)
         }
         let said = parts(name)
-        guard said.count >= 2 else { return nil }
         func sound(_ words: [String]) -> [UInt8] { HardWords.sounds(Array(words.joined().utf8.filter { $0 < 128 })) }
         func gap(_ a: [UInt8], _ b: [UInt8]) -> Double {
             let n = Double(max(a.count, b.count, 1))
             return (HardWords.distance(a, b, limit: n) ?? n) / n
         }
+        // "Jordandelanie": a full name heard as one word, compared as one.
+        let run = said.count == 1 && said[0].count >= 7
+        guard said.count >= 2 || run else { return nil }
         let scored = fullNames.indices.compactMap { i -> (Int, Double)? in
             let words = parts(fullNames[i])
+            if run { return words.count >= 2 && abs(words.joined().count - said[0].count) <= 2 ? (i, gap(sound(words), sound(said))) : nil }
             guard words.count >= 2, abs(words.dropFirst().joined().count - said.dropFirst().joined().count) <= 2, gap(sound([words[0]]), sound([said[0]])) <= 0.1 else { return nil }
             return (i, gap(sound(Array(words.dropFirst())), sound(Array(said.dropFirst()))))
         }.sorted { $0.1 < $1.1 }
-        guard let best = scored.first, best.1 <= 0.34 else { return nil }
+        guard let best = scored.first, best.1 <= (run ? 0.2 : 0.34) else { return nil }
         if scored.count > 1, scored[1].1 - best.1 < 0.15 { return nil }
         return best.0
     }

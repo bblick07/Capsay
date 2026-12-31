@@ -39,6 +39,9 @@ enum TaskWords: String, CaseIterable, Sendable {
         let (data, _) = try await OllamaClient.data(for: try OllamaClient.request("api/chat", body, timeout: 20))
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let text = ((root?["message"] as? [String: Any])?["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: "\"\u{201C}\u{201D}")))
+            .replacingOccurrences(of: #"(?i)^(?:new )?task:\s*"#, with: "", options: .regularExpression)
+            // "... and don't send it to anyone": what isn't wanted is left out, not kept as a step.
+            .replacingOccurrences(of: #"(?i)[,;]?\s+(?:(?:and|then|but)\s+)*(?:don't|don’t|do not)\s+(?:send|text|share|message)\b[^,;.]*"#, with: "", options: .regularExpression)
         return text.isEmpty || text.contains("\n") || text.count > goal.count + words.count + 40 ? nil : text
     }
 

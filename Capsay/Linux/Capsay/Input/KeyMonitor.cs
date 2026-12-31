@@ -18,7 +18,7 @@ enum LastInput { Text, Space, Other }
 /// runs. If Capsay quits or crashes, Linux gives the keyboards back at once.
 sealed class KeyMonitor
 {
-    public Action? OnPress, OnRelease, OnCancel, OnToggleConversation, OnToggleHandsFree, OnDoubleControl, OnEscape;
+    public Action? OnPress, OnRelease, OnCancel, OnToggleConversation, OnToggleHandsFree, OnDoubleTap, OnDoubleControl, OnEscape;
     public volatile bool Confirming;
     public Action? OnConfirm;
     bool swallowEnterUp;
@@ -238,6 +238,7 @@ sealed class KeyMonitor
                 case KeyStateMachine.Action.Release: Post(OnRelease); break;
                 case KeyStateMachine.Action.ToggleConversation: Post(OnToggleConversation); break;
                 case KeyStateMachine.Action.ToggleHandsFree: Post(OnToggleHandsFree); break;
+                case KeyStateMachine.Action.DoubleTap: Post(OnDoubleTap); break;
                 case KeyStateMachine.Action.Escape: Post(OnEscape); break;
             }
             return !outcome.Consume;

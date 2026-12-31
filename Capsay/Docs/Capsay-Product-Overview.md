@@ -1,6 +1,6 @@
 # Capsay: full product overview
 
-**Version 6.2.0** (build 99), December 2026 · macOS menu-bar app · Swift · offline by default
+**Version 6.4.0** (build 104), December 2026 · macOS menu-bar app · Swift · offline by default
 
 > **Hold Caps Lock, talk, release.** Your words are typed where your cursor is. Hold Shift too and you're talking to an AI that answers, controls your Mac, and works through multi-step jobs on screen while you watch. Nothing is sent to the cloud.
 
@@ -38,6 +38,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 |---|---|
 | **Tap** Caps Lock | Normal Caps Lock: capitals on or off |
 | **Hold** Caps Lock, talk, release | Dictation: text typed at the cursor |
+| **Tap Caps Lock twice** | Hands-free dictation on or off: just talk, and it types each sentence. No AI chat, no commands |
 | **Shift + Caps Lock** | Opens or closes the Ask AI panel; then hold Caps Lock to talk to it |
 | **Cmd + Shift + Caps Lock** | Hands-free: it keeps listening between turns |
 | **Double-tap Command** (panel open) | Hands-free on or off |
@@ -83,7 +84,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 - **Misheard app names** are matched by sound to installed or open apps ("close bodify" quits Spotify). "Close this down" closes the window. "Go to my first tab" (… last tab) switches tabs, and "go to my Gemini tab" finds a tab by its title or web address (Opera GX, Chrome, Edge, Brave, Arc, Vivaldi, Safari).
 - **Shortcuts, file search (Spotlight), unread Mail, calls, directions.**
 - **Videos:** "play a Minecraft video" or "put on a video about black holes" searches YouTube and plays the first result.
-- **Desmos:** "graph 1 over x", "plot y equals x squared plus 3x", "graph sine of x": opens the calculator and enters the formula as maths.
+- **Desmos:** "graph 1 over x", "plot y equals x squared plus 3x", "graph sine of x": opens the calculator and enters the formula as maths. Works inside longer jobs too: "graph y equals x squared plus three x plus six in Desmos, also graph its derivative, then take a screenshot and send it to Jordan". On a Mac, Capsay asks before texting the screenshot; Windows and Linux save it and say it is yours to send.
 - **Spotify:** "play Stick Season", "shuffle my Classics playlist". Saved playlists: copy a playlist link, then say "save this playlist as gym".
 - **Video:** "pause the video" checks the page's own button first.
 - **Siri hand-off** for smart home, Focus, Bluetooth, brightness and Find My. Unlocking, doors and deleting ask you first.
@@ -134,7 +135,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 ## 6. Privacy and safety
 
 - **Offline by default:** after the first model download, the AI runs through Ollama on your own Mac. Live facts are looked up in *your* browser. Siri hand-offs go to Apple, as Siri always does. The exceptions are the check for a new version on GitHub (at startup and daily), feedback you choose to send, and an AI server you choose to add. With an online one, requests, chat history and app names are sent; screen contents (including calendar, reminder, mail and file answers) and memories only if you allow each.
-- **Nothing stored without asking:** conversations stay in memory until you quit or clear them. Screenshots are never saved. Memory is written only when you say "remember".
+- **Nothing stored without asking:** conversations stay in memory until you quit or clear them. Pictures the AI looks at are never saved; a screenshot is saved only when you ask for one. Memory is written only when you say "remember".
 - **Always asks first:** sending messages or email, deleting, quitting apps, buying or paying, anything in System Settings or password managers, typing in terminals, and pressing Return or several lines in chat apps.
 - **Refuses:** password fields, macOS permission and login prompts, controlling Capsay itself, and non-web links.
 - **Instructions on a page are ignored:** text Capsay reads from a page can't trigger actions.
@@ -240,7 +241,7 @@ Capsay is a voice layer for the whole Mac, with four parts:
 | 2.3.1 | "Close the Canvas logout tab" and "switch to the syllabus" use the real open tabs; "go back to Messages" opens it instead of quitting it |
 | 2.3.2 | A question is answered, not acted on: "what clothes should I wear?" no longer turns on Dark mode |
 | 2.3.3 | Plain questions go to the answering model, which sees what was just looked up: "what should I wear?" after the weather uses that weather |
-| 2.3.4 | After "text Ethan" with no message, the next thing you say (within a minute) becomes the message, confirmed before sending |
+| 2.3.4 | After "text Jordan" with no message, the next thing you say (within a minute) becomes the message, confirmed before sending |
 | Windows 2.1.0 | Side-column chat bubbles, own task cursor, softer glow, no self-clicks, Check for updates |
 | 2.4.0 | **Check for Updates** in the menu: downloads the new version from GitHub and restarts, only when asked |
 | 2.4.1 | No pile of new tabs: "go to YouTube" switches to the YouTube tab you have, and searching a site you're on uses the same tab |
@@ -298,3 +299,4 @@ Versioning rule: new feature +0.1.0, bug fix +0.0.1, big overhaul +1.0.0.
 | **6.1.1** | Windows and Linux: Performance's answers are closer to the Mac's. "Read this to me" looks at the screen, "open my downloads folder" opens the folder, and questions counted from today's date are looked up. |
 | **6.2.0** | The screen-task fixes made for Performance now help Speed too: it starts in the app you named, finishes both parts of a request, types whole sums and presses Return to search. Capsay always asks before pressing Get or Install in an app store. New beta: talk during tasks to change the job or line up the next one, with the volume lowered while you speak. |
 | **6.3.0** | Windows and Linux: an Install Ollama button when the AI chat needs it. On Windows, Capsay downloads Ollama's own installer, checks its checksum and signature, and opens it. On Linux, the button opens Ollama's page with the install command. The Mac download already includes Ollama. |
+| **6.4.0** | Tap Caps Lock twice for hands-free dictation: just talk, and each sentence is typed where the cursor is, with no AI chat and no commands. Tap it twice again to stop; it also stops after 2 quiet minutes. Jobs on screen can graph formulas and their derivatives in Desmos and take a screenshot when asked (Mac: saved to the Desktop, and it can be texted to a person you name, always asking first; Windows and Linux: saved in Pictures, under Screenshots). A job no longer stops because a website was mistaken for an app. Follow-ups work after any request: "make it 10", "no, Kendrick" or "what about New York" is understood as the whole request it stands for, and a changed timer, reminder or event replaces the old one. The last graph can be changed the same way ("make it radius 4", "move it up 3"). Holding the talk key during a job now changes the job itself, keeping the finished steps that still apply. While hands-free listens through the speakers, the music app is turned down (Mac: Spotify and Apple Music), and it goes back up afterwards. |

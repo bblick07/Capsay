@@ -21,6 +21,13 @@ enum TextMessage {
         return !wanted.isEmpty && plain(field) == wanted
     }
 
+    /// Whether the compose field holds one picture and exactly these words. An attachment reads as U+FFFC.
+    static func holdsPicture(_ field: String?, _ text: String) -> Bool {
+        guard let field, field.filter({ $0 == "\u{FFFC}" }).count == 1 else { return false }
+        let words = field.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? words.isEmpty : matches(words, text)
+    }
+
     /// Last four digits, enough to tell numbers apart on screen.
     static func tail(_ number: String) -> String { "ending in " + number.filter(\.isNumber).suffix(4) }
 }

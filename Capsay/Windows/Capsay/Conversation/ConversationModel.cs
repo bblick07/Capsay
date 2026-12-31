@@ -243,7 +243,7 @@ sealed class ConversationModel
     /// Hands-free: someone started talking.
     public void SpeechBegan()
     {
-        if (settings.TalkDuringTasks && HandsFree) VolumeDip.Down();
+        if (HandsFree && (settings.TalkDuringTasks || !AudioOutput.IsPrivate)) VolumeDip.Down();
         if (Pending != null) confirmationTimeout?.Cancel();
     }
 
@@ -292,7 +292,8 @@ sealed class ConversationModel
                 && (!HearsTask || text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 3)) { StopTask("Stopped."); return; }
             if (text.Length == 0) { ResumeTask(); return; }
             if (settings.TalkDuringTasks && taskModel is { } model && ActionEngine.Sturdy(model)) { _ = Sort(text, agent, model); return; }
-            Change(text, agent);
+            // Told as one more note, a job whose steps Capsay had already lined up went on as before.
+            if (taskModel is { } own && ActionEngine.Sturdy(own)) _ = Turn(text, agent); else Change(text, agent);
             return;
         }
         if (Pending is { } pending)
@@ -460,12 +461,78 @@ sealed class ConversationModel
         }
     }
 
-    /// Picks what handles this: nothing but code, the action model, or the question model.
+    /// The last thing asked for, in full, and the timer or event it made.
+    (string Text, DateTime At, Made.Item? Made)? lastRequest;
+    /// The full request behind a follow-up, for the models, which read what was said last.
+    string? meant;
+    /// The last reply was talk, not something done or looked up: the model that wrote it reads what comes next itself.
+    bool chatting;
+
+    /// Understood on its own, so it never needs the request before.
+    bool IsComplete(string text) =>
+        PhraseBook.Match(text) != null || PhraseBook.IsEdit(text) || DirectRequest.Parse(text) != null || TaskExtras.IsJob(text)
+        || AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList()) != null
+        || QuickCommand.Parse(text, name => AppFinder.Installed(name) != null || AppFinder.Running(name) != null) != null;
+
     async Task Respond(string heard, CancellationToken token)
     {
+        meant = null;
         var said = Correction.Misheard(heard);
         // A change of mind: act on what it asks for, never on the "no" or "actually" in front.
         var text = Correction.Strip(said) ?? said;
+        // "Actually make it radius 4": about the graph made last, while it is still in front.
+        if (settings.PcControl && Executor.LastFormula is { } formula && GraphChange.MayBe(text, Executor.Shapes.ContainsKey(formula)) && ActionExecutor.OnDesmos()
+            && await ChangeGraph(text, formula, token)) return;
+        var talked = chatting;
+        chatting = false;
+        var replaces = text != said && !FollowUp.Adds(text);
+        // "Make it 10", "what about New York": the whole request those words stand for.
+        if (lastRequest is { } last && !talked && DateTime.Now - last.At < TimeSpan.FromMinutes(15) && !IsComplete(FollowUp.Bare(text)) && FollowUp.MayBe(said)
+            && !CommandRouter.AsksWhatHappened(text))
+        {
+            var model = await Ready(Kind.Act, token);
+            if (ActionEngine.Sturdy(model))
+            {
+                var done = Messages.LastOrDefault(m => m.Role != ChatMessage.Roles.User)?.Text ?? "";
+                var (kind, whole) = await FollowUp.Read(said, last.Text, done, model);
+                token.ThrowIfCancellationRequested();
+                replaces = kind == FollowUp.Kind.Change && !FollowUp.Adds(said);
+                if (kind != FollowUp.Kind.New) { text = whole; meant = whole; }
+            }
+        }
+        var made = Made.Last;
+        try { await Route(text, token); }
+        finally
+        {
+            // The new one is in place: the one it corrects goes. Nothing is removed when nothing took its place.
+            if (replaces && made != null && made == lastRequest?.Made && Made.Last is { } now && now != made && now.Kind == made.Kind) made.Remove();
+            lastRequest = (text, DateTime.Now, Made.Last == made ? null : Made.Last);
+        }
+    }
+
+    /// False when the words turn out to be about something else.
+    async Task<bool> ChangeGraph(string text, string last, CancellationToken token)
+    {
+        var (words, rest) = GraphChange.Split(text);
+        // A formula of its own is a new graph, not a change: "graph y equals 2x".
+        if (SpokenMath.Request(words, true) != null || TaskExtras.IsJob(words) && !GraphChange.RefersBack(words)) return false;
+        var model = await Ready(Kind.Act, token);
+        if (!ActionEngine.Sturdy(model)) return false;
+        if (GraphChange.AnotherLine(words)) { Report("I can only change the last graph I made. Say the new one, and I'll add it."); return true; }
+        SetStatus(new Status.Acting());
+        var (kind, formula, shape) = await GraphChange.Ask(words, last, Executor.Shapes.GetValueOrDefault(last), model);
+        token.ThrowIfCancellationRequested();
+        if (kind == GraphChange.Kind.Other) return false;
+        var done = kind == GraphChange.Kind.Add ? await Executor.Graph(formula, token) : await Executor.ChangeGraph(formula, token);
+        if (shape != null) Executor.Shapes[formula] = shape;
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = done });
+        if (rest != null) await RunTask(rest, token); else if (SpeakReplies) speaker.Add("Done.\n");
+        return true;
+    }
+
+    /// Picks what handles this: nothing but code, the action model, or the question model.
+    async Task Route(string text, CancellationToken token)
+    {
         // "Never mind" asks for nothing; a model would make something of it.
         if (System.Text.RegularExpressions.Regex.IsMatch(PhraseBook.Tidy(text), @"^(?:never ?mind|forget it|nothing)$")) { Say("Okay."); return; }
         if (CommandRouter.AsksWhatHappened(text))
@@ -476,7 +543,16 @@ sealed class ConversationModel
             return;
         }
         // Before the music and Siri-style rules, which also start with "play".
-        if (settings.PcControl && SpokenMath.Request(text, OnDesmos(), lastFormula) is { } formula) { await Graph(formula, token); return; }
+        if (settings.PcControl && SpokenMath.Request(text, ActionExecutor.OnDesmos(), Executor.LastFormula) is { } formula) { await Graph(formula, token); return; }
+        // More than one formula, or something to do afterwards: a job of its own, with a step for each graph.
+        if (settings.PcControl && ActionExecutor.OnDesmos() && Regex.IsMatch(text, @"(?i)^(?:(?:ok|okay|now|please|and)[,]?\s+)*(?:graph|plot)\b"))
+        {
+            if (ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask(text, token); return; }
+            Report("I couldn't turn that into a formula, so I didn't type anything.");
+            return;
+        }
+        // Graph this, then its derivative, then a screenshot: one job from the start, whatever is on the screen now.
+        if (settings.PcControl && TaskExtras.IsJob(text) && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask(text, token); return; }
         if (settings.PcControl && PhraseBook.IsEdit(text) && await EditSelection(text, token)) return;
         if (settings.PcControl && PhraseBook.Match(text) is { } listed) { await Perform([listed], token); return; }
         if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
@@ -498,7 +574,13 @@ sealed class ConversationModel
             await Answer(Kind.Ask, token);
             return;
         }
-        if (CommandRouter.SendsFile(text)) { Report("I can't send screenshots, photos or files."); return; }
+        if (CommandRouter.SendsFile(text))
+        {
+            // Everything up to the sending; the task ends by saying where the screenshot is.
+            if (settings.PcControl && new TaskExtras(text) is { WantsSending: true, MakesFirst: true } && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask(text, token); return; }
+            Report("I can't send screenshots, photos or files.");
+            return;
+        }
         // "Go back to the first app": worked out from what was opened here, not left to the model.
         if (ActionEngine.AppByOrder(text, Messages) is { } byOrder) { await Perform([new PcAction.OpenApp(byOrder)], token); return; }
         // Jobs that take several steps on screen go straight to a task.
@@ -768,6 +850,7 @@ sealed class ConversationModel
         var acting = kind == Kind.Act;
         var model = await Ready(kind, token);
         var history = Messages.ToList();
+        if (meant != null && history.FindLastIndex(m => m.Role == ChatMessage.Roles.User) is >= 0 and var spoken) history[spoken] = new ChatMessage { Role = ChatMessage.Roles.User, Text = meant };
         ChatMessage? bubble = null;
         var whole = "";
         var ui = System.Windows.Application.Current.Dispatcher;
@@ -777,6 +860,7 @@ sealed class ConversationModel
             whole += piece;
             // A command arrives as JSON; keep it off the screen and out of the speaker.
             if (acting && (PcAction.LooksLikeJson(whole) || string.IsNullOrWhiteSpace(whole))) return;
+            chatting = true;
             if (bubble == null)
             {
                 bubble = new ChatMessage { Role = ChatMessage.Roles.Assistant };
@@ -856,31 +940,11 @@ sealed class ConversationModel
             ? QuickCommand.Video($"watch {m.Groups[1].Value} on YouTube") : null;
     }
 
-    string? lastFormula; // what "that" means in the next graph
-
-    static bool OnDesmos() => AppWatcher.ForReading is { IsBrowser: true } last
-        && Native.TitleOf(last.Window).Contains("Desmos | Graphing", StringComparison.OrdinalIgnoreCase);
-
-    /// Types a formula into Desmos by pasting it, so fractions and powers come out as maths.
-    /// On the calculator already, it goes on a new line under the others.
     async Task Graph(string formula, CancellationToken token)
     {
         SetStatus(new Status.Acting());
-        lastFormula = formula;
-        if (OnDesmos() && AppWatcher.ForReading is { } open && Shortcut.Parse(["enter"]) is { } enter)
-        {
-            await Executor.Run(new PcAction.Press(enter), token);
-        }
-        else
-        {
-            await Executor.Run(PcAction.Browsing("https://www.desmos.com/calculator", null, null), token);
-            await ScreenSettle.WaitForDesmos(3500, token); // the calculator loads and puts the cursor on line 1
-        }
-        token.ThrowIfCancellationRequested();
-        await new PasteManager().Paste(formula);
-        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"Graphed {SpokenMath.Readable(formula)} in Desmos" });
+        Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = await Executor.Graph(formula, token) });
         if (SpeakReplies) speaker.Add("Graphed.\n");
-        await Task.Delay(600, token);
     }
 
     async Task Perform(List<PcAction> steps, CancellationToken token)
@@ -1085,6 +1149,7 @@ sealed class ConversationModel
     {
         CancelReply();
         Messages.Clear();
+        lastRequest = null;
         if (Current is not Status.Listening) Current = new Status.Ready();
         Notify();
     }

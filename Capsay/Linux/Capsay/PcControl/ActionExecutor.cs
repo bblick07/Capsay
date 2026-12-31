@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Windows;
 
 namespace Capsay;
 
@@ -36,6 +37,8 @@ sealed class ActionExecutor
             case PcAction.TypeText type:
                 await Approve(action, "", token);
                 await InputInjector.Type(type.Text, token);
+                // Typed into Desmos rather than graphed: still what "its derivative" is about.
+                if (OnDesmos() && SpokenMath.Written(type.Text) is { } typed) LastFormula = typed;
                 return $"Typed \"{Text.Brief(type.Text)}\"";
             case PcAction.Press press:
                 await Approve(action, "", token);
@@ -55,6 +58,112 @@ sealed class ActionExecutor
                 return await SystemControl.Run(system.Command, front, token);
         }
         throw new SayException("I can't do that.");
+    }
+
+    /// The last thing graphed: what "that" means in the next graph.
+    public string? LastFormula;
+
+    public static bool OnDesmos() => AppWatcher.ForReading is { IsBrowser: true } last
+        && Native.TitleOf(last.Window).Contains("Desmos | Graphing", StringComparison.OrdinalIgnoreCase);
+
+    /// The shapes behind the formulas graphed, for changing one later: "make it radius 4".
+    public readonly Dictionary<string, string> Shapes = [];
+    /// The number of the calculator line it went in, and what else that line may still read as: Desmos
+    /// reads a changed line out again only once the cursor has left it.
+    (int Number, string? Was)? lastLine;
+
+    /// Puts the cursor in the last line of the calculator, for after a click or a drag on the graph took it away.
+    static async Task EnterList(CancellationToken token)
+    {
+        if (await Task.Run(UiaScanner.IsInPageField, token)) return;
+        var end = (await Task.Run(UiaScanner.GraphLines, token)).LastOrDefault();
+        if (end.Field == null || !await Arrive(end.Field, token)) throw new SayException("The cursor isn't in Desmos's list. Click a line there and ask again.");
+    }
+
+    /// Puts the cursor in the line Capsay wrote, and in no other: the rest are the person's own.
+    async Task EnterLastLine(CancellationToken token)
+    {
+        var gone = new SayException("I can't find the graph I made any more, so I changed nothing. Say the whole new one and I'll add it.");
+        if (lastLine is not { } mine) throw gone;
+        bool IsIt(string held) => GraphChange.Reads(held, LastFormula ?? "") || mine.Was is { } was && GraphChange.Reads(held, was);
+        if (await Task.Run(UiaScanner.GraphLine, token) is { } at && GraphChange.Line(at) is { } here && here.Number == mine.Number && (here.Held.Length == 0 || IsIt(here.Held))) return;
+        // A line above it may have gone, and its number changed.
+        var lines = (await Task.Run(UiaScanner.GraphLines, token)).Where(l => GraphChange.Line(l.Name) is { } x && IsIt(x.Held)).ToList();
+        if (lines.Count == 0) throw gone;
+        var line = lines.FirstOrDefault(l => GraphChange.Line(l.Name)!.Value.Number == mine.Number);
+        if (!await Arrive(line.Field ?? lines[^1].Field, token)) throw gone;
+    }
+
+    static async Task<bool> Arrive(AutomationElement field, CancellationToken token)
+    {
+        await Task.Run(() => UiaScanner.SetFocus(field), token);
+        for (int i = 0; i < 10; i++)
+        {
+            await Task.Delay(60, token);
+            if (await Task.Run(UiaScanner.IsInPageField, token)) return true;
+        }
+        return false;
+    }
+
+    async Task NoteLine(string? was, CancellationToken token) =>
+        lastLine = await Task.Run(UiaScanner.GraphLine, token) is { } name && GraphChange.Line(name) is { } line ? (line.Number, was) : null;
+
+    /// Writes over the formula Capsay graphed last.
+    public async Task<string> ChangeGraph(string formula, CancellationToken token)
+    {
+        if (!OnDesmos() || Shortcut.Parse(["ctrl", "a"]) is not { } all) throw new SayException("Desmos isn't in front, so I didn't change the graph.");
+        await EnterLastLine(token);
+        InputHold.Check(token);
+        if (!InputInjector.Press(all)) throw new SayException($"I couldn't press {all.Label}.");
+        await Task.Delay(120, token);
+        InputHold.Check(token);
+        var was = LastFormula;
+        await new PasteManager().Paste(formula);
+        LastFormula = formula;
+        await Task.Delay(600, token);
+        await NoteLine(was, token);
+        return $"Changed the graph to {SpokenMath.Readable(formula)}";
+    }
+
+    /// Types a formula into Desmos by pasting it, so fractions and powers come out as maths.
+    /// On the calculator already, it goes on a new line under the others.
+    public async Task<string> Graph(string formula, CancellationToken token)
+    {
+        if (OnDesmos() && Shortcut.Parse(["enter"]) is { } enter)
+        {
+            // Return only starts a new line here, so there is nothing to ask about.
+            await EnterList(token);
+            InputHold.Check(token);
+            if (!InputInjector.Press(enter)) throw new SayException($"I couldn't press {enter.Label}.");
+        }
+        else
+        {
+            await Run(PcAction.Browsing("https://www.desmos.com/calculator", null, null)!, token);
+            await ScreenSettle.WaitForDesmos(3500, token); // the calculator loads and puts the cursor on line 1
+        }
+        token.ThrowIfCancellationRequested();
+        InputHold.Check(token);
+        await new PasteManager().Paste(formula);
+        LastFormula = formula;
+        await Task.Delay(600, token);
+        await NoteLine(null, token);
+        return $"Graphed {SpokenMath.Readable(formula)} in Desmos";
+    }
+
+    /// Saved in Pictures, under Screenshots, where the system puts its own.
+    public async Task<string> Screenshot(Rect? area, CancellationToken token)
+    {
+        await Task.Delay(400, token); // let a page finish drawing
+        var picture = await Task.Run(() => Convert.FromBase64String(ScreenGrab.Jpeg(area, null, int.MaxValue)), token);
+        try
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+            Directory.CreateDirectory(folder);
+            await using var file = new FileStream(Path.Combine(folder, $"Screenshot {DateTime.Now:yyyy-MM-dd HH.mm.ss}.jpg"), FileMode.CreateNew);
+            await file.WriteAsync(picture, token);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new SayException("I took the screenshot but couldn't save it to Pictures."); }
+        return "Took a screenshot and saved it in Pictures, under Screenshots";
     }
 
     // Apps and pages
@@ -86,7 +195,7 @@ sealed class ActionExecutor
         {
             // "Open YouTube": the model sometimes takes a site for an app.
             if (Sites.TryGetValue(Text.Key(name), out var site)) return await Browse(new Uri(site), name, token);
-            throw new SayException($"I couldn't find an app called {name}.");
+            throw new NoAppException(name);
         }
         var before = Native.GetForegroundWindow();
         AppFinder.Launch(app);
@@ -435,6 +544,12 @@ sealed class ActionExecutor
         }
         finally { SetPanelClickThrough(false); }
     }
+}
+
+/// No installed app has that name.
+sealed class NoAppException(string name) : SayException($"I couldn't find an app called {name}.")
+{
+    public string Name { get; } = name;
 }
 
 /// A control named in a step isn't on screen (often it hasn't loaded yet).

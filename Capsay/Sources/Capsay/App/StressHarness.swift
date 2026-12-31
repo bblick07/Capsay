@@ -75,6 +75,8 @@ enum StressHarness {
             switch o["error"] as? String {
             case "notFound": throw ActionExecutor.Failure.notFound(message, "the app")
             case "covered": throw ActionExecutor.Failure.covered
+            case "noApp": throw ActionExecutor.Failure.noApp(message)
+            case "refused": throw ActionExecutor.Failure.refused(message)
             case "moved": throw ActionExecutor.Failure.moved
             case "cancelled": throw ActionExecutor.Failure.cancelled
             default: throw MacAction.Failure.invalid(message)
@@ -88,14 +90,32 @@ enum StressHarness {
         ScreenSettle.disabled = true
         do {
             let model = try await model(name)
-            let agent = TaskAgent(executor: ActionExecutor(), model: model, sees: ProcessInfo.processInfo.environment["CAPSAY_SEES"] != nil)
+            let executor = ActionExecutor()
+            let agent = TaskAgent(executor: executor, model: model, sees: ProcessInfo.processInfo.environment["CAPSAY_SEES"] != nil)
             let world = PipeWorld()
             agent.world = world
+            let env = ProcessInfo.processInfo.environment
+            executor.lastFormula = env["CAPSAY_LAST"].flatMap { SpokenMath.written($0) }
+            agent.earlier = env["CAPSAY_EARLIER"].map { [$0] } ?? []
+            // CAPSAY_TURN="2|send it to Jake instead": said once two steps are done, and taken as the panel takes it.
+            var now = goal
+            if let said = env["CAPSAY_TURN"]?.split(separator: "|", maxSplits: 1).map(String.init), said.count == 2, let at = Int(said[0]) {
+                var count = 0
+                agent.onDone = { _, _ in
+                    count += 1
+                    guard count == at else { return }
+                    agent.pause()
+                    Task { @MainActor in
+                        if let new = try? await TaskWords.rewrite(goal, with: said[1], model: model) { now = new; agent.turn(to: new, words: said[1]) } else { agent.steer(said[1]) }
+                        agent.resume()
+                    }
+                }
+            }
             let start = Date()
             let summary: String
             do { summary = try await agent.run(goal) } catch { summary = "ERROR: \(error.localizedDescription)" }
             emit(["result": summary, "seconds": Date().timeIntervalSince(start), "modelCalls": agent.modelCalls,
-                  "modelSeconds": agent.modelSeconds, "steps": agent.log, "footprintMB": footprintMB(), "timings": agent.timings])
+                  "modelSeconds": agent.modelSeconds, "goal": now, "steps": agent.log, "parts": agent.parts, "footprintMB": footprintMB(), "timings": agent.timings])
         } catch { emit(["result": "ERROR: \(error.localizedDescription)"]) }
         exit(0)
     }

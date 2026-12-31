@@ -15,16 +15,50 @@ enum SpokenMath {
         let named = text.range(of: #"(?i)\bdesmos\b"#, options: .regularExpression) != nil
         text = text.replacingOccurrences(of: #"(?i)\s+(?:in|on|using|into|to)\s+desmos$"#, with: "", options: .regularExpression)
         let verbs = named || onDesmos ? "graph|plot|type(?: in)?|enter|put(?: in)?|add" : "graph|plot"
-        guard let lead = text.range(of: "(?i)^(?:\(verbs))\\s+", options: .regularExpression) else { return nil }
+        guard let lead = text.range(of: "(?i)^(?:\(verbs))[,:]?\\s+", options: .regularExpression) else { return nil }
         let formula = String(text[lead.upperBound...])
             .replacingOccurrences(of: #"(?i)^(?:(?:the|a|an)\s+)?(?:(?:function|equation|graph|line|curve)\s+(?:of\s+)?)?"#, with: "", options: .regularExpression)
+        if last != nil, formula.range(of: #"(?i)^(?:(?:its|the|it's|that's)\s+)?derivative$"#, options: .regularExpression) != nil { return latex("derivative of that", last: last) }
         return latex(formula, last: last)
+    }
+
+    /// A formula as the model writes it: "y = x^2 + 3x + 6", "derivative of y = x^2", "f(x) = sin(x)", or LaTeX.
+    static func written(_ formula: String, last: String? = nil) -> String? {
+        var s = formula.trimmingCharacters(in: CharacterSet(charactersIn: " $.\n")).replacingOccurrences(of: "**", with: "^")
+        for (pattern, with) in [(#"\\left|\\right|\\[,;! ]"#, ""), (#"\\cdot|\\times"#, "*"), (#"\\(sin|cos|tan|ln|log|sqrt|pi)\b"#, " $1 "),
+                                (#"(?i)\\frac\s*\{\s*d\s*\}\s*\{\s*dx\s*\}|\bd\s*/\s*dx\b"#, "derivative of "), (#"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}"#, "(($1)/($2))"),
+                                (#"\^\s*\{\s*(-?\w+)\s*\}"#, "^$1"), (#"[{\[]"#, "("), (#"[}\]]"#, ")"),
+                                (#"(?i)^\s*(?:[fgh]\s*['’]?\s*\(\s*x\s*\)|y\s*['’])\s*="#, "y="),
+                                (#"(?i)(derivative of\s*\(?\s*)(?:y|[fgh]\s*\(\s*x\s*\))\s*="#, "$1")] {
+            s = s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+        }
+        return latex(s, last: last)
+    }
+
+    /// LaTeX as the model writes formulas: x^{2} is x^2.
+    static func plain(_ latex: String) -> String {
+        var s = latex
+        for (from, to) in [("\\left|", "abs("), ("\\right|", ")"), ("\\left", ""), ("\\right", ""), ("\\cdot ", "*"), ("\\pi ", "pi"), ("\\theta ", "theta"), ("\\le ", "<="), ("\\ge ", ">=")] { s = s.replacingOccurrences(of: from, with: to) }
+        while let r = s.range(of: #"\\frac\{([^{}]*)\}\{([^{}]*)\}|\^\{([^{}]*)\}|\\sqrt\{([^{}]*)\}"#, options: .regularExpression) {
+            let p = s[r].split(whereSeparator: { "{}".contains($0) }).map(String.init)
+            let new = s[r].hasPrefix("\\frac") ? "(\(p[1]))/(\(p[2]))" : s[r].hasPrefix("^") ? (p[1].count == 1 ? "^" + p[1] : "^(\(p[1]))") : "sqrt(\(p[1]))"
+            s.replaceSubrange(r, with: new)
+        }
+        return s.replacingOccurrences(of: "\\", with: "")
+    }
+
+    /// The numbers in a formula, or in a sentence with one: "3x squared" has 3 and 2.
+    static func numbers(_ text: String) -> Set<String> {
+        var s = " " + text.lowercased() + " "
+        for (pattern, symbol) in words { s = s.replacingOccurrences(of: pattern, with: symbol, options: .regularExpression) }
+        guard let regex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#) else { return [] }
+        return Set(regex.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } })
     }
 
     /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
     static func readable(_ latex: String) -> String {
         var s = latex.replacingOccurrences(of: #"\\int_\{(\d)\}\^\{x\}(.*)dt"#, with: "∫$2 dt from $1 to x", options: .regularExpression)
-        for (from, to) in [("\\left", ""), ("\\right", ""), ("\\cdot ", "·"), ("\\pi ", "π"), ("\\frac{d}{dx}", "d/dx ")] { s = s.replacingOccurrences(of: from, with: to) }
+        for (from, to) in [("\\left", ""), ("\\right", ""), ("\\cdot ", "·"), ("\\pi ", "π"), ("\\theta ", "θ"), ("\\le ", "≤"), ("\\ge ", "≥"), ("\\frac{d}{dx}", "d/dx ")] { s = s.replacingOccurrences(of: from, with: to) }
         s = s.replacingOccurrences(of: #"\\(sin|cos|tan|ln|log)"#, with: "$1", options: .regularExpression)
         func group(_ part: String) -> String { part.range(of: #"^[\p{L}\p{N}.√]+$"#, options: .regularExpression) != nil ? part : "(\(part))" }
         let raised: [Character: Character] = ["0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻"]
@@ -45,6 +79,7 @@ enum SpokenMath {
     /// `last` is what "that" or "it" stands for: the formula graphed before.
     static func latex(_ spoken: String, last: String? = nil) -> String? {
         var s = " " + spoken.lowercased().replacingOccurrences(of: "’", with: "'") + " "
+        s = s.replacingOccurrences(of: #"\|([^|]+)\|"#, with: " abs ($1) ", options: .regularExpression)
         for (pattern, symbol) in words { s = s.replacingOccurrences(of: pattern, with: symbol, options: .regularExpression) }
         let earlier = last.map { $0.replacingOccurrences(of: #"^y="#, with: "", options: .regularExpression) }
         if earlier != nil {
@@ -58,6 +93,8 @@ enum SpokenMath {
     }
 
     private static let words: [(String, String)] = [
+        (#"\b(?:is )?(?:greater|more) than or equal(?:s)?(?: to)?\b|\bis at least\b|>=|≥|\\geq?\b"#, " ≥ "), (#"\b(?:is )?less than or equal(?:s)?(?: to)?\b|\bis at most\b|<=|≤|\\leq?\b"#, " ≤ "),
+        (#"\bis (?:greater|more) than\b"#, " > "), (#"\bis less than\b"#, " < "), (#"\\?\btheta\b|θ"#, " θ "),
         (#"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative|integral|antiderivative|original|first)"#, ""), // "y equals the square root of x"
         (#"\b(?:raised )?to the power(?: of)?\b"#, " ^ "), (#"\b(?:raised )?to the\b"#, " ^ "), (#"\bpower\b"#, " "),
         (#"\bsquare root(?: of)?\b"#, " sqrt "), (#"√"#, " sqrt "), (#"\bdivided by\b|\bover\b|÷"#, " / "),
@@ -85,7 +122,7 @@ enum SpokenMath {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text) else { continue }
                 let token = String(text[range])
-                if token.first!.isNumber || "-+*/^=()§¶".contains(token) || Self.functions.contains(token) || token == "pi" { tokens.append(token) }
+                if token.first!.isNumber || "-+*/^=()§¶<>≤≥θ".contains(token) || Self.functions.contains(token) || token == "pi" { tokens.append(token) }
                 // "xy" is x times y; any other word means this isn't a formula.
                 else if token.allSatisfy(Self.letters.contains), token.count == 1 || token.allSatisfy({ $0 == "x" || $0 == "y" }) { tokens += token.map(String.init) }
                 else { return nil }
@@ -118,9 +155,9 @@ enum SpokenMath {
 
         mutating func equation() -> String? {
             guard let left = expression() else { return nil }
-            guard take("=") else { return left }
+            guard let sign = [("=", "="), ("<", "<"), (">", ">"), ("≤", "\\le "), ("≥", "\\ge ")].first(where: { take($0.0) })?.1 else { return left }
             guard let right = expression() else { return nil }
-            return left + "=" + right
+            return left + sign + right
         }
 
         private mutating func expression() -> String? {
@@ -146,7 +183,7 @@ enum SpokenMath {
                     i += 1
                     guard let f = factor() else { return nil }
                     out += "\\cdot " + f
-                } else if t == "(" || t == "§" || t == "¶" || t == "pi" || Self.functions.contains(t) || t.first!.isLetter {
+                } else if t == "(" || t == "θ" || t == "§" || t == "¶" || t == "pi" || Self.functions.contains(t) || t.first!.isLetter {
                     guard let f = factor() else { return nil }
                     out += f
                 } else {
@@ -171,6 +208,7 @@ enum SpokenMath {
             i += 1
             if t.first!.isNumber { return t }
             if t == "pi" { return "\\pi " }
+            if t == "θ" { return "\\theta " }
             if t == "§" { return earlier.map { "\\left(\($0)\\right)" } }
             if t == "¶" { return earlier.map { "\\left(\(Self.original($0))\\right)" } }
             if t == "(" {
@@ -193,5 +231,88 @@ enum SpokenMath {
             }
             return t.first!.isLetter ? t : nil
         }
+    }
+}
+
+/// A shape the model named and placed, as the equation for it. Writing the equation itself, the model
+/// dropped a square and drew a parabola for a circle.
+enum GraphShape {
+    static func equation(_ item: [String: Any]) -> String? {
+        func n(_ value: Any?) -> Double? { ((value as? NSNumber)?.doubleValue).flatMap { $0.isFinite && abs($0) < 1e9 ? $0 : nil } }
+        func point(_ value: Any?) -> (Double, Double)? {
+            guard let list = value as? [Any], list.count == 2, let x = n(list[0]), let y = n(list[1]) else { return nil }
+            return (x, y)
+        }
+        func text(_ v: Double) -> String {
+            let r = (v * 1e6).rounded() / 1e6
+            return r == r.rounded() ? String(Int(r)) : String(r)
+        }
+        func from(_ letter: String, _ v: Double) -> String { v == 0 ? letter : "(\(letter)\(v < 0 ? "+" : "-")\(text(abs(v))))" }
+        func plus(_ v: Double) -> String { v == 0 ? "" : (v < 0 ? "-" : "+") + text(abs(v)) }
+        func line(_ m: Double, _ p: (Double, Double)) -> String {
+            let b = p.1 - m * p.0
+            return m == 0 ? "y=\(text(b))" : "y=\(m == 1 ? "" : m == -1 ? "-" : text(m))x\(plus(b))"
+        }
+        switch item["a"] as? String {
+        case "circle":
+            guard let (x, y) = point(item["at"]), let r = n(item["radius"]), r > 0 else { return nil }
+            return "\(from("x", x))^2+\(from("y", y))^2=\(text(r * r))"
+        case "ellipse":
+            guard let (x, y) = point(item["at"]), let w = n(item["width"]), let h = n(item["height"]), w > 0, h > 0 else { return nil }
+            return "\(from("x", x))^2/\(text(w * w / 4))+\(from("y", y))^2/\(text(h * h / 4))=1"
+        case "parabola":
+            guard let (x, y) = point(item["at"]) else { return nil }
+            switch item["opens"] as? String {
+            case "up": return "y=\(from("x", x))^2\(plus(y))"
+            case "down": return "y=-\(from("x", x))^2\(plus(y))"
+            case "right": return "x=\(from("y", y))^2\(plus(x))"
+            case "left": return "x=-\(from("y", y))^2\(plus(x))"
+            default: return nil
+            }
+        case "line":
+            if let p = point(item["point"]), let m = n(item["slope"]) { return line(m, p) }
+            guard let ends = item["points"] as? [Any], ends.count == 2, let a = point(ends[0]), let b = point(ends[1]), a != b else { return nil }
+            return a.0 == b.0 ? "x=\(text(a.0))" : line((b.1 - a.1) / (b.0 - a.0), a)
+        case "vertical line": return n(item["x"]).map { "x=\(text($0))" }
+        case "horizontal line": return n(item["y"]).map { "y=\(text($0))" }
+        case "heart": return "(x^2+y^2-1)^3=x^2*y^3"
+        default: return item["formula"] as? String
+        }
+    }
+
+    /// The shape as the model is shown it.
+    static func json(_ item: [String: Any]) -> String? { (try? JSONSerialization.data(withJSONObject: item, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } }
+
+    /// How each is written, for the model. The keys are in alphabetical order, as the format is sent, so that
+    /// the shape is named before its numbers.
+    static let lines = """
+    {"a":"circle","at":[X,Y],"radius":R}  at is its center; the radius is half of what it measures across
+    {"a":"ellipse","at":[X,Y],"height":H,"width":W}  its full height and width
+    {"a":"parabola","at":[X,Y],"opens":"up"}  at is its vertex; opens up, down, right or left. A sideways one opens right
+    {"a":"line","points":[[X1,Y1],[X2,Y2]]}  through two points
+    {"a":"line","point":[X,Y],"slope":M}  a y intercept is the point [0,Y]
+    {"a":"vertical line","x":X}
+    {"a":"horizontal line","y":Y}
+    {"a":"heart"}
+    {"formula":"y=..."}  anything else, or when the user gave the equation
+    """
+
+    static var format: [String: Any] {
+        let number: [String: Any] = ["type": "number"]
+        let point: [String: Any] = ["type": "array", "items": number, "minItems": 2, "maxItems": 2]
+        func shape(_ name: String, _ fields: [String: Any]) -> [String: Any] {
+            ["type": "object", "properties": fields.merging(["a": ["type": "string", "enum": [name]]]) { $1 }, "required": ["a"] + fields.keys.sorted()]
+        }
+        return ["anyOf": [
+            shape("circle", ["at": point, "radius": number]),
+            shape("ellipse", ["at": point, "width": number, "height": number]),
+            shape("parabola", ["at": point, "opens": ["type": "string", "enum": ["up", "down", "left", "right"]]]),
+            shape("line", ["points": ["type": "array", "items": point, "minItems": 2, "maxItems": 2]]),
+            shape("line", ["point": point, "slope": number]),
+            shape("vertical line", ["x": number]),
+            shape("horizontal line", ["y": number]),
+            shape("heart", [:]),
+            ["type": "object", "properties": ["formula": ["type": "string"]], "required": ["formula"]],
+        ]]
     }
 }

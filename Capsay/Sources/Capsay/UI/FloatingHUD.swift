@@ -60,12 +60,25 @@ final class FloatingHUD {
     }
 
     func showNotice(_ text: String) {
+        if staysListening, meter != nil { return brief(text) }
         stopMeter()
         model.phase = .notice(text)
         present()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
             if !Task.isCancelled { hide() }
+        }
+    }
+
+    /// Hands-free dictation is on: a notice gives way to the waveform again, so an open microphone always shows.
+    var staysListening = false
+
+    private func brief(_ text: String) {
+        model.phase = .notice(text)
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            if !Task.isCancelled, meter != nil { model.phase = .listening }
         }
     }
 

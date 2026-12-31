@@ -24,6 +24,7 @@ sealed class TourWindow : Window
         buttons.Children.Add(Theme.Button("Skip Tour", Close));
         buttons.Children.Add(back);
         buttons.Children.Add(next);
+        back.Margin = next.Margin = new Thickness(8, 0, 0, 0);
         var page = new DockPanel { Margin = new Thickness(24) };
         DockPanel.SetDock(buttons, Dock.Bottom);
         page.Children.Add(buttons);
@@ -49,7 +50,9 @@ sealed class TourWindow : Window
             box.Loaded += (_, _) => box.Focus();
         }
         back.IsEnabled = index > 0;
-        next.Content = index == TourSteps.All.Length - 1 ? "Finish" : "Next";
+        back.Opacity = index > 0 ? 1 : 0.4;
+        // The label inside, not Content: that is the whole button, background and all.
+        ((TextBlock)((Border)next.Content).Child).Text = index == TourSteps.All.Length - 1 ? "Finish" : "Next";
     }
 
     void Add(string text, double size, System.Windows.Media.Color color) =>

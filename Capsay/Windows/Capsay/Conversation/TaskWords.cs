@@ -41,6 +41,9 @@ static class TaskWords
         {
             var reply = JsonNode.Parse(await OllamaClient.Post("api/chat", body, TimeSpan.FromSeconds(20)));
             var text = (reply?["message"]?["content"]?.GetValue<string>() ?? "").Trim().Trim('"', '“', '”');
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)^(?:new )?task:\s*", "");
+            // "... and don't send it to anyone": what isn't wanted is left out, not kept as a step.
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)[,;]?\s+(?:(?:and|then|but)\s+)*(?:don't|don’t|do not)\s+(?:send|text|share|message)\b[^,;.]*", "");
             return text.Length == 0 || text.Contains('\n') || text.Length > goal.Length + words.Length + 40 ? null : text;
         }
         catch { return null; }

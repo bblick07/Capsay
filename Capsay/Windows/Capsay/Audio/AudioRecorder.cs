@@ -149,6 +149,9 @@ sealed class AudioRecorder
     /// The recording so far, without stopping.
     public float[] Snapshot() { lock (gate) return samples.ToArray(); }
 
+    /// Takes what has been captured and carries on recording, so nothing said meanwhile is lost.
+    public float[] Take() { lock (gate) { var all = samples.ToArray(); samples.Clear(); return all; } }
+
     /// Drops all but the last few seconds, so a long wait for speech holds little audio.
     public void KeepLast(double seconds)
     {

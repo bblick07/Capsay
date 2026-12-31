@@ -88,7 +88,8 @@ sealed class DirectControls
             case DirectRequest.AddEvent e:
                 if (!await Confirm($"Add \"{e.Title}\" to your Outlook calendar?\n{When.Stamp(e.When)}, {When.Spoken(e.Minutes * 60)}", new(["add", "create"], e.Title)))
                     throw new SayException("Not added.");
-                await Task.Run(() => Outlook.AddEvent(e.Title, e.When.Date, e.Minutes), token);
+                var added = await Task.Run(() => Outlook.AddEvent(e.Title, e.When.Date, e.Minutes), token);
+                Made.Last = new(Made.Kind.Event, () => _ = Task.Run(() => { try { Outlook.Remove(added); } catch { } }));
                 return new Reply($"Added {e.Title}, {When.Stamp(e.When)}");
 
             case DirectRequest.FindFile f:
@@ -278,7 +279,8 @@ static class Outlook
 {
     static SayException None => new("Calendar, mail and contacts aren't available on Linux yet.");
     public static string Agenda(DirectRequest.Span span) => throw None;
-    public static void AddEvent(string title, DateTime start, int minutes) => throw None;
+    public static string AddEvent(string title, DateTime start, int minutes) => throw None;
+    public static void Remove(string id) => throw None;
     public static string Unread(string? from) => throw None;
     public static (string name, string number) FindNumber(string spoken) => throw None;
 }
@@ -335,7 +337,9 @@ static class Outlook
         }
     }
 
-    public static void AddEvent(string title, DateTime start, int minutes)
+    public static void Remove(string id) => App().GetNamespace("MAPI").GetItemFromID(id).Delete();
+
+    public static string AddEvent(string title, DateTime start, int minutes)
     {
         dynamic item = App().CreateItem(1); // olAppointmentItem
         item.Subject = title;
@@ -344,6 +348,7 @@ static class Outlook
         item.ReminderSet = true;
         item.ReminderMinutesBeforeStart = 10;
         item.Save();
+        return (string)item.EntryID;
     }
 
     public static string Unread(string? from)

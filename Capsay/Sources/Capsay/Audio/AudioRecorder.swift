@@ -66,6 +66,18 @@ final class AudioRecorder: @unchecked Sendable { // mutable state lives on `queu
         }
     }
 
+    /// Takes what has been captured and carries on recording, so nothing said meanwhile is lost.
+    func take() async -> [Float] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                var samples = self.earlier
+                self.earlier = []
+                if let capture = self.capture, let format = self.format { samples += Self.resample(capture.takeAll(), from: format.sampleRate) }
+                continuation.resume(returning: samples)
+            }
+        }
+    }
+
     /// Loudness since the last call; nil until the microphone has delivered audio.
     func takeLoudness() -> Double? { capture?.takeRMS() }
 
@@ -217,6 +229,12 @@ private final class CaptureBuffer: @unchecked Sendable {
             guard count > n else { return }
             storage.update(from: storage + (count - n), count: n) // forward copy; the regions may overlap
             count = n
+        }
+    }
+    func takeAll() -> [Float] {
+        lock.withLock {
+            defer { count = 0 }
+            return Array(UnsafeBufferPointer(start: storage, count: count))
         }
     }
     func drain() -> [Float] { lock.withLock { Array(UnsafeBufferPointer(start: storage, count: count)) } }

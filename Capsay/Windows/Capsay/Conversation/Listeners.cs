@@ -23,6 +23,8 @@ sealed class HandsFreeLoop
     double? roomFloor;
 
     public bool IsOn => timer != null;
+    /// Someone is in the middle of saying something.
+    public bool IsHearing => IsOn && IsRecording() && endpointer.Current == SpeechEndpointer.State.Speaking;
 
     public void Start()
     {

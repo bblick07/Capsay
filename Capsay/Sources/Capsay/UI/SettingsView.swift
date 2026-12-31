@@ -50,7 +50,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var generalSections: some View {
         Section("Permissions") {
-            permissionRow("Microphone", "Records only while \(TalkKey.name) is held.",
+            permissionRow("Microphone", "Records while \(TalkKey.name) is held, or while a hands-free mode is on.",
                           granted: permissions.microphoneGranted, action: permissions.requestMicrophone)
             permissionRow("Accessibility", "Detects \(TalkKey.name) and pastes the text.",
                           granted: permissions.accessibility, action: permissions.requestAccessibility)

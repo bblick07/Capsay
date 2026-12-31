@@ -166,6 +166,9 @@ sealed class AudioRecorder
 
     public float[] Snapshot() { lock (gate) return samples.ToArray(); }
 
+    /// Takes what has been captured and carries on recording, so nothing said meanwhile is lost.
+    public float[] Take() { lock (gate) { var all = samples.ToArray(); samples.Clear(); return all; } }
+
     public void KeepLast(double seconds)
     {
         lock (gate)

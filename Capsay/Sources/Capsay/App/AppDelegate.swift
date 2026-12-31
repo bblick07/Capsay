@@ -64,6 +64,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         trim: { [weak self] in self?.recorder.keepLast(seconds: 1.2) },
         loudness: { [weak self] in self?.handsFreeLoudness() },
         idle: { [weak self] in self?.handsFreeWentQuiet() }))
+    /// Hands-free dictation: types what is said, sentence after sentence. The microphone stays open while one
+    /// is being typed, so talking straight on loses nothing. No AI chat, no commands.
+    private lazy var dictation = HandsFreeLoop(actions: .init(
+        canListen: { [weak self] in self?.dictating == true && self?.phase == .recording },
+        isSpeaking: { false },
+        isAnswering: { false },
+        isRecording: { [weak self] in self?.dictationTurn == true },
+        begin: { [weak self] in self?.dictationTurn = true },
+        finish: { [weak self] in self?.typeWhatWasSaid() },
+        abandon: { [weak self] in self?.dictationTurn = false },
+        speechBegan: {},
+        trim: { [weak self] in self?.recorder.keepLast(seconds: 1.2) },
+        loudness: { [weak self] in self?.recorder.takeLoudness() },
+        idle: { [weak self] in self?.stopDictating("Hands-free dictation off: nothing heard for 2 minutes") }))
+    private var dictating = false, dictationTurn = false
+    /// Sentences are typed one after another, in the order they were said.
+    private var typing: Task<Void, Never>?
     private var pressedAt = ContinuousClock.now
     private var session = 0
     private var readyUntil: Task<Void, Never>?
@@ -105,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         installSignalHandlers()
         AppWatcher.start()
+        MusicDip.up() // left low by a crash
         // A new talk key: give the old one back and take the new one.
         Settings.shared.$talkKey.dropFirst().removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -128,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keys.onToggleConversation = { [weak self] in self?.toggleConversation() }
         keys.onCancel = { [weak self] in self?.cancelDictation() }
         keys.onToggleHandsFree = { [weak self] in self?.toggleHandsFree() }
+        keys.onDoubleTap = { [weak self] in self?.doubleTalkKey() }
         keys.onDoubleCommand = { [weak self] in self?.doubleCommand() }
         keys.onEscape = { [weak self] in self?.exitConversation() }
         keys.onConfirm = { [weak self] in
@@ -139,11 +158,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         conversation.level = { [weak recorder] in recorder?.level ?? 0 }
         recorder.onInterruption = { [weak self] in
             guard let self else { return }
-            if self.autoRecording { self.stopHandsFree(notice: "The microphone was disconnected") } else { self.endDictation() }
+            if self.dictating { self.stopDictating("The microphone was disconnected") }
+            else if self.autoRecording { self.stopHandsFree(notice: "The microphone was disconnected") } else { self.endDictation() }
         }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.stopHandsFree(notice: nil) } // never listen to an unattended Mac
+                MainActor.assumeIsolated { self?.stopHandsFree(notice: nil); self?.stopDictating(nil) } // never listen to an unattended Mac
             }
         }
 
@@ -195,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         interrupter.stop()
         conversation.close()
         VolumeDip.up()
+        MusicDip.upNow()
         keys.stop() // gives Caps Lock back
         // Leaving the usual way frees the graphics memory while the cleanup model still uses it, and
         // llama.cpp then crashes on the way out. macOS takes all of it back anyway.
@@ -279,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Dictation
 
     private func beginDictation() {
+        if dictating { return } // already listening: what is said while the key is held is typed anyway
         wake.yield()
         if autoRecording {
             // Holding the key during hands-free: this turn now ends on release instead of on a pause.
@@ -327,7 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A quick tap had already switched Caps Lock; switch it back.
         if let at = tapToggledAt, ContinuousClock.now - at < .seconds(0.5) { CapsLockState.toggle() }
         tapToggledAt = nil
-        guard phase == .recording else { return }
+        guard phase == .recording, !dictating else { return }
         session += 1
         VolumeDip.up()
         autoRecording = false
@@ -340,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func endDictation() {
-        guard phase == .recording else { return }
+        guard phase == .recording, !dictating else { return }
         phase = .processing
         VolumeDip.up()
         holdLimit?.cancel()
@@ -390,11 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let text = await spaced(saved ?? result.text, before: before)
                 guard session == current else { return }
                 paster.paste(text)
-                if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
-                    let mark = keys.markPaste(in: pid)
-                    if text.last?.isWhitespace == false { keys.notePasted(in: pid) }
-                    self.pasted = (pid, text.count, text.last?.isWhitespace == false ? keys.pasteMark : mark)
-                }
+                notePasted(text)
                 let total = (ContinuousClock.now - released).milliseconds
                 let seconds = Double(samples.count) / AudioRecorder.sampleRate
                 state.lastTiming = String(
@@ -410,6 +428,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Hands-free dictation
+
+    /// The talk key tapped twice: hands-free dictation on or off. In the AI panel the key is for talking to it.
+    private func doubleTalkKey() {
+        // The first tap switched Caps Lock; switch it back.
+        if let at = tapToggledAt, ContinuousClock.now - at < .seconds(1) { CapsLockState.toggle() }
+        tapToggledAt = nil
+        if dictating { return stopDictating("Hands-free dictation off") }
+        guard !conversation.isOpen else { return }
+        if phase == .recording { cancelDictation() } // what the second tap began
+        Task {
+            // Its microphone has to be closed first, and a dictation still being typed comes first too.
+            _ = await recorder.stop()
+            while phase == .processing { try? await Task.sleep(for: .milliseconds(20)) }
+            startDictating()
+        }
+    }
+
+    private func startDictating() {
+        guard !dictating, !conversation.isOpen, phase == .idle else { return }
+        guard permissions.microphoneGranted else {
+            permissions.requestMicrophone()
+            return hud.showNotice("Capsay needs the microphone")
+        }
+        guard speechReady else {
+            return hud.showNotice(speechError == nil ? "Speech model: \(state.speechStatus)" : "Speech model failed to load")
+        }
+        wake.yield()
+        readyUntil?.cancel()
+        dictating = true
+        dictationTurn = false
+        target = .paste
+        phase = .recording
+        session += 1
+        let current = session
+        state.status = .listening
+        NSSound(named: "Tink")?.play()
+        let recorder = recorder
+        hud.staysListening = true
+        hud.showListening { recorder.level }
+        recorder.start { [weak self] error in
+            guard let self, let error, self.session == current, self.dictating else { return }
+            self.stopDictating(error.localizedDescription)
+        }
+        MusicDip.down()
+        dictation.idleLimit = 120
+        dictation.start()
+    }
+
+    /// What was said up to now is still typed.
+    private func stopDictating(_ notice: String?) {
+        guard dictating else { return }
+        let midSentence = dictation.isHearing
+        dictation.stop()
+        MusicDip.up()
+        dictating = false
+        dictationTurn = false
+        hud.staysListening = false
+        let recorder = recorder, before = typing
+        let rest = Task { await recorder.stop() }
+        phase = .idle
+        if midSentence { typing = Task { await before?.value; await self.type(await rest.value) } }
+        if let notice { hud.showNotice(notice) } else { hud.hide() }
+        refreshStatus()
+    }
+
+    private func typeWhatWasSaid() {
+        dictationTurn = false // the loop starts on the next sentence at once
+        let recorder = recorder, before = typing
+        let said = Task { await recorder.take() }
+        typing = Task { await before?.value; await self.type(await said.value) }
+    }
+
+    private func type(_ samples: [Float]) async {
+        do {
+            let result = try await pipeline.process(
+                samples, vocabulary: settings.vocabularyTerms, bypassCleanup: settings.bypassCleanup, namesMayChange: { _ in false })
+            if VoiceShortcuts.isScratch(result.raw) { return hud.showNotice(scratched()) }
+            let saved = VoiceShortcuts.snippet(for: result.raw, in: settings.snippets)
+            guard saved != nil || !result.text.isEmpty else { return }
+            let text = await spaced(saved ?? result.text, before: textBeforeCursor())
+            paster.paste(text)
+            notePasted(text)
+            try? await Task.sleep(for: .milliseconds(150)) // the paste lands before the next one looks at the text
+        } catch {
+            Log.pipeline.error("dictation failed: \(error)")
+            hud.showNotice(error.localizedDescription)
+        }
+    }
+
+    private func notePasted(_ text: String) {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        let mark = keys.markPaste(in: pid)
+        if text.last?.isWhitespace == false { keys.notePasted(in: pid) }
+        pasted = (pid, text.count, text.last?.isWhitespace == false ? keys.pasteMark : mark)
+    }
+
     private func textBeforeCursor() -> (pid: pid_t, read: Task<SmartSpace.Before, Never>)? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let pid = app.processIdentifier, browser = AXScanner.isBrowser(app)
@@ -417,10 +532,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Takes back the last paste, but only if nothing has been typed or clicked since.
-    private func scratch() {
+    private func scratch() { finish(notice: scratched()) }
+
+    private func scratched() -> String {
         guard let last = pasted, let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier == last.pid, keys.untouched(since: last.mark)
-        else { return finish(notice: "Nothing to remove: you've typed, clicked or changed apps since") }
+        else { return "Nothing to remove: you've typed, clicked or changed apps since" }
         pasted = nil
         // Cmd-Z does nothing in a terminal, so erase the characters there.
         if ActionPolicy.terminals.contains(app.bundleIdentifier ?? "") {
@@ -428,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if let undo = Shortcut(["cmd", "z"]) {
             _ = InputInjector.press(undo)
         }
-        finish(notice: "Removed")
+        return "Removed"
     }
 
     /// Adds a space in front when the cursor sits right after existing text.
@@ -474,6 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func enterConversation() {
         guard !conversation.isOpen else { return }
+        stopDictating(nil)
         keys.conversationOpen = true
         conversationPanel.show()
         conversation.open()
@@ -575,6 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func stopHandsFree(notice: String?) {
         guard handsFree.isOn else { return }
         handsFree.stop()
+        MusicDip.up()
         oneTurn = false
         conversation.handsFree = false
         if let notice { hud.showNotice(notice) }
@@ -589,6 +708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func beginHandsFreeTurn() {
         guard phase == .idle, conversation.isOpen else { return }
+        MusicDip.down()
         target = .conversation
         phase = .recording
         autoRecording = true
@@ -691,6 +811,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             withTitle: "Hands-Free (Command + Shift + \(TalkKey.name))", action: #selector(menuToggleHandsFree), keyEquivalent: "")
         free.target = self
         free.state = handsFree.isOn ? .on : .off
+        let typed = menu.addItem(
+            withTitle: "Hands-Free Dictation (tap \(TalkKey.name) twice)", action: #selector(menuToggleDictating), keyEquivalent: "")
+        typed.target = self
+        typed.state = dictating ? .on : .off
         let name = menu.addItem(withTitle: "Listen for \"Hey \(settings.assistantName)\"", action: #selector(toggleWakeWord), keyEquivalent: "")
         name.target = self
         name.state = settings.wakeWord ? .on : .off
@@ -718,6 +842,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuToggleConversation() { toggleConversation() }
     @objc private func menuToggleHandsFree() { toggleHandsFree() }
+    @objc private func menuToggleDictating() {
+        if dictating { return stopDictating("Hands-free dictation off") }
+        exitConversation()
+        startDictating()
+    }
     @objc private func toggleWakeWord() { settings.wakeWord.toggle() }
     @objc private func toggleMacControl() { settings.macControl.toggle() }
     @objc private func toggleSpeakReplies() { conversation.speakReplies.toggle() }

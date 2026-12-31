@@ -89,6 +89,49 @@ if arguments.first == "--try-task", arguments.count >= 4 {
     }
     dispatchMain()
 }
+// Capsay --try-follow <model> [[last request, what was done, words], ...] as JSON: how each is taken.
+if arguments.first == "--try-follow", arguments.count >= 3 {
+    Task { @MainActor in
+        guard let model = try? await OllamaClient.localModels().first(where: { $0.name == arguments[1] }), let cases = try? JSONDecoder().decode([[String]].self, from: Data(arguments[2].utf8)) else { print("no model or cases"); exit(1) }
+        for c in cases {
+            guard !ConversationModel.isComplete(FollowUp.bare(Correction.strip(c[2]) ?? c[2]), shortcuts: []), FollowUp.mayBe(c[2]) else { print("new\tnot asked"); continue }
+            let r = try? await FollowUp.read(c[2], after: .init(request: c[0], done: c[1]), model: model)
+            print("\(r?.kind.rawValue ?? "failed")\t\(r?.request ?? "")"); fflush(stdout)
+        }
+        exit(0)
+    }
+    dispatchMain()
+}
+// Capsay --graph-line <pid>: the calculator line the cursor is in, and all of them. Only looks.
+if arguments.first == "--graph-line", arguments.count >= 2, let pid = pid_t(arguments[1]) {
+    AXScanner.exposeWebContent(pid)
+    Thread.sleep(forTimeInterval: 1)
+    print("trusted", AXIsProcessTrusted(), "| before", AXScanner.graphLine(pid: pid) ?? "none")
+    let start = Date()
+    print(AXScanner.graphLines(pid: pid).map(\.name), String(format: "%.2fs", Date().timeIntervalSince(start)))
+    exit(0)
+}
+// Capsay --try-change <model> [[last formula, shape or "", words], ...] as JSON: what each makes of the last graph.
+if arguments.first == "--try-change", arguments.count >= 3 {
+    Task { @MainActor in
+        guard let model = try? await OllamaClient.localModels().first(where: { $0.name == arguments[1] }), let cases = try? JSONDecoder().decode([[String]].self, from: Data(arguments[2].utf8)) else { print("no model or cases"); exit(1) }
+        for c in cases {
+            let (words, rest) = GraphChange.split(c[2])
+            var out = "not about it"
+            if GraphChange.mayBe(c[2], isShape: !c[1].isEmpty), SpokenMath.request(words, onDesmos: true) == nil, !TaskExtras.isJob(words) || GraphChange.refersBack(words) {
+                switch try? await GraphChange.ask(words, last: SpokenMath.written(c[0]) ?? "", shape: c[1].isEmpty ? nil : c[1], model: model) {
+                case .change(let f, _): out = "change " + SpokenMath.plain(f)
+                case .add(let f, _): out = "add " + SpokenMath.plain(f)
+                case .other: out = "other"
+                case nil: out = "failed"
+                }
+            }
+            print(out + (rest.map { " | " + $0 } ?? "")); fflush(stdout)
+        }
+        exit(0)
+    }
+    dispatchMain()
+}
 // Stress suite entry points (scripts/stress). All of them are dry runs.
 if arguments.first == "--sim-task", arguments.count >= 3 {
     Task { @MainActor in await StressHarness.simTask(model: arguments[1], goal: arguments[2]) }

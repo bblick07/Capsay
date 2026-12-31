@@ -19,17 +19,57 @@ static class SpokenMath
         var named = Regex.IsMatch(text, @"(?i)\bdesmos\b");
         text = Regex.Replace(text, @"(?i)\s+(?:in|on|using|into|to)\s+desmos$", "");
         var verbs = named || onDesmos ? "graph|plot|type(?: in)?|enter|put(?: in)?|add" : "graph|plot";
-        var lead = Regex.Match(text, $@"(?i)^(?:{verbs})\s+");
+        var lead = Regex.Match(text, $@"(?i)^(?:{verbs})[,:]?\s+");
         if (!lead.Success) return null;
         var formula = Regex.Replace(text[lead.Length..], @"(?i)^(?:(?:the|a|an)\s+)?(?:(?:function|equation|graph|line|curve)\s+(?:of\s+)?)?", "");
+        if (last != null && Regex.IsMatch(formula, @"(?i)^(?:(?:its|the|it's|that's)\s+)?derivative$")) return Latex("derivative of that", last);
         return Latex(formula, last);
     }
 
+    /// The numbers in a formula, or in a sentence with one: "3x squared" has 3 and 2.
+    public static HashSet<string> Numbers(string text)
+    {
+        var s = " " + text.ToLowerInvariant() + " ";
+        foreach (var (pattern, symbol) in Words) s = Regex.Replace(s, pattern, symbol);
+        return [.. Regex.Matches(s, @"\d+(?:\.\d+)?").Select(m => m.Value)];
+    }
+
+    /// A formula as the model writes it: "y = x^2 + 3x + 6", "derivative of y = x^2", "f(x) = sin(x)", or LaTeX.
+    public static string? Written(string formula, string? last = null)
+    {
+        var s = formula.Trim(' ', '$', '.', '\n').Replace("**", "^");
+        foreach (var (pattern, with) in new[]
+        {
+            (@"\\left|\\right|\\[,;! ]", ""), (@"\\cdot|\\times", "*"), (@"\\(sin|cos|tan|ln|log|sqrt|pi)\b", " $1 "),
+            (@"(?i)\\frac\s*\{\s*d\s*\}\s*\{\s*dx\s*\}|\bd\s*/\s*dx\b", "derivative of "), (@"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", "(($1)/($2))"),
+            (@"\^\s*\{\s*(-?\w+)\s*\}", "^$1"), (@"[{\[]", "("), (@"[}\]]", ")"),
+            (@"(?i)^\s*(?:[fgh]\s*['’]?\s*\(\s*x\s*\)|y\s*['’])\s*=", "y="),
+            (@"(?i)(derivative of\s*\(?\s*)(?:y|[fgh]\s*\(\s*x\s*\))\s*=", "$1"),
+        }) s = Regex.Replace(s, pattern, with);
+        return Latex(s, last);
+    }
+
     /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
+    /// LaTeX as the model writes formulas: x^{2} is x^2.
+    public static string Plain(string latex)
+    {
+        var s = latex;
+        foreach (var (from, to) in new[] { (@"\left|", "abs("), (@"\right|", ")"), (@"\left", ""), (@"\right", ""), (@"\cdot ", "*"), (@"\pi ", "pi"), (@"\theta ", "theta"), (@"\le ", "<="), (@"\ge ", ">=") }) s = s.Replace(from, to);
+        for (var was = ""; was != s;)
+        {
+            was = s;
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\\frac\{([^{}]*)\}\{([^{}]*)\}", "($1)/($2)");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\^\{([^{}])\}", "^$1");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\^\{([^{}]*)\}", "^($1)");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\\sqrt\{([^{}]*)\}", "sqrt($1)");
+        }
+        return s.Replace(@"\", "");
+    }
+
     public static string Readable(string latex)
     {
         latex = Regex.Replace(latex, @"\\int_\{(\d)\}\^\{x\}(.*)dt", "∫$2 dt from $1 to x");
-        var s = latex.Replace("\\left", "").Replace("\\right", "").Replace("\\cdot ", "·").Replace("\\pi ", "π").Replace("\\frac{d}{dx}", "d/dx ");
+        var s = latex.Replace("\\left", "").Replace("\\right", "").Replace("\\cdot ", "·").Replace("\\pi ", "π").Replace("\\theta ", "θ").Replace("\\le ", "≤").Replace("\\ge ", "≥").Replace("\\frac{d}{dx}", "d/dx ");
         s = Regex.Replace(s, @"\\(sin|cos|tan|ln|log)", "$1");
         static string Group(string part) => Regex.IsMatch(part, @"^[\p{L}\p{N}.√]+$") ? part : $"({part})";
         const string digits = "0123456789-", raised = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻";
@@ -48,6 +88,8 @@ static class SpokenMath
 
     static readonly (string Pattern, string Symbol)[] Words =
     [
+        (@"\b(?:is )?(?:greater|more) than or equal(?:s)?(?: to)?\b|\bis at least\b|>=|≥|\\geq?\b", " ≥ "), (@"\b(?:is )?less than or equal(?:s)?(?: to)?\b|\bis at most\b|<=|≤|\\leq?\b", " ≤ "),
+        (@"\bis (?:greater|more) than\b", " > "), (@"\bis less than\b", " < "), (@"\\?\btheta\b|θ", " θ "),
         (@"\bthe (?=absolute|square root|sine|cosine|tangent|natural|log|derivative|integral|antiderivative|original|first)", ""), // "y equals the square root of x"
         (@"\b(?:raised )?to the power(?: of)?\b", " ^ "), (@"\b(?:raised )?to the\b", " ^ "), (@"\bpower\b", " "),
         (@"\bsquare root(?: of)?\b", " sqrt "), ("√", " sqrt "), (@"\bdivided by\b|\bover\b|÷", " / "),
@@ -66,6 +108,7 @@ static class SpokenMath
     public static string? Latex(string spoken, string? last = null)
     {
         var s = " " + spoken.ToLowerInvariant().Replace("’", "'") + " ";
+        s = Regex.Replace(s, @"\|([^|]+)\|", " abs ($1) ");
         foreach (var (pattern, symbol) in Words) s = Regex.Replace(s, pattern, symbol);
         var earlier = last == null ? null : Regex.Replace(last, "^y=", "");
         if (earlier != null)
@@ -78,7 +121,7 @@ static class SpokenMath
         foreach (Match m in Regex.Matches(s, @"\d+(?:\.\d+)?|[a-z]+|[-+*/^=()]|\S"))
         {
             var t = m.Value;
-            if (char.IsDigit(t[0]) || "-+*/^=()§¶".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
+            if (char.IsDigit(t[0]) || "-+*/^=()§¶<>≤≥θ".Contains(t) || Functions.Contains(t) || t == "pi") tokens.Add(t);
             // "xy" is x times y; any other word means this isn't a formula.
             else if (t.All(Letters.Contains) && (t.Length == 1 || t.All(c => c is 'x' or 'y'))) tokens.AddRange(t.Select(c => c.ToString()));
             else return null;
@@ -120,9 +163,11 @@ static class SpokenMath
         public string? Equation()
         {
             var left = Expression();
-            if (left == null || !Take("=")) return left;
+            var sign = Next switch { "=" or "<" or ">" => Next, "≤" => "\\le ", "≥" => "\\ge ", _ => null };
+            if (left == null || sign == null) return left;
+            i++;
             var right = Expression();
-            return right == null ? null : left + "=" + right;
+            return right == null ? null : left + sign + right;
         }
 
         string? Expression()
@@ -184,6 +229,7 @@ static class SpokenMath
             i++;
             if (char.IsDigit(t[0])) return t;
             if (t == "pi") return "\\pi ";
+            if (t == "θ") return "\\theta ";
             if (t == "§") return earlier == null ? null : $"\\left({earlier}\\right)";
             if (t == "¶") return earlier == null ? null : $"\\left({Original(earlier)}\\right)";
             if (t == "(")

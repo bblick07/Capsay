@@ -87,6 +87,7 @@ final class DirectControls {
                 if when.hasTime { item.addAlarm(EKAlarm(absoluteDate: when.date)) }
             }
             try store.save(item, commit: true)
+            Made.last = Made.Item(kind: .reminder) { [store] in try? store.remove(item, commit: true) }
             return Reply(text: "Reminder: \(title)" + (when.map { ", \(Self.stamp($0))" } ?? ""))
         case .reminders:
             guard (try? await store.requestFullAccessToReminders()) == true else { throw Failure.say("Allow Capsay under Privacy & Security > Reminders.") }
@@ -112,6 +113,7 @@ final class DirectControls {
             event.startDate = when.date
             event.endDate = when.date.addingTimeInterval(Double(minutes) * 60)
             try store.save(event, span: .thisEvent)
+            Made.last = Made.Item(kind: .event) { [store] in try? store.remove(event, span: .thisEvent) }
             return Reply(text: "Added \(title), \(Self.stamp(when))")
 
         case .listShortcuts:

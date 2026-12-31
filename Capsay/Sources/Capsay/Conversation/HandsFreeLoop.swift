@@ -30,6 +30,8 @@ final class HandsFreeLoop {
     private var roomFloor: Double?
 
     var isOn: Bool { timer != nil }
+    /// Someone is in the middle of saying something.
+    var isHearing: Bool { isOn && actions.isRecording() && endpointer.state == .speaking }
 
     init(actions: Actions) { self.actions = actions }
 

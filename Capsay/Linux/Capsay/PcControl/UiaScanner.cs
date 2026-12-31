@@ -153,6 +153,16 @@ static class UiaScanner
     /// Whether the cursor is in a text field that belongs to the web page, not to the browser.
     public static bool IsInPageField() => AtSpi.Call("inpage", timeoutMs: 1500)?.GetValue<bool>() ?? false;
 
+    /// The line of the calculator the cursor is in, as Desmos reads it out; null when it is in none.
+    public static string? GraphLine() => (string?)AtSpi.Call("graphline", timeoutMs: 1500) is { Length: > 0 } name && GraphChange.Line(name) != null ? name : null;
+
+    /// Every line of the calculator in front, from the top.
+    public static List<(string Name, AutomationElement Field)> GraphLines()
+    {
+        if (Window(Native.GetForegroundWindow()) is not { } window || AtSpi.Call("graphlines", new { frame = window.Id }) is not JsonArray all) return [];
+        return all.Select(n => ((string?)n?["name"] ?? "", new AutomationElement(n!["id"]!.GetValue<int>()))).Where(l => GraphChange.Line(l.Item1) != null).ToList();
+    }
+
     public static Stopwatch Clock() => Stopwatch.StartNew();
 
     // Task snapshots

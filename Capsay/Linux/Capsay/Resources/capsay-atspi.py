@@ -309,6 +309,19 @@ def m_inpage(a):
             return True
     return False
 
+# The calculator line with the cursor, by the name Desmos gives it: "Expression 2: y equals 5 x".
+def m_graphline(a):
+    return (last["focus"].get_name() or "") if m_inpage(a) else ""
+
+def m_graphlines(a):
+    out = []
+    for acc, r, in_web in walk(get(a["frame"]), 8000, time.monotonic() + 2, True):
+        if in_web and r == "edit":
+            name = acc.get_name() or ""
+            if any(c.isdigit() for c in name[:32]):
+                out.append({"id": put(acc), "name": name})
+    return out
+
 def m_url(a):
     root = get(a["frame"])
     return page_url(root, document(root))

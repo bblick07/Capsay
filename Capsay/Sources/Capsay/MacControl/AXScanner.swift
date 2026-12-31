@@ -316,6 +316,53 @@ enum AXScanner {
         return false
     }
 
+    /// The name a page gives a field, or the text of the label it points at.
+    private static func fieldName(_ field: AXUIElement) -> String {
+        for name in [kAXTitleAttribute, kAXDescriptionAttribute] { if let s = string(field, name), !s.isEmpty { return s } }
+        guard let label = element(field, kAXTitleUIElementAttribute) else { return "" }
+        for name in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] { if let s = string(label, name), !s.isEmpty { return s } }
+        return innerText(children(label), depth: 3).joined(separator: " ")
+    }
+
+    private static func children(_ of: AXUIElement) -> [AXUIElement] { value(of, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+
+    /// The line of the calculator the cursor is in, as Desmos reads it out; nil when it is in none.
+    static func graphLine(pid: pid_t) -> String? {
+        guard isInPageField(pid: pid), let field = element(root(pid), kAXFocusedUIElementAttribute) else { return nil }
+        let name = fieldName(field)
+        return GraphChange.line(name) == nil ? nil : name
+    }
+
+    /// Whether the text field in use has `text` right before its cursor, with nothing selected.
+    static func isBeforeCursor(_ text: String, pid: pid_t) -> Bool {
+        guard let field = element(root(pid), kAXFocusedUIElementAttribute), let held = string(field, kAXValueAttribute) as NSString?,
+              let raw = value(field, kAXSelectedTextRangeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return false }
+        var range = CFRange()
+        guard AXValueGetValue(raw as! AXValue, .cfRange, &range), range.length == 0, range.location <= held.length else { return false }
+        return !text.isEmpty && held.substring(to: range.location).hasSuffix(text)
+    }
+
+    static func enter(_ field: AXUIElement) -> Bool { AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success }
+
+    /// Every line of the calculator, from the top.
+    static func graphLines(pid: pid_t) -> [(name: String, field: AXUIElement)] {
+        guard let window = window(pid) else { return [] }
+        let deadline = Date().addingTimeInterval(2)
+        var queue = [(window, false)], next = 0, found: [(String, AXUIElement)] = []
+        while next < queue.count, next < 6000, Date() < deadline {
+            let (at, inWeb) = queue[next]
+            next += 1
+            let role = string(at, kAXRoleAttribute) ?? ""
+            if inWeb, ActionPolicy.isTextRole(role) {
+                let its = fieldName(at)
+                if GraphChange.line(its) != nil { found.append((its, at)) }
+                continue
+            }
+            queue.append(contentsOf: children(at).map { ($0, inWeb || role == "AXWebArea") })
+        }
+        return found
+    }
+
     /// Every usable control under `start`, with whether it belongs to a web page.
     private static func collect(_ start: AXUIElement, sawWeb: inout Bool) -> [Node] {
         let names = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue", kAXHelpAttribute,

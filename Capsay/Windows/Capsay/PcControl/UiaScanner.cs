@@ -260,6 +260,29 @@ static class UiaScanner
         return false;
     }
 
+    /// The line of the calculator the cursor is in, as Desmos reads it out; null when it is in none.
+    public static string? GraphLine()
+    {
+        try { return IsInPageField() && AutomationElement.FocusedElement?.Current.Name is { } name && GraphChange.Line(name) != null ? name : null; } catch { return null; }
+    }
+
+    /// Every line of the calculator in front, from the top.
+    public static List<(string Name, AutomationElement Field)> GraphLines()
+    {
+        var found = new List<(string, AutomationElement)>();
+        try
+        {
+            var page = Window(Native.GetForegroundWindow())?.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+            if (page == null) return found;
+            foreach (AutomationElement field in page.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)))
+                if (field.Current.Name is { } name && GraphChange.Line(name) != null) found.Add((name, field));
+        }
+        catch { }
+        return found;
+    }
+
+    public static bool SetFocus(AutomationElement element) { try { element.SetFocus(); return true; } catch { return false; } }
+
     /// Moves a window to a frame, in physical pixels.
     public static void Place(IntPtr hWnd, Native.RECT target)
     {

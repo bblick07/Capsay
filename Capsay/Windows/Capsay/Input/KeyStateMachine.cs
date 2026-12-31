@@ -7,7 +7,7 @@ namespace Capsay;
 sealed class KeyStateMachine
 {
     public enum Key { Trigger, Escape }
-    public enum Action { Press, Release, Cancel, ToggleConversation, ToggleHandsFree, Escape }
+    public enum Action { Press, Release, Cancel, ToggleConversation, ToggleHandsFree, DoubleTap, Escape }
     public readonly record struct Outcome(Action? Action, bool Consume);
 
     enum Hold { None, Talk, Chord }
@@ -18,8 +18,12 @@ sealed class KeyStateMachine
     double? shiftAt; // Shift pressed, and nothing typed since
     double? talkAt, talkUpAt; // the last dictation press
 
-    /// Another key was typed: that Shift was for it.
-    public void Typed() => shiftAt = null;
+    /// A quick tap, and a second one straight after it.
+    const double LongestTap = 0.25, LongestGap = 0.35;
+    double? tapEndedAt;
+
+    /// Another key was typed: that Shift was for it, and a tap before it stands alone.
+    public void Typed() => shiftAt = tapEndedAt = null;
 
     /// Shift went down by itself. Just after a dictation press (or a quick tap), that was a chord.
     public Action[] ShiftDown(bool control, double now)
@@ -39,6 +43,7 @@ sealed class KeyStateMachine
                 if (isRepeat || hold != Hold.None) return new(null, true);
                 var chord = shift || (shiftAt is double at && now - at <= ChordWindow);
                 shiftAt = talkUpAt = null;
+                if (chord || now - (tapEndedAt ?? -1) > LongestGap) tapEndedAt = null;
                 talkAt = chord ? null : now;
                 hold = chord ? Hold.Chord : Hold.Talk;
                 return new(chord ? (control ? Action.ToggleHandsFree : Action.ToggleConversation) : Action.Press, true);
@@ -47,7 +52,15 @@ sealed class KeyStateMachine
                 var ended = hold;
                 talkUpAt = now;
                 hold = Hold.None;
-                return new(ended == Hold.Talk ? Action.Release : null, true);
+                if (ended != Hold.Talk) return new(null, true);
+                var second = tapEndedAt != null;
+                tapEndedAt = null;
+                if (talkAt is double began && now - began < LongestTap)
+                {
+                    if (second) return new(Action.DoubleTap, true);
+                    tapEndedAt = now;
+                }
+                return new(Action.Release, true);
 
             case (Key.Escape, true):
                 if (escapeHeld) return new(null, true); // repeat after closing
@@ -68,6 +81,7 @@ sealed class KeyStateMachine
         var was = hold;
         hold = Hold.None;
         escapeHeld = false;
+        tapEndedAt = null;
         return was == Hold.Talk ? Action.Release : null;
     }
 }

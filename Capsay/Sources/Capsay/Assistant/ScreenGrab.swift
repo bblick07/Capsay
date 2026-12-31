@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Vision
 
 /// A picture of the screen for a model that can see. Taken only when asked about the screen,
-/// sent only to Ollama on this Mac, and never saved.
+/// sent only to Ollama on this Mac, and never saved. `png` is the exception: a screenshot the person asked for.
 enum ScreenGrab {
     enum Failure: LocalizedError {
         case noDisplay, encode
@@ -28,6 +28,20 @@ enum ScreenGrab {
     /// numbered box, so a model can point at a control by its number. Rects are in screen points,
     /// top-left origin, as Accessibility gives them.
     static func jpeg(showing area: CGRect?, marks: [(number: Int, box: CGRect)], width: Double = 768) async throws -> String {
+        let (image, _) = try await picture(showing: area, marks: marks, width: width)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.75])
+        else { throw Failure.encode }
+        return data.base64EncodedString()
+    }
+
+    /// The whole display at full sharpness, without Capsay's own windows.
+    static func png(showing area: CGRect?) async throws -> Data {
+        let (image, _) = try await picture(showing: area, marks: [], width: nil)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw Failure.encode }
+        return data
+    }
+
+    private static func picture(showing area: CGRect?, marks: [(number: Int, box: CGRect)], width: Double?) async throws -> (CGImage, SCDisplay) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let display: SCDisplay
         if let area, let found = content.displays.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) }) {
@@ -42,15 +56,13 @@ enum ScreenGrab {
         let mine = content.applications.filter { $0.processID == getpid() }
         let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
         let config = SCStreamConfiguration()
-        let scale = min(1, width / Double(display.width))
+        let scale = width.map { min(1, $0 / Double(display.width)) } ?? Double(filter.pointPixelScale)
         config.width = Int(Double(display.width) * scale)
         config.height = Int(Double(display.height) * scale)
         config.showsCursor = false
         var image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         if !marks.isEmpty { image = draw(marks, on: image, origin: display.frame.origin, scale: Double(config.width) / display.frame.width) ?? image }
-        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.75])
-        else { throw Failure.encode }
-        return data.base64EncodedString()
+        return (image, display)
     }
 
     /// A coarse grey grid of `area` (screen points, top-left origin), for telling whether the

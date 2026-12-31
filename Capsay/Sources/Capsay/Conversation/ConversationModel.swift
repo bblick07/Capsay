@@ -223,7 +223,7 @@ final class ConversationModel: ObservableObject {
 
     /// Hands-free: someone started talking.
     func speechBegan() {
-        if settings.talkDuringTasks, handsFree { VolumeDip.down() }
+        if handsFree, settings.talkDuringTasks || !AudioOutput.isPrivate { VolumeDip.down() }
         if confirmation != nil { confirmationTimeout?.cancel() }
         rewarmIfIdle()
     }
@@ -272,7 +272,8 @@ final class ConversationModel: ObservableObject {
             }
             guard !text.isEmpty else { return resumeTask() }
             if settings.talkDuringTasks, ActionEngine.sturdy(agent.model) { return sort(text, agent) }
-            change(text, agent)
+            // Told as one more note, a job whose steps Capsay had already lined up went on as before.
+            if ActionEngine.sturdy(agent.model) { Task { await turn(text, agent) } } else { change(text, agent) }
             return
         }
         if let topic = confirmation?.topic {
@@ -415,9 +416,36 @@ final class ConversationModel: ObservableObject {
         }
     }
 
+    /// The last thing asked for, in full, and the timer or event it made.
+    private var lastRequest: (text: String, at: Date, made: UUID?)?
+    /// The full request behind a follow-up, for the models, which read what was said last.
+    private var meant: String?
+
+    /// The last reply was talk, not something done or looked up: the model that wrote it reads what comes next itself.
+    private var chatting = false
+
+    /// "Type see you at 5" and "no, 6": the words just typed go first, if they are still right before the cursor.
+    private func takeBackTyping(for request: String) async {
+        guard let last = lastSteps, last.steps.count == 1, case .type(let typed) = last.steps[0], typed.count <= 400, !typed.contains("\n"),
+              request.range(of: #"(?i)^\W*(?:type|write|enter|put)\b"#, options: .regularExpression) != nil,
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, let delete = Shortcut(["delete"]),
+              await Task.detached(operation: { AXScanner.isBeforeCursor(typed, pid: pid) }).value else { return }
+        for _ in typed { guard (try? InputInjector.check()) != nil, InputInjector.press(delete) else { return } }
+        try? await Task.sleep(for: .milliseconds(150))
+    }
+
+    /// Understood on its own, so it never needs the request before.
+    static func isComplete(_ text: String, shortcuts: [String]) -> Bool {
+        PhraseBook.match(text) != nil || PhraseBook.isEdit(text) || DirectRequest.parse(text, shortcuts: shortcuts) != nil || TaskExtras.isJob(text)
+            || AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name)) != nil
+            || QuickCommand.parse(text, appExists: { AppFinder.installed($0) != nil }) != nil
+    }
+
     /// Picks what handles this: nothing but code, the action model, or the question model.
     private func respond(to heard: String) async throws {
         let said = Correction.misheard(heard)
+        var replaces = false
+        meant = nil
         var text = said
         if let waiting = waitingForText {
             waitingForText = nil
@@ -448,16 +476,57 @@ final class ConversationModel: ObservableObject {
             guard let last = messages.last(where: { $0.role == .action }) else { return say("I haven't done anything on your Mac in this conversation.") }
             return say(last.isError ? "No. \(last.text)" : "Yes: \(last.text)")
         }
+        // "Send it to Jordan", right after a screenshot, means the screenshot.
+        if messages.last(where: { $0.role == .action })?.text.range(of: #"(?i)screenshot|Shift-Command-3"#, options: .regularExpression) != nil {
+            text = text.replacingOccurrences(of: #"(?i)^((?:(?:ok|okay|now|please|and|then|can you|could you)[,]?\s+)*(?:send|text|share|message)\s+)(?:it|that|this)(?=\s+to\s)"#, with: "$1that screenshot", options: .regularExpression)
+        }
+        // "Actually make it radius 4": about the graph made last, while it is still in front.
+        if settings.macControl, let last = executor.lastFormula, GraphChange.mayBe(text, isShape: executor.shapes[last] != nil),
+           await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true, try await changeGraph(text, last: last) { return }
+        // "Make it 10", "what about New York": the whole request those words stand for.
+        let chatted = chatting
+        chatting = false
+        if let last = lastRequest, !chatted, Date().timeIntervalSince(last.at) < 900, !Self.isComplete(FollowUp.bare(text), shortcuts: direct.shortcuts), FollowUp.mayBe(said),
+           let model = try? await ready(.act), ActionEngine.sturdy(model) {
+            try Task.checkCancellation()
+            let done = messages.last(where: { $0.role != .user })?.text ?? ""
+            let (kind, whole) = try await FollowUp.read(said, after: .init(request: last.text, done: done), model: model)
+            if kind != .new {
+                text = whole; meant = whole
+                replaces = kind == .change && !FollowUp.adds(said)
+                if replaces { await takeBackTyping(for: whole) }
+            }
+        } else if text != said { replaces = !FollowUp.adds(text) }
+        let made = Made.last
+        defer {
+            // The new one is in place: the one it corrects goes. Nothing is removed when nothing took its place.
+            if replaces, let made, made.id == lastRequest?.made, let now = Made.last, now.id != made.id, now.kind == made.kind { made.remove() }
+            lastRequest = (text, Date(), Made.last?.id == made?.id ? nil : Made.last?.id)
+        }
         // Looking at the browser's tab costs a moment, so only for words that could be a graph.
         if settings.macControl, text.range(of: #"(?i)\b(?:graph|plot|desmos|type|enter|put|add)\b"#, options: .regularExpression) != nil {
             let onDesmos = await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true
-            if let formula = SpokenMath.request(text, onDesmos: onDesmos, last: lastFormula) { return try await graph(formula, onDesmos: onDesmos) }
+            if let formula = SpokenMath.request(text, onDesmos: onDesmos, last: executor.lastFormula) { return try await graph(formula) }
             // Left to the command model, it types the words onto the end of the last formula.
             if onDesmos, text.range(of: #"(?i)^(?:(?:ok|okay|now|please|and)[,]?\s+)*(?:graph|plot)\b"#, options: .regularExpression) != nil {
+                // More than one formula, or something to do afterwards: a job of its own, with a step for each graph.
+                if ActionEngine.sturdy(try await ready(.act)) { return try await runTask(text) }
                 return report("I couldn't turn that into a formula, so I didn't type anything.")
             }
         }
+        // Graph this, then its derivative, a screenshot, send it: one job from the start, whatever is on the screen now.
+        if settings.macControl, TaskExtras.isJob(text), ActionEngine.sturdy(try await ready(.act)) { return try await runTask(text) }
         if settings.macControl, PhraseBook.isEdit(text), try await editSelection(text) { return }
+        // Capsay's own picture leaves this panel out, is of the screen in use, and is known when "that screenshot" is asked for.
+        if settings.macControl, ScreenGrab.allowed, case .shortcut(let keys)? = PhraseBook.match(text), keys == Shortcut(["cmd", "shift", "3"]) {
+            let front = NSWorkspace.shared.frontmostApplication
+            let app = front?.processIdentifier == getpid() ? AppWatcher.forReading : front
+            do {
+                messages.append(ChatMessage(role: .action, text: try await executor.screenshot(showing: app.flatMap { AXScanner.window($0.processIdentifier) }.map(AXScanner.frame))))
+                if speakReplies { speaker.add("Took a screenshot.\n") }
+            } catch let error as ActionExecutor.Failure { report(error.localizedDescription) }
+            return
+        }
         if settings.macControl, let step = PhraseBook.match(text) { return try await perform([step]) }
         if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
@@ -476,7 +545,10 @@ final class ConversationModel: ObservableObject {
             if command { return report("Mac Control is off, so I can't do that. Turn it on at the top of this panel.") }
             return try await answer(.ask)
         }
-        if CommandRouter.sendsFile(text) { return report("I can text words, but I can't send screenshots, photos or files.") }
+        if CommandRouter.sendsFile(text) {
+            if TaskExtras(goal: text).send, ActionEngine.sturdy(try await ready(.act)) { return try await runTask(text) }
+            return report("I can text words and screenshots, but I can't send photos or files.")
+        }
         // "Go to my Gemini tab": chosen from the tabs that are really open, never guessed by number.
         let tabRequest = TabSwitcher.wanted(text) ?? TabSwitcher.closing(text).map { ($0, true) }
             ?? TabSwitcher.loose(text).flatMap { AppFinder.installed($0, fuzzy: false) == nil && ActionExecutor.sites[$0.lowercased().filter { $0.isLetter || $0.isNumber }] == nil ? ($0, false) : nil }
@@ -771,7 +843,8 @@ final class ConversationModel: ObservableObject {
     private func answer(_ kind: Kind) async throws {
         let acting = kind == .act
         let model = try await ready(kind)
-        let history = messages
+        var history = messages
+        if let meant, let i = history.lastIndex(where: { $0.role == .user }) { history[i].text = meant }
         var bubble: UUID?
         var whole = ""
         // Strong on purpose: it lives only as long as this call.
@@ -786,6 +859,7 @@ final class ConversationModel: ObservableObject {
                 messages.append(first)
                 status = .replying
             }
+            chatting = true
             if let bubble { show(piece, in: bubble) }
             if speakReplies { speaker.add(piece) }
         }
@@ -899,6 +973,7 @@ final class ConversationModel: ObservableObject {
         let sees = canSee && ScreenGrab.allowed
         if canSee && !ScreenGrab.allowed { ScreenGrab.ask() } // works without it, by reading the window
         let agent = TaskAgent(executor: executor, model: model, sees: sees)
+        agent.earlier = messages.filter { $0.role == .user }.map(\.text).dropLast().suffix(4).map { String($0.prefix(300)) }
         let overlay = TaskOverlay.shared
         self.agent = agent
         overlay.onPause = { [weak self] in self?.pauseTask(nil) }
@@ -1000,9 +1075,7 @@ final class ConversationModel: ObservableObject {
     }
 
     private var lastSteps: (steps: [MacAction], at: Date)?
-    /// The last thing graphed: what "that" means in the next graph.
-    private var lastFormula: String?
-    /// Who "text Ethan" (with no message) opened, for the next minute.
+    /// Who "text Jordan" (with no message) opened, for the next minute.
     private var waitingForText: (to: String, at: Date)?
 
     /// Whether the words ask for these steps themselves, rather than being taken as a repeat.
@@ -1019,24 +1092,38 @@ final class ConversationModel: ObservableObject {
         return words.contains { named.contains($0) && !["the", "and", "open", "app"].contains($0) }
     }
 
-    /// Types a formula into Desmos by pasting it, so fractions and powers come out as maths.
-    /// On the calculator already, it goes on a new line under the others.
-    private func graph(_ formula: String, onDesmos: Bool) async throws {
+    /// False when the words turn out to be about something else.
+    private func changeGraph(_ text: String, last: String) async throws -> Bool {
+        let (words, rest) = GraphChange.split(text)
+        // A formula of its own is a new graph, not a change: "graph y equals 2x".
+        if SpokenMath.request(words, onDesmos: true) != nil || TaskExtras.isJob(words) && !GraphChange.refersBack(words) { return false }
+        let model = try await ready(.act)
+        guard ActionEngine.sturdy(model) else { return false }
+        if GraphChange.anotherLine(words) { report("I can only change the last graph I made. Say the new one, and I'll add it."); return true }
         status = .acting
-        lastFormula = formula
-        if onDesmos {
-            guard let enter = Shortcut(["enter"]) else { return }
-            _ = try await executor.run(.shortcut(enter))
-        } else {
-            _ = try await executor.run(try MacAction.browse(url: "https://www.desmos.com/calculator", query: nil, site: nil))
-            try await ScreenSettle.waitForPageField(most: .milliseconds(3500)) // the calculator loads and puts the cursor on line 1
-        }
-        try Task.checkCancellation()
-        guard await TabSwitcher.frontURL()?.contains("desmos.com") != false else { return report("Desmos didn't come to the front, so I didn't type anything.") }
-        PasteManager().paste(formula)
-        messages.append(ChatMessage(role: .action, text: "Graphed \(SpokenMath.readable(formula)) in Desmos"))
-        if speakReplies { speaker.add("Graphed.\n") }
-        try await Task.sleep(for: .milliseconds(600)) // the clipboard is put back after the paste
+        let done: String
+        do {
+            switch try await GraphChange.ask(words, last: last, shape: executor.shapes[last], model: model) {
+            case .other: return false
+            case .change(let formula, let shape):
+                done = try await executor.changeGraph(to: formula)
+                executor.shapes[formula] = shape
+            case .add(let formula, let shape):
+                done = try await executor.graph(formula)
+                executor.shapes[formula] = shape
+            }
+        } catch let error as ActionExecutor.Failure { report(error.localizedDescription); return true }
+        messages.append(ChatMessage(role: .action, text: done))
+        if let rest { try await runTask(rest) } else if speakReplies { speaker.add("Done.\n") }
+        return true
+    }
+
+    private func graph(_ formula: String) async throws {
+        status = .acting
+        do {
+            messages.append(ChatMessage(role: .action, text: try await executor.graph(formula)))
+            if speakReplies { speaker.add("Graphed.\n") }
+        } catch let error as ActionExecutor.Failure { report(error.localizedDescription) }
     }
 
     private func perform(_ steps: [MacAction]) async throws {
@@ -1050,7 +1137,7 @@ final class ConversationModel: ObservableObject {
             do {
                 let done = try await executor.run(step)
                 try Task.checkCancellation()
-                // "Text Ethan" with no words: the next thing said is the message.
+                // "Text Jordan" with no words: the next thing said is the message.
                 if case .message(let to, let words) = step, words.isEmpty { waitingForText = (to, Date()) } else { waitingForText = nil }
                 messages.append(ChatMessage(role: .action, text: done))
                 if speakReplies { speaker.add(polite(done) + ".\n") }
@@ -1099,6 +1186,7 @@ final class ConversationModel: ObservableObject {
     func clear() {
         cancelReply()
         messages = []
+        lastRequest = nil
         if status != .listening { status = .ready }
     }
 
