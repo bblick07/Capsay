@@ -18,8 +18,9 @@ INSTALL
 
 UPDATING
   Click the Capsay icon in the menu bar and choose Check for Updates. It downloads
-  the new version and restarts itself. Your settings and models stay. It only
-  checks when you ask.
+  the new version and restarts itself. Your settings and models stay. Capsay
+  also checks GitHub for a new version when it starts and once a day, and asks
+  before installing it.
 
 USE IT
   Hold Caps Lock, talk, release ......... your words are typed where the cursor is.
