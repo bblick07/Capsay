@@ -1545,12 +1545,20 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         return null;
     }
 
+    /// "PASSPORT_NUMBER_HERE", "Your email", "insert phone number": words standing in for a detail nobody gave.
+    public static bool IsPlaceholder(string text)
+    {
+        var words = text.Replace('_', ' ');
+        return Regex.IsMatch(words, @"(?i)^\W*(?:(?:your|insert|enter)\s+(?:[\w-]+\s+){0,3}(?:name|e-?mail|address|phone|number|password|passcode|passport|card|ssn|birthday|birth|date|zip|username|code|id|licen[sc]e)(?:\s+here)?|(?:[\w-]+\s+){0,4}(?:name|e-?mail|address|phone|number|password|passcode|passport|card|ssn|birthday|birth|date|zip|username|code|id|licen[sc]e)\s+here)\W*$") || Regex.IsMatch(text, @"^\s*[A-Z0-9]+(?:_[A-Z0-9]+)+\s*$") && Regex.IsMatch(words, @"(?i)\b(?:name|e-?mail|address|phone|number|password|passcode|passport|card|ssn|birthday|birth|date|zip|username|code|id|licen[sc]e)\b");
+    }
+
     /// An email address, a time or a long number about to be typed that nobody gave: small models fill
     /// a gap with one from an example or thin air. Dates are left alone, since "Friday" may become one.
     public static string? InventedDetail(JsonObject step, string seen)
     {
-        var typed = new[] { step }.Concat((step["steps"] as JsonArray ?? []).OfType<JsonObject>()).Where(s => Str(s, "do") == "type").Select(s => Str(s, "text")).OfType<string>();
+        var typed = new[] { step }.Concat((step["steps"] as JsonArray ?? []).OfType<JsonObject>()).Where(s => Str(s, "do") == "type").Select(s => Str(s, "text")).OfType<string>().ToList();
         string known = seen.ToLowerInvariant(), digits = new([.. known.Where(char.IsDigit)]);
+        if (typed.Find(t => IsPlaceholder(t) && !known.Contains(t.ToLowerInvariant())) is { } placeholder) return placeholder;
         foreach (var text in typed.Select(t => t.ToLowerInvariant()))
         {
             // A placeholder copied from the instructions.

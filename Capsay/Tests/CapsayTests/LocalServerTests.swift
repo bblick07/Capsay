@@ -133,6 +133,9 @@ final class LocalServerTests: XCTestCase {
         XCTAssertNil(invented("(555) 0100", "phone 555-0100"))
         XCTAssertEqual(invented("<from the goal>", "text Mom"), "<from the goal>")
         XCTAssertNil(invented("See you Friday!", "text Mom"))
+        for made in ["PASSPORT_NUMBER_HERE", "YOUR_EMAIL", "Your phone number", "insert your card number here", "[name here]", "enter address"] { XCTAssertEqual(invented(made, "fill in this form"), made) }
+        for real in ["Meet me here", "Your Song", "my address is 12 Oak Lane", "Name That Tune", "MAX_SPEED", "phone charger", "Call Dad about the card", "I left your number here, call me back"] { XCTAssertNil(invented(real, "write a note, 12 Oak Lane")) }
+        XCTAssertNil(invented("Your Name", "search YouTube for your name trailer"))
     }
 
     func testPerformanceToolsBecomeCapsaysActions() throws {

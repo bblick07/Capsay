@@ -1798,6 +1798,13 @@ final class TaskAgent {
         return nil
     }
 
+    /// "PASSPORT_NUMBER_HERE", "Your email", "insert phone number": words standing in for a detail nobody gave.
+    nonisolated static func isPlaceholder(_ text: String) -> Bool {
+        let words = text.replacingOccurrences(of: "_", with: " ")
+        return words.range(of: #"(?i)^\W*(?:(?:your|insert|enter)\s+(?:[\w-]+\s+){0,3}(?:name|e-?mail|address|phone|number|password|passcode|passport|card|ssn|birthday|birth|date|zip|username|code|id|licen[sc]e)(?:\s+here)?|(?:[\w-]+\s+){0,4}(?:name|e-?mail|address|phone|number|password|passcode|passport|card|ssn|birthday|birth|date|zip|username|code|id|licen[sc]e)\s+here)\W*$"#, options: .regularExpression) != nil
+            || text.range(of: #"^\s*[A-Z0-9]+(?:_[A-Z0-9]+)+\s*$"#, options: .regularExpression) != nil && words.range(of: #"(?i)\b(?:name|e-?mail|address|phone|number|password|passcode|passport|card|ssn|birthday|birth|date|zip|username|code|id|licen[sc]e)\b"#, options: .regularExpression) != nil
+    }
+
     /// An email address, a time or a long number about to be typed that nobody gave: small models fill
     /// a gap with one from an example or thin air. Dates are left alone, since "Friday" may become one.
     nonisolated static func inventedDetail(in step: [String: Any], seen: String) -> String? {
@@ -1808,6 +1815,7 @@ final class TaskAgent {
             while let r = text.range(of: pattern, options: .regularExpression, range: from..<text.endIndex) { all.append(String(text[r])); from = r.upperBound }
             return all
         }
+        for text in typed where isPlaceholder(text) && !known.contains(text.lowercased()) { return text }
         for text in typed.map({ $0.lowercased() }) {
             // A placeholder copied from the instructions.
             if text.range(of: #"^\s*(?:\.{3}|…|<[^<>]*>|\[[^\[\]]*\])\s*$"#, options: .regularExpression) != nil, !known.contains(text) || text.contains("...") { return text }
