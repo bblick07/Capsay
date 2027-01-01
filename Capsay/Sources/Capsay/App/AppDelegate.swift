@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         conversation.$confirmation.map { $0 != nil }.removeDuplicates()
             .sink { [weak self] waiting in self?.keys.confirming = waiting }.store(in: &subscriptions)
         conversation.level = { [weak recorder] in recorder?.level ?? 0 }
+        conversation.stopListeningForGood = { [weak self] in self?.stopHandsFree(notice: "Hands-free off") }
         recorder.onInterruption = { [weak self] in
             guard let self else { return }
             if self.dictating { self.stopDictating("The microphone was disconnected") }

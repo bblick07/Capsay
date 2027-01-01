@@ -74,8 +74,7 @@ sealed class ConversationModel
         speakReplies = settings.SpeakRepliesByDefault;
         Executor.Remind = async (text, token) =>
         {
-            var when = When.Find(text);
-            return (await direct.Run(new DirectRequest.Reminder(Text.Capital(when?.Rest ?? text), when), token))?.Text ?? "";
+            return (await direct.Run(DirectRequest.Reminding(text) ?? new DirectRequest.Reminder(Text.Capital(text), null), token))?.Text ?? "";
         };
         direct.Confirm = Ask;
         Executor.Confirm = Ask;
@@ -281,10 +280,20 @@ sealed class ConversationModel
         if (error != null) Fail(error);
     }
 
+    /// Set by the app: "stop listening" turns hands-free off.
+    public Action StopListeningForGood = () => { };
+
     /// What the user just said: an answer to the open question if it is one, otherwise a new message.
     public void Hear(string text, string raw)
     {
         LiveWords = "";
+        if (HandsFree && Regex.IsMatch(text, @"(?i)^\W*(?:(?:ok|okay|please|you can|hey)\W+)*(?:stop listening(?: to me)?|(?:turn|switch) off (?:the )?hands[- ]free(?: mode)?|(?:turn |switch )?hands[- ]free (?:mode )?off)(?:\W+(?:now|please|thanks|thank you))*\W*$"))
+        {
+            Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Hands-free is off." });
+            if (TaskRunning && Pending == null) ResumeTask(); // the job itself goes on
+            StopListeningForGood();
+            return;
+        }
         if (TaskRunning && Pending == null && agent != null)
         {
             steering++;
@@ -352,11 +361,8 @@ sealed class ConversationModel
 
     async Task Sort(string text, TaskAgent task, OllamaModel model)
     {
-        if (unsure is { } open)
-        {
-            unsure = null;
-            if (TaskWords.Answer(text) is { } answered) { Take(answered, open, task); return; }
-        }
+        var asked = unsure;
+        if (asked != null && TaskWords.Answer(text) is { } answered) { unsure = null; Take(answered, asked, task); return; }
         var byHand = Overlay.Paused; // paused by the mouse or a question: other voices don't resume it
         var held = !HandsFree;
         var turn = steering;
@@ -367,7 +373,9 @@ sealed class ConversationModel
         finally { sorting = false; }
         if (!TaskRunning || agent != task || steering != turn) return;
         if (held && kind == TaskWords.Kind.Other) kind = TaskWords.Kind.Unsure; // holding the key means it is for Capsay
+        // Someone else talking leaves the question open; its own timer still ends it.
         if (kind == TaskWords.Kind.Other && byHand) return;
+        if (unsure == asked) unsure = null; // said again, more clearly
         if (kind == TaskWords.Kind.Change) { await Turn(text, task); return; }
         Take(kind, text, task);
     }
@@ -379,6 +387,12 @@ sealed class ConversationModel
         var goal = taskModel is { } model ? await TaskWords.Rewrite(Executor.TaskGoal ?? "", text, model) : null;
         if (!TaskRunning || agent != task || steering != at) return;
         if (goal == null) { Change(text, task); return; }
+        if (goal == Executor.TaskGoal)
+        {
+            Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = $"I heard “{text}”, which didn't fit, so I carried on. Say it again if it was for me." });
+            ResumeTask();
+            return;
+        }
         Append(new ChatMessage { Role = ChatMessage.Roles.User, Text = text });
         Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Changed to: " + goal });
         Executor.TaskGoal = goal;
@@ -555,11 +569,19 @@ sealed class ConversationModel
         if (settings.PcControl && TaskExtras.IsJob(text) && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask(text, token); return; }
         if (settings.PcControl && PhraseBook.IsEdit(text) && await EditSelection(text, token)) return;
         if (settings.PcControl && PhraseBook.Match(text) is { } listed) { await Perform([listed], token); return; }
-        if (settings.PcControl && QuickCommand.Video(text) is { } video) { await Perform(video, token); return; }
+        if (settings.PcControl && (QuickCommand.Video(text) ?? QuickCommand.SideBySide(text, name => AppFinder.Installed(name) != null)) is { } video) { await Perform(video, token); return; }
         var assistant = AssistantRequest.Parse(text, settings.Routines.Select(r => r.Name).ToList());
         if (assistant != null && !assistant.IsSiri && await Handle(assistant, token)) return;
         // Windows itself first; what only Siri could do on a Mac is left.
         if (DirectRequest.Parse(text) is { } request && await Handle(request, token)) return;
+        if (settings.PcControl && !ActionEngine.Performing && FileFinder.MayAsk(text) && QuickCommand.Parse(text, name => AppFinder.Installed(name) != null) == null)
+        {
+            var model = await Ready(Kind.Act, token);
+            FileFinder? wanted = null;
+            if (model.Name == ModelTiers.Speed) try { wanted = await FileFinder.Ask(text, model); } catch (Exception e) when (e is not OperationCanceledException) { }
+            token.ThrowIfCancellationRequested();
+            if (wanted != null) { await Find(wanted, token); return; }
+        }
         if (assistant != null && assistant.IsSiri && await Handle(assistant, token)) return;
         direct.ForgetFound();
         var command = CommandRouter.IsCommand(text);
@@ -584,7 +606,12 @@ sealed class ConversationModel
         // "Go back to the first app": worked out from what was opened here, not left to the model.
         if (ActionEngine.AppByOrder(text, Messages) is { } byOrder) { await Perform([new PcAction.OpenApp(byOrder)], token); return; }
         // Jobs that take several steps on screen go straight to a task.
+        if (TaskAgent.SiteSearch(text) is { } there && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await Perform([new PcAction.Browse(there.Url, there.Label)], token); return; }
+        if (TaskAgent.AskedOnline(text) is { } question && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask($"look up {question} and tell me", token); return; }
         if (TaskHint.IsTask(text)) { await RunTask(text, token); return; }
+        // "Open the page about Saturn and tell me ...", on a site: not about the page in front.
+        if ((TaskAgent.SurelyOnSite(text) || TaskAgent.TheirSite(text) || ActionEngine.TellsAfter(text) && (TaskAgent.SomeWebsite(text) ?? TaskAgent.UnknownPlace(text)) != null) && !ActionPolicy.AsksToDeleteFiles(text) && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask(text, token); return; }
+        if (TaskAgent.AsksWeb(text) && ActionEngine.Sturdy(await Ready(Kind.Act, token))) { await RunTask(ActionEngine.TellsAfter(text) ? text : text.Trim(' ', '.', '?', '!') + " and tell me", token); return; }
         if (QuickCommand.Parse(text, name => AppFinder.Installed(name) != null || AppFinder.Running(name) != null) is { } step) { await Perform([step], token); return; }
         // "Study mode" with no such routine: a model would say it was running it.
         if (Regex.IsMatch(text, @"(?i)^(?:(?:run|start|begin|activate|turn on|go into|enter) )?(?:my |the )?(?:\w+ ){1,2}(?:mode|routine)[.!]?$"))
@@ -606,6 +633,19 @@ sealed class ConversationModel
             return;
         }
         await Answer(await WarmActionModel() != null ? Kind.Act : Kind.Ask, token);
+    }
+
+    async Task Find(FileFinder search, CancellationToken token)
+    {
+        SetStatus(new Status.Acting());
+        var reply = await direct.Find(search, token);
+        token.ThrowIfCancellationRequested();
+        if (reply.IsAction)
+        {
+            Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = reply.Text });
+            if (SpeakReplies) speaker.Add(Polite(reply.Text) + ".\n");
+        }
+        else Say(reply.Text, reply.Data);
     }
 
     // Direct requests, routines and memory
@@ -878,25 +918,19 @@ sealed class ConversationModel
             if (bubble != null) return;
             var asked = history.LastOrDefault(m => m.Role == ChatMessage.Roles.User)?.Text;
             // The model can't see the screen, but it can ask for it to be read.
+            // "Open Reuters, then read the screen": only the reading was done, of whatever was in front.
+            if (settings.PcControl && ActionEngine.SturdyNow && asked != null && whole.Contains("\"read_screen\"") && (whole.Contains("\"browser_action\"") || whole.Contains("\"open_app\""))) { await RunTask(asked, token); return; }
             if (whole.Contains("\"read_screen\"") && asked != null) { await ReadPage(asked, token); return; }
-            if (FileFinder.Read(whole) is { } search)
-            {
-                SetStatus(new Status.Acting());
-                var reply = await direct.Find(search, token);
-                token.ThrowIfCancellationRequested();
-                if (reply.IsAction)
-                {
-                    Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = reply.Text });
-                    if (SpeakReplies) speaker.Add(Polite(reply.Text) + ".\n");
-                }
-                else Say(reply.Text, reply.Data);
-                return;
-            }
+            if (FileFinder.Read(whole) is { } search) { await Find(search, token); return; }
+            // "I'm cold" asks for nothing that can be done here.
+            if (asked != null && TaskGoal(whole) == asked && ActionEngine.IsRemark(asked)) { await Answer(Kind.Ask, token); return; }
             // A job of many steps, or one that needs to look between steps, runs as a task.
             if ((TaskGoal(whole) ?? (TooManySteps(whole) ? asked : null)) is { } goal) { await RunTask(goal, token); return; }
             var steps = PcAction.Parse(whole);
             // "Add batteries to my cart" answered with only "open Amazon": do the whole job.
             if (steps.All(s => s is PcAction.Browse or PcAction.OpenApp) && asked != null && TaskHint.AsksForMoreThanOpening(asked)) { await RunTask(asked, token); return; }
+            // "23", "×", "19" typed blind, one after another: a job that looks at the screen checks itself and can be changed halfway.
+            if (settings.PcControl && ActionEngine.SturdyNow && asked != null && steps.Count(s => s is PcAction.TypeText) > 1) { await RunTask(asked, token); return; }
             await Perform(steps, token);
         }
         else await ConversationEngine.Reply(history, model, Receive, token);

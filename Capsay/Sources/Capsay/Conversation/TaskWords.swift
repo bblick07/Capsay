@@ -26,23 +26,41 @@ enum TaskWords: String, CaseIterable, Sendable {
         "Task running: \(goal)\nRight now: \(doing)" + (waiting.isEmpty ? "" : "\nAlready waiting: " + waiting.joined(separator: "; ")) + "\nHeard: \"\(words)\""
     }
 
-    static let rewritePrompt = "You rewrite a task for a computer assistant after the user changed it. Reply with the whole new task as one short instruction, in the user's words, and nothing else. Keep every part the user didn't change. Never add anything the user didn't say."
+    static let rewritePrompt = """
+    You update a job for a computer assistant after the microphone heard the user say something while it was running. The microphone often mishears, so the words may be nonsense. Reply with ONE JSON object.
+    "a_means": what the user most likely wants changed or added, in a few plain words, or "nonsense" if the words make no sense as something to change, add or do in this job.
+    "b_job": the whole new job as one short instruction, in the user's words. Keep every part the user didn't change, and take out what they want skipped. Never add anything the user didn't say. For nonsense, the job as it was.
+    """
 
     /// "open Photos and search for beach" and "no, mountains" become "open Photos and search for mountains".
+    /// "Search for Boston", "no, Chicago" -> "search for Chicago".
+    static func swapped(_ goal: String, _ words: String) -> String? {
+        let new = words.replacingOccurrences(of: #"(?i)^\W*(?:(?:no|wait|sorry|actually|oops|i (?:mean|meant)|make (?:it|that)|not that)\b\W*)+"#, with: "", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " .!?,"))
+        guard !new.isEmpty, new.split(separator: " ").count <= 4, new.count < words.count, let m = try? NSRegularExpression(pattern: #"(?i)^(.*\b(?:for|up|about|called|named)\s+)((?:[\w\'’.-]+\s?){1,3})$"#).firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)),
+              let keep = Range(m.range(at: 1), in: goal), let old = Range(m.range(at: 2), in: goal), goal[old].contains(where: \.isNumber) == new.contains(where: \.isNumber) else { return nil }
+        return goal[keep] + new
+    }
+
+    /// Words that make no sense for the job, mostly misheard ones, leave it exactly as it was.
     static func rewrite(_ goal: String, with words: String, model: OllamaModel) async throws -> String? {
-        var body: [String: Any] = [
-            "model": model.name, "stream": false, "keep_alive": ActionEngine.keepAlive,
-            "messages": [["role": "system", "content": rewritePrompt], ["role": "user", "content": "Task: \(goal)\nThe user said: \"\(words)\"\nNew task:"]],
-            "options": ["num_ctx": ActionEngine.contextTokens, "num_predict": 100, "temperature": 0],
-        ]
-        if model.thinks { body["think"] = false }
-        let (data, _) = try await OllamaClient.data(for: try OllamaClient.request("api/chat", body, timeout: 20))
-        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let text = ((root?["message"] as? [String: Any])?["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: "\"\u{201C}\u{201D}")))
-            .replacingOccurrences(of: #"(?i)^(?:new )?task:\s*"#, with: "", options: .regularExpression)
+        let o = try await PageSearch.ask(rewritePrompt, "Job: \(goal)\nHeard: \"\(words)\"",
+            ["type": "object", "properties": ["a_means": ["type": "string"], "b_job": ["type": "string"]], "required": ["a_means", "b_job"]], model: model, tokens: 200)
+        guard let means = o["a_means"] as? String, let job = o["b_job"] as? String else { return nil }
+        if means.range(of: "nonsense", options: .caseInsensitive) != nil { return goal }
+        let text = job.trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: "\"\u{201C}\u{201D}")))
             // "... and don't send it to anyone": what isn't wanted is left out, not kept as a step.
             .replacingOccurrences(of: #"(?i)[,;]?\s+(?:(?:and|then|but)\s+)*(?:don't|don’t|do not)\s+(?:send|text|share|message)\b[^,;.]*"#, with: "", options: .regularExpression)
-        return text.isEmpty || text.contains("\n") || text.count > goal.count + words.count + 40 ? nil : text
+        // "Skip that and open TextEdit" came back word for word: skipping isn't part of the new job.
+            .replacingOccurrences(of: #"(?i)^\W*(?:skip|forget|never ?mind|cancel|stop|drop)(?: (?:that|it|this|about (?:that|it)))?\s*(?:,|\band\b|\bthen\b)\s*(?:(?:and|then|just|instead)\s+)*(?=\w+ \w)"#, with: "", options: .regularExpression)
+        // "No, Chicago" understood, and the job still written out with Boston: what it understood goes along.
+        if text.lowercased() == goal.lowercased(), !means.contains("\n"), (3...120).contains(means.count) {
+            // "Search for Fenway Park, but Wrigley Field" kept both names, and the old one was searched again.
+            if let new = swapped(goal, words) { return new }
+            // "Location" for "no, Chicago": then the person's own words say it better.
+            let said = Set(words.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 2 })
+            if words.count < 60, said.isDisjoint(with: means.lowercased().split { !$0.isLetter && !$0.isNumber }) { return "\(goal). Correction: \(words)" }
+            return "\(goal), but \(means.prefix(1).lowercased() + means.dropFirst())" }
+        return text.isEmpty || text == goal || text.contains("\n") || text.count > goal.count + words.count + 40 ? nil : text
     }
 
     static func sort(_ words: String, goal: String, doing: String, waiting: [String], model: OllamaModel) async throws -> TaskWords {

@@ -12,11 +12,11 @@ enum PageReader {
     private static let maxSeconds = 2.0
 
     /// What is on screen first, then the rest of the page while it fits.
-    static func read(pid: pid_t, whole: Bool = false) -> Page? {
+    static func read(pid: pid_t, whole: Bool = false, everything: Bool = false) -> Page? {
         guard let window = AXScanner.window(pid) else { return nil }
         if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.MobileSMS" { return messages(window) }
         let frame = AXScanner.frame(window)
-        let names = [kAXRoleAttribute, kAXValueAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute, "AXSubrole", kAXURLAttribute] as CFArray
+        let names = [kAXRoleAttribute, kAXValueAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute, "AXSubrole", kAXURLAttribute, kAXTitleAttribute, kAXDescriptionAttribute] as CFArray
         let deadline = Date().addingTimeInterval(whole ? 3 * maxSeconds : maxSeconds)
         var stack: [(AXUIElement, Bool, Bool)] = [(window, false, false)]
         var pieces: [(text: String, onScreen: Bool, web: Bool, main: Bool)] = []
@@ -25,7 +25,7 @@ enum PageReader {
             visited += 1
             var raw: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(), &raw) == .success,
-                  let v = raw as? [AnyObject], v.count == 7 else { continue }
+                  let v = raw as? [AnyObject], v.count == 9 else { continue }
             let role = v[0] as? String ?? ""
             if v[5] as? String == (kAXSecureTextFieldSubrole as String) { continue } // passwords
             if role == "AXWebArea", url.isEmpty { url = (v[6] as? URL)?.absoluteString ?? v[6] as? String ?? "" }
@@ -36,16 +36,24 @@ enum PageReader {
                 if !clean.isEmpty { pieces.append((clean, frame.intersects(AXScanner.rectangle(v[3], v[4])), web, main)) }
                 continue
             }
+            // Words that are only the name of a link, or of a button inside highlighted text: "The next eclipse is an [February 6]".
+            if web, (v[2] as? [AXUIElement] ?? []).isEmpty, role == "AXLink" || role == "AXButton" && pieces.last?.text == "[Highlight start]",
+               let text = [v[7], v[8]].compactMap({ $0 as? String }).first(where: { !$0.isEmpty }) {
+                pieces.append((text.split(whereSeparator: \.isWhitespace).joined(separator: " "), frame.intersects(AXScanner.rectangle(v[3], v[4])), web, main))
+                continue
+            }
             for child in (v[2] as? [AXUIElement] ?? []).reversed() { stack.append((child, web, main)) } // first child on top
         }
         // On a web page, the browser's own labels are noise.
-        let body = pieces.contains { $0.web } ? pieces.filter(\.web) : pieces
+        let marks: Set<String> = ["[Highlight start]", "[Highlight end]"]
+        let body = (pieces.contains { $0.web } ? pieces.filter(\.web) : pieces).filter { !marks.contains($0.text) }
         let text: String
         if whole {
             // In reading order, and only the article when the page says which part that is.
             let main = body.filter(\.main).map(\.text)
             let article = main.reduce(0) { $0 + $1.count } > 1500 ? main : body.map(\.text)
-            text = spread(assemble(trim(article), limit: 40 * longLimit), limit: longLimit)
+            let all = assemble(trim(article), limit: 40 * longLimit)
+            text = everything ? all : spread(all, limit: longLimit)
         } else {
             text = assemble(body.filter(\.onScreen).map(\.text) + body.filter { !$0.onScreen }.map(\.text))
         }

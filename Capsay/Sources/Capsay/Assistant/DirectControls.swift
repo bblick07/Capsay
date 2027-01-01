@@ -81,14 +81,25 @@ final class DirectControls {
             guard let calendar = store.defaultCalendarForNewReminders() else { throw Failure.say("There's no reminders list to add to.") }
             let item = EKReminder(eventStore: store)
             item.title = title
+            // "Remind me about this": the page in front, or a question, never a reminder that says "This".
+            if ["this", "that", "it"].contains(title.lowercased()) {
+                guard let url = await TabSwitcher.frontURL() else { throw Failure.say("Remind you about what? Say the whole thing.") }
+                item.title = "Look at \(url)"
+            }
             item.calendar = calendar
             if let when {
                 item.dueDateComponents = Calendar.current.dateComponents(when.hasTime ? [.year, .month, .day, .hour, .minute] : [.year, .month, .day], from: when.date)
                 if when.hasTime { item.addAlarm(EKAlarm(absoluteDate: when.date)) }
             }
+            if let every = when?.every {
+                let unit = every.replacingOccurrences(of: "other ", with: ""), step = unit == every ? 1 : 2
+                let weekdays = unit == "weekday" ? [EKWeekday.monday, .tuesday, .wednesday, .thursday, .friday].map { EKRecurrenceDayOfWeek($0) } : nil
+                item.addRecurrenceRule(EKRecurrenceRule(recurrenceWith: unit == "day" ? .daily : unit == "month" ? .monthly : unit == "year" ? .yearly : .weekly, interval: step,
+                                                        daysOfTheWeek: weekdays, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil))
+            }
             try store.save(item, commit: true)
             Made.last = Made.Item(kind: .reminder) { [store] in try? store.remove(item, commit: true) }
-            return Reply(text: "Reminder: \(title)" + (when.map { ", \(Self.stamp($0))" } ?? ""))
+            return Reply(text: "Reminder: \(item.title ?? title)" + (when.map { ", \(Self.stamp($0))" + ($0.every.map { ", then every \($0)" } ?? "") } ?? ""))
         case .reminders:
             guard (try? await store.requestFullAccessToReminders()) == true else { throw Failure.say("Allow Capsay under Privacy & Security > Reminders.") }
             let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())), calendars: nil)
@@ -230,6 +241,15 @@ final class DirectControls {
             let names = store.calendars(for: .event).map(\.title) + ["Siri Suggestions"]
             let checked = names.count <= 4 ? names.joined(separator: ", ") : "\(names.count) calendars"
             return list.isEmpty ? "Nothing on your calendar \(name) (checked \(checked))." : "\(list.count) \(name): " + list.prefix(10).map(line).joined(separator: "; ") + "."
+        case .days(let first, let count):
+            let list = await events(first, cal.date(byAdding: .day, value: count, to: first)!)
+            let name = count == 2 ? "the weekend of \(first.formatted(.dateTime.month(.wide).day()))" : "the week of \(first.formatted(.dateTime.month(.wide).day()))"
+            return list.isEmpty ? "Nothing on your calendar for \(name)." : list.prefix(12).map { "\($0.start.formatted(.dateTime.weekday(.abbreviated))) \(line($0))" }.joined(separator: "; ") + "."
+        case .find(let what):
+            let words = what.split(separator: " ").map(String.init), key = words.filter { !["appointment", "meeting", "class", "event"].contains($0) }
+            let list = await events(now, now.addingTimeInterval(120 * 86400))
+            guard let e = list.first(where: { e in (key.isEmpty ? words : key).allSatisfy { e.title.lowercased().contains($0) } }) else { return "I don't see \(what) on your calendar in the next four months." }
+            return "\(e.title) is \(dayName(cal.startOfDay(for: e.start)))" + (e.allDay ? "." : " at \(e.start.formatted(date: .omitted, time: .shortened)).")
         case .week:
             let start = cal.startOfDay(for: now), list = await events(now, cal.date(byAdding: .day, value: 7, to: start)!)
             return list.isEmpty ? "Nothing in the next 7 days." : list.prefix(12).map { "\($0.start.formatted(.dateTime.weekday(.abbreviated))) \(line($0))" }.joined(separator: "; ") + "."

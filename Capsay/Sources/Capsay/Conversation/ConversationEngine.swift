@@ -164,8 +164,9 @@ enum ConversationEngine {
         }
         while let first = kept.first, first.role != .user { kept.removeFirst() }
         let known = MemoryStore.prompt().map { "\n\nThe user asked you to remember: " + $0 } ?? ""
+        let asked = ActionEngine.aboutItself(kept.last?.text ?? ""), about = asked.isEmpty ? "" : "\n\n" + asked
         let today = "\n\nToday is \(Date().formatted(.dateTime.weekday(.wide).month(.wide).day().year()))."
-        return [["role": "system", "content": systemPrompt + (manner.map { "\n\n" + $0 } ?? "") + today + known]]
+        return [["role": "system", "content": systemPrompt + (manner.map { "\n\n" + $0 } ?? "") + today + known + about]]
             + kept.map { ["role": $0.role.rawValue, "content": String($0.text.suffix(budget))] }
     }
 }

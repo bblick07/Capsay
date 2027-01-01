@@ -6,6 +6,7 @@ struct ActionContext: Equatable, Sendable {
     var appName = ""
     var isBrowser = false          // Chromium, Electron or Safari content
     var focusedRole: String?       // AX role of the focused element, if known
+    var focusedIsSearch = false    // the box calls itself a search
     var focusedIsSecure = false    // password field or secure keyboard entry
     var elementText = ""           // every label of the element about to be clicked
     var taskGoal: String?          // set while a task runs: the job the person asked for
@@ -19,6 +20,27 @@ struct ActionContext: Equatable, Sendable {
 enum ActionPolicy {
     enum Verdict: Equatable { case run, confirm(String), refuse(String) }
 
+    enum Fill: Equatable { case fresh, replace, append, already, needsNew }
+    /// What typing into a note or document does to the words already in it: only Capsay's own are ever replaced.
+    static func filling(_ text: String, over existing: String, mine: String, goal: String) -> Fill {
+        func bare(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+        let old = bare(existing), new = bare(text)
+        if old.isEmpty, existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .fresh }
+        if !new.isEmpty, old.contains(new) { return .already }
+        if !old.isEmpty, old == bare(mine) { return new.contains(old) ? .replace : .append }
+        if goal.range(of: #"(?i)\b(?:replace|rewrite|overwrite|start over|erase|clear)\b"#, options: .regularExpression) != nil { return .replace }
+        return goal.range(of: #"(?i)\bnew\s+(?:\w+\s+)?(?:note|document|doc|page|file|letter|memo)\b"#, options: .regularExpression) != nil ? .needsNew : .append
+    }
+
+    /// "64*" waits for its other half: clearing before "18/100=" threw the 64 away.
+    static func isOpenSum(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespaces).last.map { "+-*/(×÷−".contains($0) } ?? false }
+
+    static func isSomeonesName(old: String, mine: String, parents: [String], goal: String) -> Bool {
+        guard !old.isEmpty, old != mine, !parents.contains("AXWebArea"), parents.contains(where: { ["AXOutline", "AXBrowser", "AXList"].contains($0) }) else { return false }
+        return goal.range(of: #"(?i)\b(?:renam\w*|names?|titles?|labels?|calls?|called)\b"#, options: .regularExpression) == nil
+    }
+
+    static let writing: Set<String> = ["com.apple.Notes", "com.apple.TextEdit", "com.apple.iWork.Pages", "com.microsoft.Word"]
     static let terminals: Set<String> = [
         "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
         "org.alacritty", "co.zeit.hyper", "com.github.wez.wezterm", "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts"]
@@ -46,8 +68,8 @@ enum ActionPolicy {
         var s: Set<String> = [
             "escape", "tab", "shift+tab", "space", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
             "cmd+tab", "cmd+`", "ctrl+tab", "ctrl+shift+tab", "cmd+shift+t", "cmd+shift+n", "cmd+shift+z", "cmd+shift+[", "cmd+shift+]",
-            "cmd+=", "cmd+-", "cmd+[", "cmd+]", "cmd+,", "cmd+up", "cmd+down", "cmd+left", "cmd+right"]
-        for key in "twlrnfgcaxzsmhodkp0123456789" { s.insert("cmd+\(key)") }
+            "cmd+=", "cmd+-", "cmd+[", "cmd+]", "cmd+,", "cmd+up", "cmd+down", "cmd+left", "cmd+right", "cmd+ctrl+f", "ctrl+left", "ctrl+right"]
+        for key in "twlrnfgcaxzsmhodkpbiu0123456789" { s.insert("cmd+\(key)") }
         // Not harmless everywhere: Cmd-D bookmarks or chooses Don't Save, Cmd-K clears, Cmd-O opens, Cmd-X cuts, Cmd-P prints.
         for key in "dkoxp" { s.remove("cmd+\(key)") }
         return s
@@ -111,7 +133,8 @@ enum ActionPolicy {
             if terminals.contains(c.bundleID) || sensitive.contains(where: c.bundleID.hasPrefix) {
                 return .confirm("Type \"\(brief(text))\" in \(c.appName)?")
             }
-            if text.contains("\n") {
+            // In a note or a document a new line is only a new line.
+            if text.contains("\n"), !(writing.contains(c.bundleID) && isTextRole(c.focusedRole)) {
                 let maySend = c.isBrowser || messaging.contains(where: c.bundleID.hasPrefix)
                 return .confirm(maySend ? "Type several lines in \(c.appName)? Each new line presses Return, which may send it."
                                         : "Type several lines in \(c.appName)?")
@@ -129,8 +152,11 @@ enum ActionPolicy {
             if sensitive.contains(where: c.bundleID.hasPrefix) { return name == "cmd+tab" ? .run : ask }
             if name == "enter" {
                 if c.sturdy, c.bundleID == "com.apple.calculator" { return .run } // equals, and nothing else
+                if c.sturdy, writing.contains(c.bundleID), c.focusedRole == "AXTextArea", !c.focusedIsSecure { return .run } // only a new line
+                if c.sturdy, writing.contains(c.bundleID), c.focusedRole == "AXTextField", !c.focusedIsSearch { return ask } // may save a new name for a folder
                 if c.focusedIsSecure || isEditor(c) || messaging.contains(where: c.bundleID.hasPrefix) { return ask }
                 // In web text areas Return usually sends (chat, mail, comments); in single-line fields it searches.
+                if c.isBrowser, c.sturdy, c.focusedIsSearch, isTextRole(c.focusedRole) { return .run }
                 if c.isBrowser { return ["AXTextField", "AXComboBox", "AXSearchField"].contains(c.focusedRole ?? "") ? .run : ask }
                 return isTextRole(c.focusedRole) ? .run : ask // otherwise it may press a dialog's default button
             }
@@ -157,6 +183,9 @@ enum ActionPolicy {
 
     /// Always asked during a task: spending money, deleting, signing out. Asked unless the person's
     /// request already said to: sending, posting, replying, sharing.
+    /// Real tests with nobody watching: whatever reaches other people, an account or a cart always asks, and the runner says no.
+    nonisolated(unsafe) static var unattended = false
+
     static func needsAskingInTask(_ label: String, goal: String) -> Bool {
         func has(_ text: String, _ words: [String]) -> Bool {
             let padded = " " + text.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined()
@@ -168,6 +197,11 @@ enum ActionPolicy {
         let lasting = ["delete", "erase", "trash", "uninstall", "discard", "empty trash", "sign out", "log out", "logout", "deactivate", "revoke"]
         let sending = ["send", "post", "publish", "tweet", "reply", "forward", "share", "invite"]
         if has(label, money) || has(label, lasting) { return true }
+        if unattended, !label.contains("search"), label.split(separator: " ").count <= 6, has(label, sending + ["submit", "add to cart", "add to basket", "add to bag", "like", "follow", "subscribe", "join", "comment", "rsvp", "book", "reserve", "order", "install", "new folder", "duplicate", "compress", "rename", "download", "update",
+                                             "sign in", "sign up", "log in", "login", "register", "continue with", "allow", "accept", "agree", "call", "facetime", "block", "report", "move to", "turn on", "turn off", "save changes", "restart", "shut down"]) { return true }
+        if unattended, label.trimmingCharacters(in: .whitespaces) == "get" { return true }
+        // "Stars Share Their Favorite Moments From the Set" is a headline, not a Share button.
+        if !has(label, ["send"]), !label.contains("$"), label.split(separator: " ").count > 6 { return false }
         if has(label, sending) { return !has(goal, sending + ["text", "message", "email", "tell"]) }
         if label.contains("$") && has(label, ["order", "pay", "buy"]) { return true }
         return false

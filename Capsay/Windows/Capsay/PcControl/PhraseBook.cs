@@ -17,6 +17,7 @@ static class PhraseBook
         @"^(?:proofread|rewrite|reword|rephrase|fix|correct) (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed))$",
         @"^(?:make|rewrite|reword|rephrase) (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)) (?:(?:to )?(?:sound|be) )?(?:(?:more|less|a bit|a little) )*(?:professional|formal|casual|friendly|friendlier|polite|politer|concise|clear|clearer|shorter|longer|simpler|confident|natural)$",
         @"^translate (?:(?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))?|(?:the|my) (?:selected text|selection|text|sentence|paragraph|email|message)|what i(?: just)? (?:wrote|typed)) (?:in)?to [a-z]+$",
+        @"^(?:turn|change|convert|make|put|format) (?:this|that|it)(?: (?:text|sentence|paragraph|email|message|selection))? (?:(?:in)?to |as )?(?:an? )?(?:bullet(?:ed)?(?: points?| list)?|(?:numbered )?list|table|poem|haiku|email|question|paragraph|full sentences?|all caps|uppercase|lowercase|title case)$",
     ];
 
     /// Without the politeness around a request.
@@ -42,7 +43,7 @@ static class PhraseBook
         Keys(["pagedown"], "scroll down a bit", "scroll down a little", "scroll down more", "scroll down some", "page down", "go down the page");
         Keys(["pageup"], "scroll up a bit", "scroll up a little", "scroll up more", "scroll up some", "page up", "go up the page");
         Keys(["ctrl", "home"], "scroll to the top", "go to the top", "scroll all the way up", "back to the top");
-        Keys(["ctrl", "end"], "scroll to the bottom", "go to the bottom", "scroll all the way down");
+        Keys(["ctrl", "end"], "scroll to the bottom", "go to the end", "scroll to the end", "go to the bottom", "scroll all the way down");
         Keys(["ctrl", "="], "zoom in", "make the text bigger", "make it bigger", "make this bigger");
         Keys(["ctrl", "-"], "zoom out", "make the text smaller", "make it smaller", "make this smaller");
         Keys(["f11"], "full screen", "fullscreen", "make this full screen", "go full screen", "enter full screen", "exit full screen", "leave full screen", "get out of full screen");
@@ -55,11 +56,24 @@ static class PhraseBook
         Keys(["ctrl", "p"], "print this", "print this page", "print", "save this as a pdf", "save this page as a pdf", "save as pdf", "save it as a pdf");
         Keys(["ctrl", "f"], "find on this page", "search this page", "find on page");
         Keys(["escape"], "hit escape", "escape");
+        foreach (var folder in new[] { "Downloads", "Documents", "Pictures" })
+            Add(new PcAction.OpenApp(folder), new[] { "show me my", "show my", "open my", "show me the", "open up my" }.SelectMany(w => new[] { $"{w} {folder.ToLowerInvariant()}", $"{w} {folder.ToLowerInvariant()} folder" }).ToArray());
+        Add(new PcAction.System(new SystemCommand.Pause()), "stop", "stop it", "stop playing");
+        Keys(["ctrl", "win", "right"], "next desktop", "switch desktops", "switch to my other desktop", "go to my other desktop", "go to the next desktop");
+        Keys(["ctrl", "win", "left"], "previous desktop", "go to the previous desktop");
+        Keys(["win", "d"], "show my desktop", "show me my desktop", "go to my desktop");
+        Keys(["right"], "next slide", "go to the next slide", "next photo", "next picture", "next image");
+        Keys(["left"], "previous slide", "go back a slide", "last slide", "go to the previous slide", "previous photo", "previous picture", "previous image");
+        foreach (var (key, word, verb) in new[] { ("b", "bold", "bold"), ("i", "italic", "italicize"), ("u", "underlined", "underline") })
+        {
+            Keys(["ctrl", key], new[] { "this", "that", "it", "the text" }.Select(w => $"make {w} {word}").ToArray());
+            Keys(["ctrl", key], new[] { "this", "that", "it" }.Select(w => $"{verb} {w}").ToArray());
+        }
         Keys(["win", "l"], "lock my computer", "lock the screen", "lock my pc", "lock the computer");
         Keys(["win", "shift", "s"], "take a screenshot", "screenshot this", "take a screen shot", "screenshot");
         Add(new PcAction.System(new SystemCommand.VolumeStep(12)), "louder", "make it louder", "turn the volume up a little", "turn it up a little", "turn it up a bit");
         Add(new PcAction.System(new SystemCommand.VolumeStep(-12)), "quieter", "make it quieter", "turn the volume down a little", "turn it down a little", "turn it down a bit");
-        Add(new PcAction.System(new SystemCommand.Mute(true)), "mute the volume", "mute it", "mute the video", "mute this");
+        Add(new PcAction.System(new SystemCommand.Mute(true)), "mute the volume", "mute it", "mute the video", "mute this", "mute this tab", "mute the tab");
         Add(new PcAction.System(new SystemCommand.Pause()), "pause this", "pause it please", "stop the music", "pause the song", "stop the song");
         Add(new PcAction.System(new SystemCommand.Play()), "play", "unpause this", "resume the song");
         Add(new PcAction.System(new SystemCommand.Next()), "go to the next song", "play the next song", "next one");

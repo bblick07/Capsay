@@ -84,10 +84,23 @@ enum TabSwitcher {
         return await run("tell application id \"\(id)\" to get URL of \(id == "com.apple.Safari" ? "current" : "active") tab of front window", list: true)?.first
     }
 
+    /// Real-screen tests only: closes the front window's tabs on sites the tests use, always leaving one tab open.
+    static func closeTestTabs(in id: String) async {
+        let sites = ["wikipedia.org", "google.com", "youtube.com", "amazon.com", "cnn.com", "weather.gov", "reddit.com", "imdb.com", "allrecipes.com", "nasa.gov", "example.com",
+                     "reuters.com", "loc.gov", "npr.org", "apnews.com", "nbcnews.com", "abcnews.go.com", "abcnews.com", "espn.com", "nps.gov", "theguardian.com"]
+        guard chromium.contains(id), let all = await tabs(id) else { return }
+        var left = all.count
+        for i in all.indices.reversed() where left > 1 {
+            guard let host = URL(string: all[i].url)?.host, sites.contains(where: { host == $0 || host.hasSuffix("." + $0) }), host != "mail.google.com", host != "docs.google.com", host != "drive.google.com" else { continue }
+            if await run("tell application id \"\(id)\" to close tab \(i + 1) of front window", list: false) != nil { left -= 1 }
+        }
+    }
+
     /// Opens the page in a tab that is already on that site, instead of a new one: the tab in front
     /// ("search XQ C" while on YouTube), or for a site's home page any tab on it ("go to YouTube").
     /// False when the browser isn't running, can't be asked, or has no such tab.
-    static func reuse(_ url: URL, in id: String) async -> Bool {
+    /// `exact`: for a job, which needs that very page and not whatever an older tab on the site still shows.
+    static func reuse(_ url: URL, in id: String, exact: Bool = false) async -> Bool {
         guard chromium.contains(id) || id == "com.apple.Safari", let host = url.host.map(bare),
               await MainActor.run(body: { !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }),
               let (tabs, front) = await tabsAndFront(id) else { return false }
@@ -96,13 +109,17 @@ enum TabSwitcher {
         let onSite = { (t: Tab) in URL(string: t.url)?.host.map(bare) == host }
         let home = url.path.isEmpty || url.path == "/"
         let set = safari ? "set URL of current tab of front window to \"\(target)\"" : "set URL of active tab of front window to \"\(target)\""
-        if home, let i = tabs.firstIndex(where: { onSite($0) && (URL(string: $0.url)?.path ?? "/").count <= 1 }) {
+        if tabs[front].url == url.absoluteString { // loading it again asks "Reload site?" and can lose what is on it
+            _ = await run("tell application id \"\(id)\" to activate", list: false)
+            return true
+        }
+        if home, let i = tabs.firstIndex(where: { onSite($0) && (URL(string: $0.url)?.path ?? "/").count <= 1 && !(exact && URL(string: $0.url)?.query != nil) }) {
             // A tab already on the home page.
             if i != front, !(await select(i, in: id)) { return false }
         } else if onSite(tabs[front]) {
             // Searching YouTube from YouTube: the same tab.
             if await run("tell application id \"\(id)\" to \(set)", list: false) == nil { return false }
-        } else if home, let i = tabs.firstIndex(where: onSite) {
+        } else if home, !exact, let i = tabs.firstIndex(where: onSite) {
             if !(await select(i, in: id)) { return false }
         } else {
             return false

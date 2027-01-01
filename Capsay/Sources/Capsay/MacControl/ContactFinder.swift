@@ -16,7 +16,8 @@ enum ContactFinder {
         }
     }
 
-    static func find(_ name: String) async throws -> Person {
+    static func find(_ said: String) async throws -> Person {
+        let name = said.replacingOccurrences(of: #"^(?i)my\s+(?=\S)"#, with: "", options: .regularExpression) // "my mom" is saved as Mom
         let store = CNContactStore()
         guard (try? await store.requestAccess(for: .contacts)) == true else { throw Failure.denied }
         let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactNicknameKey, CNContactOrganizationNameKey,
@@ -27,7 +28,7 @@ enum ContactFinder {
             people.append(([full, contact.nickname, contact.givenName, contact.organizationName], contact))
         }
         let names = people.map(\.names)
-        guard let index = try choose(name, from: names) ?? soundalike(name, from: names.map { $0[0] }) else { throw Failure.unknown(name) }
+        guard let index = try choose(name, from: names) ?? soundalike(name, from: names.map { $0[0] }) ?? spelledOtherwise(name, from: names.map { $0[2] }) else { throw Failure.unknown(name) }
         let contact = people[index].contact
         let shown = people[index].names.first { !$0.isEmpty } ?? name
         let wanted = [CNLabelPhoneNumberiPhone, CNLabelPhoneNumberMobile, CNLabelPhoneNumberMain]
@@ -51,6 +52,25 @@ enum ContactFinder {
             if hits.count > 1 { throw Failure.several(name, hits.count) }
         }
         return nil
+    }
+
+    /// "Lena" for Laina, "Jon" for John: a first name alone, when just one contact's starts and ends the same way
+    /// and differs only in its vowels or a silent letter. The real name is shown before anything is sent.
+    static func spelledOtherwise(_ name: String, from firsts: [String]) -> Int? {
+        func bones(_ s: String) -> String {
+            let letters = s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased().filter(\.isLetter)
+                .replacingOccurrences(of: "h$", with: "", options: .regularExpression)
+            var out = ""
+            for (i, c) in letters.enumerated() where i == 0 || !"aeiouyh".contains(c) {
+                let c: Character = c == "c" || c == "q" ? "k" : c == "z" ? "s" : c
+                if out.last != c { out.append(c) }
+            }
+            return out + (letters.last.map { "aeiouy".contains($0) ? ($0 == "a" ? "a" : "e") : "" } ?? "")
+        }
+        func length(_ s: String) -> Int { s.filter(\.isLetter).count }
+        guard !name.contains(" "), length(name) >= 3 else { return nil }
+        let hits = firsts.indices.filter { length(firsts[$0]) >= 3 && abs(length(firsts[$0]) - length(name)) <= 2 && bones(firsts[$0]) == bones(name) }
+        return hits.count == 1 ? hits[0] : nil
     }
 
     /// A full name that sounds the same ("Jordan Delanie", "Jordan D. Laney"). The first name must

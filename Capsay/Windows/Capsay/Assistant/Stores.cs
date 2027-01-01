@@ -87,15 +87,20 @@ sealed class TimerCenter
     {
         var missed = S.Timers.Where(t => t.End <= DateTime.Now).ToList();
         S.Timers.RemoveAll(t => t.End <= DateTime.Now);
+        S.Timers.AddRange(missed.Select(Again).OfType<TimerEntry>());
         S.Save();
         foreach (var entry in S.Timers) Watch(entry);
         foreach (var m in missed.Where(m => m.Alarm || m.Reminder))
             OnFire($"Missed while Capsay was closed: {Announcement(m)} ({Format.Time(m.End)})");
     }
 
-    public void Add(string label, DateTime end, bool alarm, bool reminder = false)
+    /// The next time a repeating reminder is due. It keeps its id, so removing it still finds it.
+    static TimerEntry? Again(TimerEntry e) => e.Every is not { } every ? null :
+        new TimerEntry { Id = e.Id, Label = e.Label, End = When.Following(e.End, every, DateTime.Now), Reminder = e.Reminder, Alarm = e.Alarm, Every = every };
+
+    public void Add(string label, DateTime end, bool alarm, bool reminder = false, string? every = null)
     {
-        var entry = new TimerEntry { Label = label, End = end, Alarm = alarm, Reminder = reminder };
+        var entry = new TimerEntry { Label = label, End = end, Alarm = alarm, Reminder = reminder, Every = every };
         S.Timers.Add(entry);
         S.Save();
         Watch(entry);
@@ -134,6 +139,7 @@ sealed class TimerCenter
             timer.Stop();
             pending.Remove(entry.Id);
             S.Timers.RemoveAll(t => t.Id == entry.Id);
+            if (Again(entry) is { } next) { S.Timers.Add(next); Watch(next); }
             S.Save();
             try
             {

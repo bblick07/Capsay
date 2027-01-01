@@ -4,6 +4,8 @@ import Foundation
 /// local model reliably chose a task for "add double A batteries to my cart".
 enum TaskHint {
     private static let patterns = [
+        // Answering what is open: only the screen says whom and where.
+        #"^(?:(?:can you|could you|please|ok|okay)\s+)*(?:reply|respond|write back)\b(?! to me\b)"#,
         // Carts, baskets, wishlists, playlists on a site
         // "card" is how the speech model often hears "cart".
         #"\b(?:add|put|throw|get|place)\b.+\b(?:to|in|into) (?:(?:my|the|our|an?) )?(?:[\w.]+ )?(?:shopping )?(?:cart|card|basket|bag|wish ?list|registry)\b"#,

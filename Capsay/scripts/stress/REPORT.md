@@ -62,7 +62,7 @@ Everything ran as a dry run, so nothing was clicked, typed or sent on the Mac. T
 - **Picture cost (6–10 s per look)** is the largest delay in any task. Capsay already sends a picture only when the screen changed. A smaller vision encoder, or Ollama's MLX engine for Qwen3-VL when it ships, would help most.
 - **Ordinal references** ("the first app", "the one we're not using") fail on both models. To raise this, keep a short list of the apps Capsay opened and give it to the model.
 - **The 8B claims success that didn't happen.** In tasks, prefer Speed. Use Skills for answers.
-- **Spoken symbols and version numbers** ("dash dash", "caret", "3.14.2") come out wrong. Possible fixes: a spoken-symbol pass for code dictation, and Vocabulary entries for names such as PostgreSQL and Raina.
+- **Spoken symbols and version numbers** ("dash dash", "caret", "3.14.2") come out wrong. Possible fixes: a spoken-symbol pass for code dictation, and Vocabulary entries for names such as PostgreSQL and Laina.
 - **Real apps are messier than the simulations:** pop-ups, sign-in walls, lazy-loading lists. Boss Fights 1–3 cover that.
 
 ## How to rerun

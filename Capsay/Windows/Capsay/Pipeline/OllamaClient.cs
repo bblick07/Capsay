@@ -20,7 +20,7 @@ sealed record OllamaModel(string Name, long Size, string[] Capabilities)
 /// Ollama on this PC, or the local server picked in Settings (LocalServer). Nothing else.
 static class OllamaClient
 {
-    public const string Base = "http://localhost:11434";
+    public static readonly string Base = "http://localhost:" + (Environment.GetEnvironmentVariable("CAPSAY_OLLAMA_PORT") ?? "11434");
     static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     public static string? Executable
@@ -115,7 +115,36 @@ static class OllamaClient
         return JsonNode.Parse(reply)?["modelfile"]?.GetValue<string>() ?? throw new SayException($"Couldn't read {model} from Ollama.");
     }
 
+    const string Broken = "The AI stopped answering. Quit Ollama, open it again, and try once more.";
+
+    /// After a graphics error, Ollama answers every request with nothing until the model is loaded again.
+    /// A real reply, even an empty one, ends with how much was read and written.
+    public static bool IsBroken(JsonNode? last)
+    {
+        if (last?["message"] is JsonNode m && (m["tool_calls"] != null || (string?)m["content"] is { Length: > 0 })) return false;
+        double Count(string key) { try { return last?[key]?.GetValue<double>() ?? 0; } catch { return 0; } }
+        return Count("eval_count") < 1 && Count("prompt_eval_count") < 1 && (string?)last?["done_reason"] != "load";
+    }
+
+    static bool Crashed(string message) => System.Text.RegularExpressions.Regex.IsMatch(message, @"(?i)compute error|runner|ggml|metal|cuda|vulkan|exit status");
+
+    /// Only chat requests are tried again, once, with the model loaded afresh.
     public static async Task<string> Post(string path, JsonObject body, TimeSpan timeout, CancellationToken token = default)
+    {
+        if (path != "api/chat" || LocalServer.Handles(body) || (string?)body["model"] is not { } model) return await PostOnce(path, body, timeout, token);
+        try
+        {
+            var text = await PostOnce(path, body, timeout, token);
+            JsonNode? reply = null;
+            try { reply = JsonNode.Parse(text); } catch (JsonException) { }
+            if (!IsBroken(reply)) return text;
+        }
+        catch (SayException e) when (Crashed(e.Message)) { }
+        await Unload(model);
+        return await PostOnce(path, body, timeout, token);
+    }
+
+    static async Task<string> PostOnce(string path, JsonObject body, TimeSpan timeout, CancellationToken token)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(timeout);
@@ -143,6 +172,34 @@ static class OllamaClient
 
     /// Calls `onLine` for each JSON object of a streaming reply.
     public static async Task Stream(string path, JsonObject body, TimeSpan timeout, Func<JsonNode, Task> onLine, CancellationToken token = default)
+    {
+        if (path != "api/chat" || LocalServer.Handles(body) || (string?)body["model"] is not { } model) { await StreamOnce(path, body, timeout, onLine, token); return; }
+        for (int go = 0; ; go++)
+        {
+            var began = false;
+            JsonNode? last = null;
+            try
+            {
+                await StreamOnce(path, body, timeout, line =>
+                {
+                    if (line["message"] is JsonNode said && (said["tool_calls"] != null || (string?)said["content"] is { Length: > 0 })) began = true;
+                    last = line;
+                    return onLine(line);
+                }, token);
+                if (began || !IsBroken(last)) return;
+            }
+            catch (SayException e) when (Crashed(e.Message))
+            {
+                await Unload(model);
+                if (began || go > 0) throw;
+                continue;
+            }
+            await Unload(model);
+            if (go > 0) throw new SayException(Broken);
+        }
+    }
+
+    static async Task StreamOnce(string path, JsonObject body, TimeSpan timeout, Func<JsonNode, Task> onLine, CancellationToken token)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(timeout);

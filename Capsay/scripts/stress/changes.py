@@ -37,6 +37,7 @@ CASES = [
     (F, "make it bigger", NOT), (C2, "scroll down", NOT), (C2, "close this tab", NOT), (C2, "turn it up", NOT),
 ]
 start = time.time()
+from sim_tasks import only; only(sys.argv[2])
 out = subprocess.run([sys.argv[1], "--try-change", sys.argv[2], json.dumps([[c[0][0], c[0][1], c[1]] for c in CASES])], capture_output=True, text=True).stdout.strip().split("\n")
 import re
 norm = lambda s: re.sub(r"\(([xy](?:\^2)?|\([xy][-+]\d+\)\^2|\d+)\)/\((\d+)\)", r"\1/\2", s.replace("(x^2)", "x^2"))

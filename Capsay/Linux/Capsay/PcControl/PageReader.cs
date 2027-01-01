@@ -12,7 +12,10 @@ static class PageReader
     // A summary samples the whole page in about 2,000 tokens.
     const int LongLimit = 8000;
 
-    public static Page? Read(IntPtr hWnd, bool whole = false)
+    /// The accessibility bridge here does not report headings yet.
+    public static List<string> Headlines(IntPtr hWnd) => [];
+
+    public static Page? Read(IntPtr hWnd, bool whole = false, bool everything = false)
     {
         var window = UiaScanner.Window(hWnd);
         if (window == null) return null;
@@ -20,11 +23,15 @@ static class PageReader
         if (r?["pieces"] is not System.Text.Json.Nodes.JsonArray pieces) return null;
         var url = (string?)r["url"] ?? "";
         var lines = pieces.Select(p => Text.Collapse((string)p!)).Where(p => p.Length > 0);
-        var text = whole ? Whole(lines) : Assemble(lines);
+        var text = whole ? Whole(lines, everything) : Assemble(lines);
         return text.Length == 0 ? null : new Page(text, url);
     }
 
-    static string Whole(IEnumerable<string> pieces) => Spread(Assemble(Trim(pieces), 40 * LongLimit), LongLimit);
+    static string Whole(IEnumerable<string> pieces, bool everything)
+    {
+        var all = Assemble(Trim(pieces), 40 * LongLimit);
+        return everything ? all : Spread(all, LongLimit);
+    }
 
     /// Without the reference list and what follows it, and without long passages a second time.
     static IEnumerable<string> Trim(IEnumerable<string> pieces)

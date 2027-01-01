@@ -51,6 +51,37 @@ struct FileFinder: Sendable {
         if when == "most recent" { when = "any time" } // the newest always comes first
     }
 
+    /// Could be about a file kept on this Mac. Speed has no tool for that, so it is asked on its own.
+    static func mayAsk(_ text: String) -> Bool {
+        func has(_ pattern: String) -> Bool { text.range(of: "(?i)" + pattern, options: .regularExpression) != nil }
+        return has(#"\b(?:find|open|show|pull up|bring up|look for|locate|search|where|which|what|list|get me)\b"#)
+            && has(#"\b(?:files?|pdfs?|documents?|docs?|resum[eé]|cv|essays?|papers?|photo|picture|pic|images?|screenshots?|videos? (?:i|we|from my)|spreadsheets?|presentations?|slide ?shows?|zips?|downloads?|downloaded|recordings?|homework|reports?|invoices?|receipts?)\b"#)
+            && !has(#"\ba new\b|\bfolder\W*$|\b(?:google|youtube|amazon|online|internet|web(?:site| ?page)?|page|tab|link|button|app store|instagram|tiktok|settings|how (?:do|to|can))\b"#)
+    }
+
+    /// The same words Performance's tool is given, filled in by a question of its own.
+    static func ask(_ text: String, model: OllamaModel) async throws -> FileFinder? {
+        let o = try await PageSearch.ask("""
+            Someone talks to their Mac. Decide if they want a file or folder that is saved on this Mac, and fill in what to look for. Reply with ONE JSON object.
+            "a_wants": "a saved file" or "something else". Searching the web, playing something, making something new or a question about how to do it is something else.
+            "b_name": what they call it, such as essay, tax return or biology. Empty if they only gave a kind, a folder or a day.
+            "c_kind": the kind of file, or "any".
+            "d_folder": "Downloads" if they say download or downloaded, "anywhere" if they name no folder.
+            "e_when": "most recent" for last, latest or newest, "any time" if they say nothing about when.
+            "f_then": "open the newest" only if they ask to open it, else "list them".
+            """, "They said: \"\(text)\"",
+            ["type": "object", "properties": ["a_wants": ["type": "string", "enum": ["a saved file", "something else"]], "b_name": ["type": "string"],
+                "c_kind": ["type": "string", "enum": kindNames], "d_folder": ["type": "string", "enum": folders], "e_when": ["type": "string", "enum": times],
+                "f_then": ["type": "string", "enum": ["open the newest", "list them"]]], "required": ["a_wants", "b_name", "c_kind", "d_folder", "e_when", "f_then"]], model: model, tokens: 160)
+        guard o["a_wants"] as? String == "a saved file" else { return nil }
+        // A kind or a day it was told outright is sometimes left out.
+        let lower = text.lowercased()
+        let kind = kindNames.dropFirst().first { lower.range(of: "\\b\($0)s?\\b", options: .regularExpression) != nil } ?? o["c_kind"] as? String ?? "any"
+        let when = times.dropFirst().first { lower.contains($0) } ?? (lower.range(of: #"\bthis (?:morning|afternoon|evening)\b|\btonight\b"#, options: .regularExpression) != nil ? "today" : o["e_when"] as? String ?? "any time")
+        let name = (o["b_name"] as? String ?? "").replacingOccurrences(of: "(?i)\\b\(kind)s?\\b", with: "", options: .regularExpression)
+        return FileFinder(["name": name, "kind": kind, "folder": o["d_folder"] ?? "anywhere", "when": when, "then": o["f_then"] ?? "list them"])
+    }
+
     /// Reads the JSON the model's call became.
     init?(reply: String) {
         guard reply.contains("\"find_file\""), let object = try? JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any],

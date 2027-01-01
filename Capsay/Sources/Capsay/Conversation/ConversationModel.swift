@@ -20,12 +20,14 @@ final class ConversationModel: ObservableObject {
         }
     }
 
-    @Published private(set) var messages: [ChatMessage] = []
+    @Published private(set) var messages: [ChatMessage] = [] { didSet { DebugFeed.chat(messages) } }
     @Published private(set) var status: Status = .ready
     @Published private(set) var isOpen = false
     @Published private(set) var modelName = ""
     /// Listening by itself, turn after turn. Driven by HandsFreeLoop.
     @Published var handsFree = false
+    /// Set by the app: "stop listening" turns hands-free off.
+    var stopListeningForGood: () -> Void = {}
     /// What is being said, as far as it is understood, while the person is still talking.
     @Published var liveWords = ""
     @Published var speakReplies: Bool { didSet { if !speakReplies { speaker.stop() } } }
@@ -70,8 +72,7 @@ final class ConversationModel: ObservableObject {
     init() {
         speakReplies = Settings.shared.speakRepliesByDefault
         executor.remind = { [direct] text in
-            let when = When.find(in: text)
-            return try await direct.run(.reminder(when?.rest ?? text, when))?.text ?? ""
+            return try await direct.run(DirectRequest.reminding(text) ?? .reminder(text, nil))?.text ?? ""
         }
         direct.confirm = { [weak self] question, topic in await self?.ask(question, topic) ?? false }
         executor.confirm = { [weak self] question, topic in await self?.ask(question, topic) ?? false }
@@ -264,6 +265,12 @@ final class ConversationModel: ObservableObject {
     /// What the user just said: an answer to the open question if it is one, otherwise a new message.
     func hear(_ text: String, raw: String) {
         liveWords = ""
+        DebugFeed.note("heard", "\(raw)\(raw == text ? "" : " -> \(text)")\(taskRunning ? " (during a job)" : "")\(handsFree ? " (hands-free)" : "")")
+        if handsFree, text.range(of: #"(?i)^\W*(?:(?:ok|okay|please|you can|hey)\W+)*(?:stop listening(?: to me)?|(?:turn|switch) off (?:the )?hands[- ]free(?: mode)?|(?:turn |switch )?hands[- ]free (?:mode )?off)(?:\W+(?:now|please|thanks|thank you))*\W*$"#, options: .regularExpression) != nil {
+            messages.append(ChatMessage(role: .action, text: "Hands-free is off."))
+            if taskRunning, confirmation == nil { resumeTask() } // the job itself goes on
+            return stopListeningForGood()
+        }
         if taskRunning, confirmation == nil, let agent {
             steering += 1
             if text.range(of: #"(?i)^(?:please )?(?:stop|cancel|never ?mind|quit|abort|that's enough)\b"#, options: .regularExpression) != nil,
@@ -323,9 +330,11 @@ final class ConversationModel: ObservableObject {
     }
 
     private func sort(_ text: String, _ agent: TaskAgent) {
-        if let open = unsure {
+        let asked = unsure
+        if let asked, let answer = TaskWords.answer(text) {
             unsure = nil
-            if let answer = TaskWords.answer(text) { return take(answer, open, agent) }
+            DebugFeed.note("taken as", "\(answer): \(asked)")
+            return take(answer, asked, agent)
         }
         let byHand = TaskOverlay.shared.paused // paused by the mouse or a question: other voices don't resume it
         let doing = TaskOverlay.shared.caption, held = !handsFree
@@ -336,8 +345,11 @@ final class ConversationModel: ObservableObject {
             defer { sorting = false }
             var kind = (try? await TaskWords.sort(text, goal: executor.taskGoal ?? "", doing: doing, waiting: waiting, model: agent.model)) ?? .unsure
             guard taskRunning, self.agent === agent, steering == turn else { return }
+            DebugFeed.note("taken as", "\(kind): \(text)")
             if held, kind == .other { kind = .unsure } // holding the key means it is for Capsay
+            // Someone else talking leaves the question open; its own timer still ends it.
             if kind == .other, byHand { return }
+            if unsure == asked { unsure = nil } // said again, more clearly
             if kind == .change { return await self.turn(text, agent) }
             take(kind, text, agent)
         }
@@ -349,6 +361,10 @@ final class ConversationModel: ObservableObject {
         let new = try? await TaskWords.rewrite(goal, with: text, model: agent.model)
         guard taskRunning, self.agent === agent, steering == at else { return }
         guard let new else { return change(text, agent) }
+        if new == goal {
+            messages.append(ChatMessage(role: .action, text: "I heard \u{201C}\(text)\u{201D}, which didn't fit, so I carried on. Say it again if it was for me."))
+            return resumeTask()
+        }
         messages.append(ChatMessage(role: .user, text: text))
         messages.append(ChatMessage(role: .action, text: "Changed to: \(new)"))
         executor.taskGoal = new
@@ -528,11 +544,17 @@ final class ConversationModel: ObservableObject {
             return
         }
         if settings.macControl, let step = PhraseBook.match(text) { return try await perform([step]) }
-        if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text) { return try await perform(steps) }
+        if settings.macControl, let steps = QuickCommand.searchThenClick(text) ?? QuickCommand.playVideo(text) ?? QuickCommand.watchOnYouTube(text)
+            ?? QuickCommand.sideBySide(text, appExists: { AppFinder.installed($0) != nil }) { return try await perform(steps) }
         let assistant = AssistantRequest.parse(text, routines: RoutineStore.shared.routines.map(\.name))
         if let assistant, !assistant.isSiri, try await handle(assistant) { return }
         // macOS itself first; Siri only for what is left.
         if let request = DirectRequest.parse(text, shortcuts: direct.shortcuts), try await handle(request) { return }
+        if settings.macControl, FileFinder.mayAsk(text), !ActionEngine.performing, QuickCommand.parse(text, appExists: { AppFinder.installed($0) != nil }) == nil, let model = try? await ready(.act), model.name == ModelTier.speed.model,
+           let search = try? await FileFinder.ask(text, model: model) {
+            try Task.checkCancellation()
+            return try await find(search)
+        }
         if let assistant, assistant.isSiri, try await handle(assistant) { return }
         direct.forgetFound()
         let command = CommandRouter.isCommand(text)
@@ -577,7 +599,12 @@ final class ConversationModel: ObservableObject {
         // "Go back to the first app": worked out from what was opened here, not left to the model.
         if let app = ActionEngine.appByOrder(text, history: messages) { return try await perform([.openApp(app)]) }
         // Jobs that take several steps on screen go straight to a task, whichever model is chosen.
+        if let there = TaskAgent.siteSearch(text), ActionEngine.sturdy(try await ready(.act)) { return try await perform([.browse(there.url, label: there.label)]) }
+        if let question = TaskAgent.askedOnline(text), ActionEngine.sturdy(try await ready(.act)) { return try await runTask("look up \(question) and tell me") }
         if TaskHint.isTask(text) { return try await runTask(text) }
+        // "Open the page about Saturn and tell me ...", on a site: not about the page in front.
+        if TaskAgent.surelyOnSite(text) || TaskAgent.theirSite(text) || ActionEngine.tellsAfter(text) && (TaskAgent.someWebsite(in: text) ?? TaskAgent.unknownPlace(in: text)) != nil, !ActionPolicy.asksToDeleteFiles(text), ActionEngine.sturdy(try await ready(.act)) { return try await runTask(text) }
+        if TaskAgent.asksWeb(text), ActionEngine.sturdy(try await ready(.act)) { return try await runTask(ActionEngine.tellsAfter(text) ? text : text.trimmingCharacters(in: CharacterSet(charactersIn: " .?!")) + " and tell me") }
         if let step = QuickCommand.parse(text, appExists: { AppFinder.installed($0) != nil }) { return try await perform([step]) }
         // "Study mode" with no such routine: a model would say it was running it.
         if text.range(of: #"(?i)^(?:(?:run|start|begin|activate|turn on|go into|enter) )?(?:my |the )?(?:\w+ ){1,2}(?:mode|routine)[.!]?$"#, options: .regularExpression) != nil {
@@ -746,7 +773,7 @@ final class ConversationModel: ObservableObject {
         var picture: String?
         if look, loaded.canSee {
             if ScreenGrab.allowed {
-                picture = try? await ScreenGrab.jpeg()
+                picture = try? await ScreenGrab.jpeg(showing: AppWatcher.forReading.flatMap { AXScanner.window($0.processIdentifier) }.map { AXScanner.frame($0) }, marks: [])
             } else {
                 say("To look at pictures on your screen, turn on Capsay in System Settings, Privacy and Security, Screen Recording. For now I'll go by the text.")
                 ScreenGrab.ask()
@@ -757,7 +784,7 @@ final class ConversationModel: ObservableObject {
         try await answer(from: shown, question: text, about: about, app: app, picture: picture, model: loaded)
     }
 
-    /// The person in "what did my dad send me?" or "did Raina text me?".
+    /// The person in "what did my dad send me?" or "did Laina text me?".
     static func personAsked(_ text: String) -> String? {
         let patterns = [#"(?i)^what (?:did|does|has) (?:my |the )?(.{2,30}?) (?:send|sent|text|texted|say|said|write|wrote|reply|replied|ask|asked)\b"#,
                         #"(?i)^did (?:my )?(.{2,30}?) (?:text|message|reply|write)(?: to)? me\b"#,
@@ -840,6 +867,19 @@ final class ConversationModel: ObservableObject {
         if speakReplies { speaker.add(text + "\n") }
     }
 
+    /// "Share this with Sam": the page in front, and no words of its own.
+    nonisolated static func sharesThis(_ text: String) -> Bool {
+        text.range(of: #"(?i)^\W*(?:(?:ok|okay|now|please|can you|could you)\W+)*(?:send|share|text|message) (?:this(?: (?:link|page|web ?page|site|website|article|video|url|tab|post|recipe))?|(?:that|the|my) (?:link|page|web ?page|site|website|article|video|url|tab|post|recipe)) (?:with|to) [\w' ]{2,30}\W*$"#, options: .regularExpression) != nil
+    }
+
+    private func find(_ search: FileFinder) async throws {
+        status = .acting
+        let reply = await direct.find(search)
+        try Task.checkCancellation()
+        if reply.isAction { messages.append(ChatMessage(role: .action, text: reply.text)); if speakReplies { speaker.add(polite(reply.text) + ".\n") } }
+        else { say(reply.text, data: reply.data) }
+    }
+
     private func answer(_ kind: Kind) async throws {
         let acting = kind == .act
         let model = try await ready(kind)
@@ -868,17 +908,15 @@ final class ConversationModel: ObservableObject {
             try Task.checkCancellation()
             // The model can't see the screen, but it can ask for it to be read.
             if bubble == nil, whole.contains("\"read_screen\""), let asked = history.last(where: { $0.role == .user })?.text {
+                // "Open Reuters, then read the screen": only the reading was done, of whatever was in front.
+                if settings.macControl, ActionEngine.sturdyNow, whole.contains("\"browser_action\"") || whole.contains("\"open_app\"") { return try await runTask(asked) }
                 return try await readPage(asked)
             }
             if bubble == nil, let search = FileFinder(reply: whole) {
-                status = .acting
-                let reply = await direct.find(search)
-                try Task.checkCancellation()
-                if reply.isAction { messages.append(ChatMessage(role: .action, text: reply.text)); if speakReplies { speaker.add(polite(reply.text) + ".\n") } }
-                else { say(reply.text, data: reply.data) }
-                return
+                return try await find(search)
             }
             // A job of many steps, or one that needs to look between steps, runs as a task.
+            if bubble == nil, let asked = history.last(where: { $0.role == .user })?.text, Self.taskGoal(whole) == asked, ActionEngine.isRemark(asked) { return try await answer(.ask) }
             if bubble == nil, let goal = Self.taskGoal(whole) ?? (Self.tooManySteps(whole) ? history.last(where: { $0.role == .user })?.text : nil) {
                 return try await runTask(goal)
             }
@@ -901,6 +939,19 @@ final class ConversationModel: ObservableObject {
                         return report("That's already done. Say \"again\" if you want it once more.")
                     }
                 }
+                // "Send this link to Mom": the model can't see it and wrote one of its own, or "Check out this link!".
+                if case .message(let to, let written)? = steps.first, steps.count == 1, let asked = history.last(where: { $0.role == .user })?.text,
+                   case let words = Self.sharesThis(asked) ? "https://this" : written,
+                   let link = words.range(of: #"https?://\S+|\bwww\.\S+"#, options: .regularExpression), !asked.contains(words[link]) {
+                    guard let url = await TabSwitcher.frontURL() else {
+                        if written.range(of: #"(?i)https?://|\b(?:link|page|site|article|video)\b"#, options: .regularExpression) == nil { return try await perform(steps) }
+                        return report("I couldn't see a link to send. Open the page in your browser, then ask again.")
+                    }
+                    return try await perform([.message(to: to, text: words.replacingCharacters(in: link, with: url))])
+                }
+                // "23", "×", "19" typed blind, one after another: a job that looks at the screen checks itself and can be changed halfway.
+                if settings.macControl, ActionEngine.sturdyNow, steps.filter({ if case .type = $0 { true } else { false } }).count > 1,
+                   let asked = history.last(where: { $0.role == .user })?.text { return try await runTask(asked) }
                 try await perform(steps)
             }
         } else {
@@ -1138,7 +1189,8 @@ final class ConversationModel: ObservableObject {
                 let done = try await executor.run(step)
                 try Task.checkCancellation()
                 // "Text Jordan" with no words: the next thing said is the message.
-                if case .message(let to, let words) = step, words.isEmpty { waitingForText = (to, Date()) } else { waitingForText = nil }
+                // Only looking at a conversation ("open my messages with Sam") doesn't make the next words a text.
+                if case .message(let to, let words) = step, words.isEmpty, QuickCommand.parse(messages.last { $0.role == .user }?.text ?? "", appExists: { _ in false }) != step { waitingForText = (to, Date()) } else { waitingForText = nil }
                 messages.append(ChatMessage(role: .action, text: done))
                 if speakReplies { speaker.add(polite(done) + ".\n") }
             } catch is CancellationError {

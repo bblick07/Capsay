@@ -44,6 +44,43 @@ sealed record FileFinder
         return new FileFinder { Words = words, Kind = kind, Folder = folder, When = when == "most recent" ? "any time" : when, Opens = opens };
     }
 
+    /// Could be about a file kept on this computer. Speed has no tool for that, so it is asked on its own.
+    public static bool MayAsk(string text)
+    {
+        bool Has(string pattern) => System.Text.RegularExpressions.Regex.IsMatch(text, "(?i)" + pattern);
+        return Has(@"\b(?:find|open|show|pull up|bring up|look for|locate|search|where|which|what|list|get me)\b")
+            && Has(@"\b(?:files?|pdfs?|documents?|docs?|resum[eé]|cv|essays?|papers?|photo|picture|pic|images?|screenshots?|videos? (?:i|we|from my)|spreadsheets?|presentations?|slide ?shows?|zips?|downloads?|downloaded|recordings?|homework|reports?|invoices?|receipts?)\b")
+            && !Has(@"\ba new\b|\bfolder\W*$|\b(?:google|youtube|amazon|online|internet|web(?:site| ?page)?|page|tab|link|button|app store|microsoft store|instagram|tiktok|settings|how (?:do|to|can))\b");
+    }
+
+    /// The same words Performance's tool is given, filled in by a question of its own.
+    public static async Task<FileFinder?> Ask(string text, OllamaModel model)
+    {
+        static string List(string[] names) => new JsonArray([.. names.Select(n => (JsonNode)n)]).ToJsonString();
+        var o = await PageSearch.Ask("""
+            Someone talks to their computer. Decide if they want a file or folder that is saved on this computer, and fill in what to look for. Reply with ONE JSON object.
+            "a_wants": "a saved file" or "something else". Searching the web, playing something, making something new or a question about how to do it is something else.
+            "b_name": what they call it, such as essay, tax return or biology. Empty if they only gave a kind, a folder or a day.
+            "c_kind": the kind of file, or "any".
+            "d_folder": "Downloads" if they say download or downloaded, "anywhere" if they name no folder.
+            "e_when": "most recent" for last, latest or newest, "any time" if they say nothing about when.
+            "f_then": "open the newest" only if they ask to open it, else "list them".
+            """, $"They said: \"{text}\"",
+            """{"type":"object","properties":{"a_wants":{"type":"string","enum":["a saved file","something else"]},"b_name":{"type":"string"},"c_kind":{"type":"string","enum":KINDS},"d_folder":{"type":"string","enum":FOLDERS},"e_when":{"type":"string","enum":TIMES},"f_then":{"type":"string","enum":["open the newest","list them"]}},"required":["a_wants","b_name","c_kind","d_folder","e_when","f_then"]}"""
+                .Replace("KINDS", List(KindNames)).Replace("FOLDERS", List(Folders)).Replace("TIMES", List(Times)), model, 160);
+        return (string?)o["a_wants"] == "a saved file" ? Filled(o, text) : null;
+    }
+
+    /// A kind or a day it was told outright is sometimes left out.
+    public static FileFinder Filled(JsonObject o, string text)
+    {
+        var lower = text.ToLowerInvariant();
+        var kind = KindNames.Skip(1).FirstOrDefault(k => System.Text.RegularExpressions.Regex.IsMatch(lower, $@"\b{k}s?\b")) ?? TaskAgent.Str(o, "c_kind") ?? "any";
+        var when = Times.Skip(1).FirstOrDefault(lower.Contains) ?? (System.Text.RegularExpressions.Regex.IsMatch(lower, @"\bthis (?:morning|afternoon|evening)\b|\btonight\b") ? "today" : TaskAgent.Str(o, "e_when") ?? "any time");
+        var name = System.Text.RegularExpressions.Regex.Replace(TaskAgent.Str(o, "b_name") ?? "", $@"(?i)\b{kind}s?\b", "");
+        return From(new JsonObject { ["name"] = name, ["kind"] = kind, ["folder"] = TaskAgent.Str(o, "d_folder") ?? "anywhere", ["when"] = when, ["then"] = TaskAgent.Str(o, "f_then") ?? "list them" });
+    }
+
     /// Reads the JSON the model's call became; null when it is something else.
     public static FileFinder? Read(string reply)
     {

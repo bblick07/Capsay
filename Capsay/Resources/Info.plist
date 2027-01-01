@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>6.4.0</string>
+	<string>6.4.2</string>
 	<key>CFBundleVersion</key>
-	<string>104</string>
+	<string>144</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -32,7 +32,7 @@
 		<true/>
 	</dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Mac Control uses this for dark mode, music, notes and reminders when you ask for them.</string>
+	<string>Mac Control uses this for dark mode, music, notes, reminders and browser tabs when you ask for them.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Capsay reads and adds events when you ask. Your calendar stays on this Mac unless you allow an online AI to see your screen.</string>
 	<key>NSContactsUsageDescription</key>

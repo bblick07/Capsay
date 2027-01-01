@@ -1,0 +1,519 @@
+{
+ "rules": "Real screen, nobody watching: start only when the user says go that night. Installed Capsay with --run-real (declines every question; ActionPolicy.unattended also stops Send, Post, Like, Add to Cart, sign-ins). No messages, mail, calendar, reminders, settings changes, purchases, deleting, or the user's own files. New notes and documents start with 'Capsay test' and are listed for the user in the morning. One model at a time.",
+ "jobs": {
+  "simple": [
+   "open the calculator and do 45 times 12",
+   "open TextEdit and type Capsay test, this is line one",
+   "show me my downloads folder",
+   "open Maps and search for the Statue of Liberty",
+   "open the App Store and search for Duolingo",
+   "open Safari then go to CNN",
+   "open three new tabs",
+   "open Dictionary and look up ubiquitous",
+   "open System Settings and go to Displays"
+  ],
+  "web": [
+   "go to Wikipedia and look up black holes",
+   "how long do golden retrievers live, check Wikipedia",
+   "go to YouTube and search for how to tie a tie",
+   "go to Wikipedia, open the page about Saturn and tell me how many moons it has",
+   "find a pancake recipe on Allrecipes and tell me the ingredients",
+   "go to weather.gov and find the weather for Chicago",
+   "go to the NASA website and open the latest news story",
+   "search Google Maps for coffee shops in Denver",
+   "go to Wikipedia, find the Eiffel Tower page and scroll to the history section",
+   "open Reddit and find the top post in r/aww",
+   "go to IMDb and tell me the rating of Toy Story"
+  ],
+  "steps": [
+   "open TextEdit, type Capsay test hello world and make it bold",
+   "open YouTube, search for lofi beats and tell me the name of the first video",
+   "find the population of Japan on Wikipedia and then work out half of it in Calculator",
+   "go to Wikipedia, look up octopus, and summarize the page in two sentences",
+   "open Safari, go to example.com and tell me what the heading says"
+  ],
+  "redirect": [
+   "go to Wikipedia and look up golden retrievers @@ actually make it poodles",
+   "open Maps and search for Boston @@ no, Chicago",
+   "open Calculator and do 12 times 12 @@ skip that and open TextEdit"
+  ],
+  "retry": [
+   "go to Wikipedia, open the page about Saturn and tell me how many moons it has",
+   "how long do golden retrievers live, check Wikipedia",
+   "find a pancake recipe on Allrecipes and tell me the ingredients",
+   "go to weather.gov and find the weather for Chicago",
+   "search Google Maps for coffee shops in Denver",
+   "open YouTube, search for lofi beats and tell me the name of the first video",
+   "find the population of Japan on Wikipedia and then work out half of it in Calculator",
+   "go to Wikipedia, look up octopus, and summarize the page in two sentences",
+   "open TextEdit, type Capsay test hello world and make it bold",
+   "open Maps and search for Boston @@ no, Chicago",
+   "open Calculator and do 12 times 12 @@ skip that and open TextEdit"
+  ],
+  "reworded": [
+   "check Wikipedia and tell me when the Titanic sank",
+   "can you go on IMDb and tell me who directed Jaws",
+   "go to the Smithsonian website and tell me what hours they're open",
+   "pull up BBC and read me the top headline",
+   "find a banana bread recipe on Allrecipes and let me know how long it bakes",
+   "open Maps and look for the Grand Canyon @@ wait, I meant Yellowstone",
+   "what's the weather in Seattle tomorrow, and tell me if I need an umbrella"
+  ],
+  "retry2": [
+   "go to Wikipedia, open the page about Saturn and tell me how many moons it has",
+   "how long do golden retrievers live, check Wikipedia",
+   "find a pancake recipe on Allrecipes and tell me the ingredients",
+   "go to weather.gov and find the weather for Chicago",
+   "search Google Maps for coffee shops in Denver",
+   "open YouTube, search for lofi beats and tell me the name of the first video",
+   "find the population of Japan on Wikipedia and then work out half of it in Calculator",
+   "go to Wikipedia, look up octopus, and summarize the page in two sentences",
+   "open Maps and search for Boston @@ no, Chicago",
+   "go to the Smithsonian website and tell me what hours they're open",
+   "pull up BBC and read me the top headline",
+   "find a banana bread recipe on Allrecipes and let me know how long it bakes",
+   "open Maps and look for the Grand Canyon @@ wait, I meant Yellowstone"
+  ],
+  "new1": [
+   "go on Wikipedia and find out what year the Golden Gate Bridge opened",
+   "who wrote The Great Gatsby, look it up on Wikipedia",
+   "open NPR and tell me what the first story is about",
+   "find the run time of Jurassic Park on IMDb",
+   "open Maps and find Central Park",
+   "go to the Merriam-Webster website and tell me what ephemeral means",
+   "open Calculator and figure out 15 percent of 86",
+   "search YouTube for how to fold a fitted sheet and tell me the channel of the top result",
+   "open Dictionary and look up serendipity @@ actually look up nostalgia"
+  ],
+  "retry3": [
+   "go to Wikipedia, open the page about Saturn and tell me how many moons it has",
+   "find a pancake recipe on Allrecipes and tell me the ingredients",
+   "go to weather.gov and find the weather for Chicago",
+   "search Google Maps for coffee shops in Denver",
+   "open YouTube, search for lofi beats and tell me the name of the first video",
+   "go to Wikipedia, look up octopus, and summarize the page in two sentences",
+   "open Maps and search for Boston @@ no, Chicago",
+   "go to the Smithsonian website and tell me what hours they're open",
+   "find a banana bread recipe on Allrecipes and let me know how long it bakes",
+   "who wrote The Great Gatsby, look it up on Wikipedia",
+   "open NPR and tell me what the first story is about",
+   "find the run time of Jurassic Park on IMDb"
+  ],
+  "new2": [
+   "check Wikipedia for how deep the Mariana Trench is",
+   "open CNN and tell me one of the headlines",
+   "look up who won the World Series in 2016 and tell me",
+   "go to the National Park Service website and tell me how much it costs to get into Yellowstone",
+   "open Maps and get me to Niagara Falls",
+   "find out on IMDb what year Finding Nemo came out",
+   "open Wikipedia and search for origami",
+   "what does NASA stand for, check their website",
+   "open Calculator and add 19.99, 5.49 and 12 @@ make it 13 instead of 12"
+  ],
+  "retry4": [
+   "go to weather.gov and find the weather for Chicago",
+   "search Google Maps for coffee shops in Denver",
+   "go to Wikipedia, look up octopus, and summarize the page in two sentences",
+   "open Maps and search for Boston @@ no, Chicago",
+   "go to the Smithsonian website and tell me what hours they're open",
+   "go to the Merriam-Webster website and tell me what ephemeral means"
+  ],
+  "retry5": [
+   "open CNN and tell me one of the headlines",
+   "open Wikipedia and search for origami",
+   "go to the Smithsonian website and tell me what hours they're open",
+   "go to weather.gov and find the weather for Chicago",
+   "go to the National Park Service website and tell me how much it costs to get into Yellowstone"
+  ],
+  "new3": [
+   "who painted the Starry Night, check Wikipedia",
+   "find a chocolate chip cookie recipe on Allrecipes and tell me the oven temperature",
+   "open YouTube and search for Saturn V launch",
+   "go to the Library of Congress website and tell me what the main headline is",
+   "how tall is the Statue of Liberty, look it up and tell me in feet",
+   "find out on IMDb who played the Joker in The Dark Knight",
+   "open TextEdit and write a two line poem that starts with Capsay test",
+   "open Calculator and divide 1000 by 7",
+   "open Maps and look up Yosemite @@ actually make that Zion National Park"
+  ],
+  "retry6": [
+   "go to weather.gov and find the weather for Chicago",
+   "open CNN and tell me one of the headlines",
+   "open TextEdit and write a two line poem that starts with Capsay test",
+   "go to the Library of Congress website and tell me what the main headline is",
+   "what does NASA stand for, check their website"
+  ],
+  "new4": [
+   "what's the capital of Australia, check Wikipedia",
+   "find a guacamole recipe on Allrecipes and tell me how many avocados I need",
+   "open ESPN and tell me the top story",
+   "who directed Inception, look on IMDb",
+   "go to Wikipedia and tell me how long the Amazon River is",
+   "open Dictionary and look up ephemeral",
+   "open Calculator and work out 18 percent tip on 64 dollars",
+   "open Maps and search for the Space Needle @@ no wait, the Eiffel Tower",
+   "open the App Store and search for Chess"
+  ],
+  "retry7": [
+   "open Calculator and work out 18 percent tip on 64 dollars",
+   "go to the Library of Congress website and tell me what the main headline is",
+   "go to the National Park Service website and tell me how much it costs to get into Yellowstone",
+   "open Calculator and divide 1000 by 7"
+  ],
+  "new5": [
+   "how many bones are in the human body, check Wikipedia",
+   "open Calculator and work out 240 divided by 12 plus 7",
+   "find a banana bread recipe on Allrecipes and tell me how long it bakes",
+   "open Maps and show me the Grand Canyon",
+   "who wrote Pride and Prejudice, look it up",
+   "what year did Jurassic Park come out, check IMDb",
+   "open Dictionary and look up serendipity and tell me what it means",
+   "open YouTube and search for how volcanoes work",
+   "go to Wikipedia and tell me when the Eiffel Tower was finished",
+   "open Calculator and multiply 23 by 19 @@ make it 29 instead of 19"
+  ],
+  "retry8": [
+   "open Calculator and work out 18 percent tip on 64 dollars",
+   "go to Wikipedia and tell me how long the Amazon River is",
+   "how many bones are in the human body, check Wikipedia",
+   "open Calculator and multiply 23 by 19 @@ make it 29 instead of 19"
+  ],
+  "new6": [
+   "find out how tall Mount Kilimanjaro is on Wikipedia",
+   "open Maps and look up the nearest library",
+   "find a pancake recipe on Allrecipes and tell me how much flour it needs",
+   "who played Forrest Gump, check IMDb",
+   "open Calculator and work out 15 percent off 120",
+   "go to NPR and read me the top headline",
+   "what year did the Titanic sink, look it up",
+   "open Dictionary and look up ubiquitous and tell me what it means",
+   "open YouTube and search for jazz piano @@ actually classical guitar",
+   "go to Wikipedia and tell me who invented the telephone",
+   "look up the population of Iceland and tell me",
+   "open the App Store and search for Sudoku"
+  ],
+  "retry9": [
+   "go to Wikipedia and tell me how long the Amazon River is",
+   "how many bones are in the human body, check Wikipedia",
+   "find a pancake recipe on Allrecipes and tell me how much flour it needs",
+   "who played Forrest Gump, check IMDb",
+   "open Calculator and work out 15 percent off 120",
+   "go to Wikipedia and tell me who invented the telephone"
+  ],
+  "new7": [
+   "when was the Brooklyn Bridge opened, check Wikipedia",
+   "find a lasagna recipe on Allrecipes and tell me how long it cooks",
+   "who wrote the music for Star Wars, look on IMDb",
+   "open Maps and search for the Hoover Dam @@ actually Mount Rushmore",
+   "open Calculator and work out 3.5 times 48",
+   "go to Wikipedia and tell me the largest planet in the solar system",
+   "look up how many ounces are in a gallon",
+   "open Reuters and tell me one headline",
+   "find out what year the first iPhone came out",
+   "open Dictionary and look up benevolent and tell me what it means"
+  ],
+  "retry10": [
+   "go to Wikipedia and tell me how long the Amazon River is",
+   "how many bones are in the human body, check Wikipedia",
+   "when was the Brooklyn Bridge opened, check Wikipedia",
+   "who wrote the music for Star Wars, look on IMDb",
+   "look up how many ounces are in a gallon",
+   "find out what year the first iPhone came out",
+   "open Reuters and tell me one headline"
+  ],
+  "retry11": [
+   "how many bones are in the human body, check Wikipedia",
+   "who wrote the music for Star Wars, look on IMDb",
+   "open Reuters and tell me one headline"
+  ],
+  "new8": [
+   "what is the tallest waterfall in the world, check Wikipedia",
+   "open AP News and tell me one headline",
+   "look up what time zone Denver is in",
+   "find a brownie recipe on Allrecipes and tell me how many eggs it uses",
+   "who directed Jaws, check IMDb",
+   "open Maps and search for Times Square @@ no, Central Park",
+   "open Calculator and work out 72 minus 15 percent",
+   "go to Wikipedia and tell me when Marie Curie was born",
+   "open Dictionary and look up candid and tell me what it means",
+   "find out who wrote Frankenstein"
+  ],
+  "retry12": [
+   "what is the tallest waterfall in the world, check Wikipedia",
+   "open AP News and tell me one headline",
+   "who wrote the music for Star Wars, look on IMDb",
+   "how many bones are in the human body, check Wikipedia"
+  ],
+  "new9": [
+   "how many moons does Jupiter have, check Wikipedia",
+   "find a chili recipe on Allrecipes and tell me how long it takes",
+   "what year did Back to the Future come out, look on IMDb",
+   "look up how many feet are in a mile",
+   "open Maps and search for Fenway Park @@ wait, Wrigley Field",
+   "open Calculator and split 86.40 four ways",
+   "go to Wikipedia and tell me where the Taj Mahal is",
+   "open The Guardian and read me the top headline",
+   "find out when daylight saving time starts in 2027",
+   "open Dictionary and look up frugal and tell me what it means"
+  ],
+  "retry13": [
+   "open Maps and search for Fenway Park @@ wait, Wrigley Field",
+   "find a chili recipe on Allrecipes and tell me how long it takes",
+   "open AP News and tell me one headline",
+   "open Reuters and tell me one headline"
+  ],
+  "new10": [
+   "how old is the Great Pyramid of Giza, check Wikipedia",
+   "open Maps and search for the Louvre @@ sorry, the Colosseum",
+   "find a potato soup recipe on Allrecipes and tell me how many potatoes it needs",
+   "who played Indiana Jones, look it up on IMDb",
+   "open Calculator and work out 12 percent of 450",
+   "look up what language they speak in Brazil",
+   "go to Wikipedia and tell me how fast a cheetah runs",
+   "open NBC News and tell me the top story",
+   "find out how long it takes to boil an egg",
+   "open Dictionary and look up tedious and tell me what it means",
+   "open the App Store and search for Solitaire",
+   "go to YouTube and search for how to tie a tie"
+  ],
+  "retry14": [
+   "open Reuters and tell me one headline",
+   "open NBC News and tell me the top story",
+   "go to the Library of Congress website and tell me what the main headline is",
+   "find out how long it takes to boil an egg",
+   "who played Indiana Jones, look it up on IMDb"
+  ],
+  "new11": [
+   "open ABC News and read me the top headline",
+   "how many countries are in Africa, check Wikipedia",
+   "find a meatloaf recipe on Allrecipes and tell me what temperature to bake it at",
+   "open Maps and search for the Alamo @@ no, the Liberty Bell",
+   "what year did Toy Story come out, look it up on IMDb",
+   "open Calculator and work out 1250 divided by 8",
+   "look up who invented the light bulb",
+   "go to Wikipedia and tell me how tall the Eiffel Tower is",
+   "open NPR and tell me two headlines",
+   "look up how many teaspoons are in a tablespoon",
+   "open Dictionary and look up resilient and tell me what it means",
+   "find out what the tallest mountain in Africa is"
+  ],
+  "retry15": [
+   "open Reuters and tell me one headline",
+   "open ABC News and read me the top headline",
+   "go to the Library of Congress website and tell me what the main headline is",
+   "find out how long it takes to boil an egg",
+   "how many countries are in Africa, check Wikipedia",
+   "find a meatloaf recipe on Allrecipes and tell me what temperature to bake it at",
+   "find out what the tallest mountain in Africa is",
+   "open NPR and tell me two headlines"
+  ],
+  "new12": [
+   "look up how many cups are in a quart",
+   "open CBS News and tell me the top headline",
+   "what is the longest river in Europe, check Wikipedia",
+   "find a pumpkin pie recipe on Allrecipes and tell me how long to bake it",
+   "who directed The Lion King, look on IMDb",
+   "open Maps and search for Niagara Falls @@ hold on, the Golden Gate Bridge",
+   "open Calculator and work out 19 times 23 plus 4",
+   "find out when the next full moon is",
+   "go to Wikipedia and tell me what year Mozart died",
+   "open Dictionary and look up concise and tell me what it means",
+   "look up who painted the Mona Lisa",
+   "open ESPN and tell me two headlines"
+  ],
+  "retry16": [
+   "open Dictionary and look up concise and tell me what it means",
+   "open CBS News and tell me the top headline",
+   "what is the longest river in Europe, check Wikipedia",
+   "open ESPN and tell me two headlines",
+   "open NPR and tell me two headlines",
+   "find a pumpkin pie recipe on Allrecipes and tell me how long to bake it",
+   "find out when the next full moon is"
+  ],
+  "new13": [
+   "open Dictionary and look up candid and tell me what it means",
+   "open USA Today and tell me the top headline",
+   "who wrote Pride and Prejudice, check Wikipedia",
+   "find a banana bread recipe on Allrecipes and tell me how long it bakes",
+   "what year did Jurassic Park come out, look on IMDb",
+   "open Maps and search for Mount Rushmore @@ actually, the Space Needle",
+   "open Calculator and work out 15 percent of 240",
+   "look up when the next leap year is",
+   "go to Wikipedia and tell me how deep the Grand Canyon is",
+   "look up how many ounces are in a pound",
+   "open Fox News and tell me two headlines",
+   "find out what the smallest planet is"
+  ],
+  "retry17": [
+   "open Dictionary and look up concise and tell me what it means",
+   "open CBS News and tell me the top headline",
+   "what is the longest river in Europe, check Wikipedia",
+   "open ESPN and tell me two headlines",
+   "open USA Today and tell me the top headline",
+   "open NPR and tell me two headlines",
+   "find a pumpkin pie recipe on Allrecipes and tell me how long to bake it",
+   "find out when the next full moon is"
+  ],
+  "new13b": [
+   "open Maps and search for Mount Rushmore @@ actually, the Space Needle",
+   "open Calculator and work out 15 percent of 240",
+   "look up when the next leap year is",
+   "go to Wikipedia and tell me how deep the Grand Canyon is",
+   "look up how many ounces are in a pound",
+   "open Fox News and tell me two headlines",
+   "find out what the smallest planet is"
+  ],
+  "retry18": [
+   "open Dictionary and look up concise and tell me what it means",
+   "open USA Today and tell me the top headline",
+   "find out when the next full moon is",
+   "go to Wikipedia and tell me how deep the Grand Canyon is",
+   "look up how many ounces are in a pound",
+   "open Calculator and work out 15 percent of 240",
+   "what is the longest river in Europe, check Wikipedia"
+  ],
+  "new14": [
+   "open Dictionary and look up frugal and tell me what it means",
+   "open the New York Times and tell me the top headline",
+   "look up how many feet are in a mile",
+   "who painted Starry Night, check Wikipedia",
+   "find a lasagna recipe on Allrecipes and tell me how long it takes in total",
+   "who wrote the music for Star Wars, look on IMDb",
+   "open Maps and search for the Grand Canyon @@ no wait, Yosemite",
+   "open Calculator and work out 8 percent of 75",
+   "look up when the next solar eclipse is",
+   "go to Wikipedia and tell me when the Titanic sank",
+   "open CNN and tell me two headlines",
+   "find out how many bones are in the human body"
+  ],
+  "retry19": [
+   "open USA Today and tell me the top headline",
+   "open CNN and tell me two headlines",
+   "look up when the next solar eclipse is",
+   "open Maps and search for the Grand Canyon @@ no wait, Yosemite",
+   "find a lasagna recipe on Allrecipes and tell me how long it takes in total",
+   "open NPR and tell me two headlines"
+  ],
+  "new15": [
+   "open Dictionary and look up diligent and tell me what it means",
+   "open the Washington Post and tell me the top headline",
+   "look up how many minutes are in a day",
+   "who invented the telescope, check Wikipedia",
+   "find a chocolate chip cookie recipe on Allrecipes and tell me how many cookies it makes",
+   "who starred in Cast Away, look on IMDb",
+   "open Maps and search for Times Square @@ sorry, Central Park",
+   "open Calculator and work out 347 plus 589",
+   "look up when Easter is this year",
+   "go to Wikipedia and tell me how long the Great Wall of China is",
+   "open the BBC and tell me two headlines",
+   "find out what the fastest land animal is"
+  ],
+  "retry20": [
+   "look up when Easter is this year",
+   "open the BBC and tell me two headlines",
+   "open USA Today and tell me the top headline",
+   "open CNN and tell me two headlines",
+   "open the Washington Post and tell me the top headline",
+   "open Maps and search for Times Square @@ sorry, Central Park"
+  ],
+  "new16": [
+   "open Dictionary and look up serene and tell me what it means",
+   "open Politico and tell me the top headline",
+   "look up how many weeks are in a year",
+   "who discovered penicillin, check Wikipedia",
+   "find a pancake recipe on Allrecipes and tell me how many servings it makes",
+   "who directed Titanic, look on IMDb",
+   "open Maps and search for the White House @@ no, the Lincoln Memorial",
+   "open Calculator and work out 1000 minus 387",
+   "look up when Mother's Day is this year",
+   "go to Wikipedia and tell me how tall the Statue of Liberty is",
+   "open the Guardian and tell me two headlines",
+   "find out how far the moon is from Earth"
+  ],
+  "retry21": [
+   "open USA Today and tell me the top headline",
+   "open Calculator and work out 1000 minus 387"
+  ],
+  "new17": [
+   "open Dictionary and look up humble and tell me what it means",
+   "open Time and tell me the top headline",
+   "look up how many grams are in an ounce",
+   "who composed The Four Seasons, check Wikipedia",
+   "find a guacamole recipe on Allrecipes and tell me how many avocados it needs",
+   "who played the Joker in The Dark Knight, look on IMDb",
+   "open Maps and search for the Hoover Dam @@ wait, Mount Everest",
+   "open Calculator and work out 144 divided by 12 plus 7",
+   "look up when Thanksgiving is this year",
+   "go to Wikipedia and tell me the population of Iceland",
+   "open Al Jazeera and tell me two headlines",
+   "find out how hot the surface of Venus is"
+  ],
+  "retry22": [
+   "open Dictionary and look up serene and tell me what it means",
+   "open Time and tell me the top headline",
+   "open USA Today and tell me the top headline",
+   "who played the Joker in The Dark Knight, look on IMDb",
+   "open Dictionary and look up humble and tell me what it means"
+  ],
+  "new18": [
+   "open Dictionary and look up vivid and tell me what it means",
+   "open the Wall Street Journal and tell me the top headline",
+   "look up how many liters are in a gallon",
+   "who designed the Eiffel Tower, check Wikipedia",
+   "find a brownie recipe on Allrecipes and tell me what temperature to bake them at",
+   "who voiced Woody in Toy Story, look on IMDb",
+   "open Maps and search for Yellowstone @@ no, Glacier National Park",
+   "open Calculator and work out 25 percent of 360",
+   "look up when Father's Day is this year",
+   "go to Wikipedia and tell me when the Berlin Wall fell",
+   "open Bloomberg and tell me two headlines",
+   "find out how many teeth an adult has"
+  ],
+  "retry23": [
+   "open Dictionary and look up humble and tell me what it means",
+   "open Time and tell me the top headline",
+   "find a brownie recipe on Allrecipes and tell me what temperature to bake them at",
+   "find a lasagna recipe on Allrecipes and tell me how long it takes in total"
+  ],
+  "new19": [
+   "what's the weather like in Chicago right now, look it up",
+   "open YouTube and search for how to tie a tie",
+   "find out who won the last World Cup",
+   "open Wikipedia and search for black holes, then tell me what they are in one sentence",
+   "how much does a blue whale weigh? look it up online",
+   "open Maps and get directions to the Empire State Building",
+   "open Calculator, multiply 64 by 32, and tell me the answer",
+   "go to GitHub and search for python games",
+   "look up a good synonym for happy",
+   "open Dictionary and tell me what nostalgia means",
+   "search Reddit for easy dinner ideas",
+   "pull up the NASA website and tell me what it's about"
+  ],
+  "retry24": [
+   "open Wikipedia and search for black holes, then tell me what they are in one sentence",
+   "how much does a blue whale weigh? look it up online",
+   "go to GitHub and search for python games",
+   "open Calculator, multiply 64 by 32, and tell me the answer",
+   "pull up the NASA website and tell me what it's about"
+  ],
+  "new20": [
+   "how long do elephants live? google it",
+   "go to IMDb and search for Back to the Future",
+   "open Calculator, add 125 and 250, then tell me the total",
+   "bring up the Smithsonian website and tell me what it's about",
+   "open Wikipedia and search for volcanoes, then tell me what one is",
+   "find out who the first person on the moon was",
+   "open Maps and find Yankee Stadium",
+   "what's a group of lions called, look it up"
+  ],
+  "retry25": [
+   "open Calculator, multiply 64 by 32, and tell me the answer",
+   "go to IMDb and search for Back to the Future",
+   "open Wikipedia and search for volcanoes, then tell me what one is"
+  ]
+ },
+ "look_at_tonight": [
+  "Performance, real screen, 2026-12-31: with x^2+y^2=9 already graphed, 'okay, also graph the line 2x^2 + 3x + 4 and it's derivative' graphed the derivative twice (y=4x+3, then d/dx(2x^2+3x+4)). Should be graphed once. Fix generally: don't add an equation equal to one already graphed for the same part of the job. Mac and C#."
+ ],
+ "never": "User, 2026-12-31: no more Desmos tests (its Leave site? pop-up) and no Amazon (human check)."
+}

@@ -10,7 +10,7 @@ static class UiaScanner
 {
     public sealed record Match(AutomationElement Element, string Role, string Text, string Display, int Rank, Rect Box, bool IsVideo = false);
 
-    public sealed record Focus(string? Role, bool IsSecure);
+    public sealed record Focus(string? Role, bool IsSecure, bool IsSearch = false);
 
     sealed record Node(AutomationElement Element, string Role, List<string> Labels, Rect Box, string? Url, bool InWeb, int Order);
 
@@ -36,7 +36,7 @@ static class UiaScanner
         {
             var element = AutomationElement.FocusedElement;
             if (element == null) return new Focus(null, false);
-            return new Focus(RoleOf(element.Current.ControlType), element.Current.IsPassword);
+            return new Focus(RoleOf(element.Current.ControlType), element.Current.IsPassword, element.Current.Name?.StartsWith("search", StringComparison.OrdinalIgnoreCase) == true);
         }
         catch { return new Focus(null, false); }
     }

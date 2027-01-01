@@ -15,6 +15,8 @@ sealed class ActionExecutor
     public Action<bool> SetPanelClickThrough = _ => { };
     /// Set while a task runs: the job the person asked for. Only clicks that spend money, delete,
     /// sign out or send something not asked for then stop to ask.
+    /// What was typed into a note or document last.
+    string written = "";
     public string? TaskGoal;
 
     public static readonly Dictionary<string, string> Sites = new()
@@ -37,6 +39,7 @@ sealed class ActionExecutor
             case PcAction.Click click: return await Click(click.Label, token);
             case PcAction.TypeText type:
                 await Approve(action, "", token);
+                await Task.Run(() => { if (System.Windows.Automation.AutomationElement.FocusedElement is { } at) SparesNames(at); }, token);
                 await InputInjector.Type(type.Text, token);
                 // Typed into Desmos rather than graphed: still what "its derivative" is about.
                 if (OnDesmos() && SpokenMath.Written(type.Text) is { } typed) LastFormula = typed;
@@ -221,10 +224,20 @@ sealed class ActionExecutor
         {
             BringToFront(open.Window);
             await ForegroundApp.WaitUntilInFront(f => f.Window == open.Window, token);
-            if (await Task.Run(() => TabReuse.Try(open.Window, url, label), token)) return $"Opened {label} in {open.Name}";
+            if (await Task.Run(() => TabReuse.Try(open.Window, url, label, ActionEngine.SturdyNow && TaskGoal != null), token)) return $"Opened {label} in {open.Name}";
         }
         var before = Native.GetForegroundWindow();
-        try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+        // "Open Edge, then go to CNN" stays in Edge: the browser in front, else the default one.
+        var started = false;
+        if (ForegroundApp.Current() is { IsSelf: false } front ? front.IsBrowser : AppWatcher.ForReading is { IsBrowser: true })
+            try
+            {
+                var inFront = ForegroundApp.Current() is { IsSelf: false } now ? now : AppWatcher.ForReading!;
+                using var running = Process.GetProcessById((int)inFront.Pid);
+                if (running.MainModule?.FileName is { } exe) started = Process.Start(new ProcessStartInfo(exe) { ArgumentList = { url.AbsoluteUri } }) != null;
+            }
+            catch { }
+        try { if (!started) Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
         catch { throw new SayException("No web browser is set up on this PC."); }
         await ForegroundApp.WaitUntilInFront(f => f.IsBrowser && (f.Window != before || true), token);
         var browser = ForegroundApp.Current();
@@ -318,7 +331,7 @@ sealed class ActionExecutor
         return new ActionContext
         {
             Process = app.Process, AppName = app.Name, IsBrowser = app.IsBrowser || app.IsChromium,
-            FocusedRole = focus.Role, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, KeepsFiles = ActionEngine.Performing,
+            FocusedRole = focus.Role, FocusedIsSearch = ActionEngine.SturdyNow && focus.IsSearch, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, KeepsFiles = ActionEngine.Performing,
         };
     }
 
@@ -444,19 +457,65 @@ sealed class ActionExecutor
         return done;
     }
 
+    /// Opens a link's own address, after the same question a click on it would get.
+    public async Task<string> Follow(UiaScanner.TaskNode node, Uri url, CancellationToken token)
+    {
+        var label = node.Labels.FirstOrDefault() ?? "";
+        await Approve(new PcAction.Click(label), string.Join(" | ", node.Labels), token);
+        await Run(new PcAction.Browse(url, url.Host), token);
+        return $"Opened \"{Text.Brief(label)}\"";
+    }
+
     /// Puts text into a field the task loop picked: focused directly, a native field gets its value
     /// set in one go and checked, a web field is typed into (pages often ignore a value set from outside).
-    public async Task<string> Fill(UiaScanner.TaskNode node, string text, ForegroundApp app, CancellationToken token)
+    void SparesNames(System.Windows.Automation.AutomationElement field)
+    {
+        var parents = new List<string>();
+        var old = "";
+        try
+        {
+            if (!ActionEngine.SturdyNow || field.Current.ControlType != System.Windows.Automation.ControlType.Edit) return;
+            if (field.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out var pattern)) old = ((System.Windows.Automation.ValuePattern)pattern).Current.Value ?? "";
+            var at = System.Windows.Automation.TreeWalker.ControlViewWalker.GetParent(field);
+            for (var i = 0; i < 6 && at != null; i++)
+            {
+                if (at.Current.ControlType == System.Windows.Automation.ControlType.Document) return; // a web page
+                parents.Add(at.Current.ControlType.ProgrammaticName.Split('.')[^1].ToLowerInvariant());
+                at = System.Windows.Automation.TreeWalker.ControlViewWalker.GetParent(at);
+            }
+        }
+        catch { return; }
+        if (ActionPolicy.IsSomeonesName(old, written, parents, TaskGoal ?? "")) throw new SayException("That box is the name of a folder or file in a list, not a place to write, so nothing was typed. Press the New button, then type in the big empty page.");
+    }
+
+    public async Task<string> Fill(UiaScanner.TaskNode node, string text, ForegroundApp app, CancellationToken token, Func<Task>? ready = null)
     {
         var name = Text.Brief(node.Labels.FirstOrDefault() ?? "the field");
         if (node.IsPassword) throw new SayException("I don't type into password fields.");
+        if (!node.InWeb && node.Element != null) await Task.Run(() => SparesNames(node.Element), token);
         var focused = node.Element != null && await Task.Run(() =>
         {
             try { node.Element.SetFocus(); return node.Element.Current.HasKeyboardFocus; } catch { return false; }
         }, token);
         if (!focused) await Press(node, app, token);
         await Task.Delay(30, token);
+        if (ready != null) await ready();
         await Approve(new PcAction.TypeText(text), "", token); // judged against the field now focused: never a password field
+        if (ready != null && !node.InWeb && node.Role is "document" or "edit" && ActionPolicy.Documents.Contains(app.Process))
+        {
+            switch (ActionPolicy.FillingFor(text, node.Value ?? "", written, TaskGoal ?? ""))
+            {
+                case ActionPolicy.Filling.Already: throw new SayException("Those words are already written there, so nothing was typed. Do the next step, or reply done.");
+                case ActionPolicy.Filling.NeedsNew: throw new SayException("This one already has words in it, so nothing was typed. Make a new one first, with its New button or the keys ctrl and n, then type.");
+                case ActionPolicy.Filling.Append:
+                    InputHold.Check(token);
+                    if (Shortcut.Parse(["ctrl", "end"]) is { } end) InputInjector.Press(end);
+                    await InputInjector.Type("\n" + text, token);
+                    written = node.Value + text;
+                    return $"Typed \"{Text.Brief(text)}\" at the end of what was there";
+                default: written = text; break;
+            }
+        }
         if (node.Element != null && !node.InWeb && ActionPolicy.IsTextRole(node.Role) && await Task.Run(() =>
             {
                 try

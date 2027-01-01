@@ -6,6 +6,33 @@ namespace Capsay;
 /// returns it with the words that are left.
 sealed record When(DateTime Date, bool HasTime, string Rest)
 {
+    /// "Every Monday" is "week", "every day" is "day"; "other week" is every second one.
+    public string? Every { get; init; }
+
+    /// "Every Monday at 8": what repeats, and the words without it.
+    public static (string every, string rest)? Repeating(string text)
+    {
+        var r = Regex.Match(text, @"(?i)\b(?:every (?:single |other )?(?:day|morning|afternoon|evening|night|weekday|week|month|year|(?=(?:sun|mon|tues|wednes|thurs|fri|satur)day\b))|(?:daily|weekly|monthly|yearly)\b)");
+        if (!r.Success) return null;
+        var said = r.Value.ToLowerInvariant();
+        var part = new[] { "morning", "afternoon", "evening", "night" }.FirstOrDefault(said.Contains);
+        var bare = new[] { "every", "single", "other" }.Any(said.TrimEnd().EndsWith);
+        var every = said.Contains("month") ? "month" : said.Contains("year") ? "year" : said.Contains("weekday") ? "weekday" : said.Contains("week") || bare ? "week" : "day";
+        return ((said.Contains("other") && every != "weekday" ? "other " : "") + every, text[..r.Index] + (part == null ? "" : part == "night" ? "at night" : $"in the {part}") + text[(r.Index + r.Length)..]);
+    }
+
+    /// The time after `date` that a repeating reminder is due.
+    public static DateTime Following(DateTime date, string every, DateTime now)
+    {
+        var unit = every.Replace("other ", "");
+        int step = unit == every ? 1 : 2;
+        for (int n = step; ; n += step)
+        {
+            var next = unit switch { "month" => date.AddMonths(n), "year" => date.AddYears(n), "week" => date.AddDays(7 * n), _ => date.AddDays(n) };
+            if (next > now && (unit != "weekday" || !(next.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday))) return next;
+        }
+    }
+
     static readonly Dictionary<string, double> Numbers = new(StringComparer.OrdinalIgnoreCase)
     {
         ["a"] = 1, ["an"] = 1, ["one"] = 1, ["two"] = 2, ["three"] = 3, ["four"] = 4, ["five"] = 5, ["six"] = 6, ["seven"] = 7, ["eight"] = 8, ["nine"] = 9,
@@ -46,7 +73,7 @@ sealed record When(DateTime Date, bool HasTime, string Rest)
             first ??= m.Index;
             lastEnd = m.Index + m.Length;
         }
-        if (total <= 0 || first == null) return null;
+        if (total <= 0 || total > 3.2e9 || first == null) return null; // a century at most
         return ((int)total, first.Value, lastEnd - first.Value);
     }
 
@@ -65,6 +92,14 @@ sealed record When(DateTime Date, bool HasTime, string Rest)
         static string Tidy(string s) =>
             Regex.Replace(Text.Collapse(s), @"\s+([,.?!])", "$1").Trim(' ', ',', '.');
 
+        // "Half past six" and "quarter to seven".
+        var part = Regex.Match(rest, @"(?i)\b(?:at )?(?:a )?(half past|quarter past|quarter after|quarter to|quarter of|quarter till) (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b");
+        if (part.Success && Number(part.Groups[2].Value) is double said)
+        {
+            var kind = part.Groups[1].Value.ToLowerInvariant();
+            var before = !kind.StartsWith("half") && !kind.EndsWith("past") && !kind.EndsWith("after");
+            rest = rest[..part.Index] + $"at {(before ? ((int)said + 10) % 12 + 1 : (int)said)}:{(kind.StartsWith("half") ? "30" : before ? "45" : "15")}" + rest[(part.Index + part.Length)..];
+        }
         var inMatch = Regex.Match(rest, $@"(?i)\bin (?={NumberPattern}\b|half)");
         if (inMatch.Success)
         {
@@ -78,7 +113,7 @@ sealed record When(DateTime Date, bool HasTime, string Rest)
         DateTime? day = null;
         int? defaultHour = null;
         var today = now.Date;
-        if (Take(@"\bday after tomorrow\b") != null) day = today.AddDays(2);
+        if (Take(@"\b(?:on )?(?:the )?day after tomorrow\b") != null) day = today.AddDays(2);
         else if (Take(@"\btomorrow\b") != null) day = today.AddDays(1);
         else if (Take(@"\btonight\b") != null) { day = today; defaultHour = 20; }
         else if (Take(@"\btoday\b") != null) day = today;
@@ -98,6 +133,11 @@ sealed record When(DateTime Date, bool HasTime, string Rest)
                 day = d < today ? d.AddYears(1) : d;
             }
             catch { }
+        }
+        else if (Take(@"\b(?:on|by|for) the (\d{1,2})(?:st|nd|rd|th)\b") is { } dg && int.TryParse(dg[1], out var nth) && nth is >= 1 and <= 31)
+        {
+            // The next month that has such a day.
+            for (var d = today; day == null; d = d.AddDays(1)) if (d.Day == nth) day = d;
         }
         int? hour = null;
         int minute = 0;

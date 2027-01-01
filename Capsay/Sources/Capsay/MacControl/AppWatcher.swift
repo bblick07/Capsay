@@ -25,7 +25,7 @@ enum AppWatcher {
     }
 
     private static func note(_ app: NSRunningApplication?) {
-        guard let app, app.processIdentifier != getpid() else { return }
+        guard let app, app.processIdentifier != getpid(), !isNotice(app) else { return }
         lastOther = app
         if prepareBrowsers { prepare(app) }
     }
@@ -36,11 +36,21 @@ enum AppWatcher {
         Task.detached { AXScanner.exposeWebContent(pid) }
     }
 
+    /// macOS's own notices and permission questions ("Unable to connect"): for the person, never part of a job.
+    static func isNotice(_ app: NSRunningApplication?) -> Bool { app?.bundleIdentifier == "com.apple.UserNotificationCenter" }
+
+    /// A notice took the front: the app the job was in comes back, and the notice stays for the person, unanswered.
+    static func leaveNotice() async {
+        guard isNotice(NSWorkspace.shared.frontmostApplication), let other = lastOther, !other.isTerminated else { return }
+        other.activate()
+        try? await Task.sleep(for: .milliseconds(250))
+    }
+
     /// The app in front, or the one before it if that is Capsay. Only for reading: keys and
     /// clicks always go to whatever is really in front.
     static var forReading: NSRunningApplication? {
         let front = NSWorkspace.shared.frontmostApplication
-        guard front?.processIdentifier == getpid(), let other = lastOther, !other.isTerminated else { return front }
+        guard front?.processIdentifier == getpid() || isNotice(front), let other = lastOther, !other.isTerminated else { return front }
         return other
     }
 }

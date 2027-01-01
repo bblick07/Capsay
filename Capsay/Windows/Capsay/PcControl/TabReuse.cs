@@ -9,7 +9,8 @@ namespace Capsay;
 static class TabReuse
 {
     /// False when nothing fits or the browser can't be read, so the page opens normally.
-    public static bool Try(IntPtr hWnd, Uri url, string label)
+    /// `exact`: for a job, which needs that very page and not whatever an older tab on the site still shows.
+    public static bool Try(IntPtr hWnd, Uri url, string label, bool exact = false)
     {
         try
         {
@@ -25,7 +26,7 @@ static class TabReuse
                     .Cast<AutomationElement>().ToList();
                 var titles = tabs.Select(t => Regex.Replace(t.Current.Name, @"^\(\d+\+?\)\s*", "").Split(" - Memory usage")[0].Trim()).ToList();
                 int i = titles.FindIndex(t => t.Equals(label, StringComparison.OrdinalIgnoreCase));
-                if (i < 0 && !onSite) i = titles.FindIndex(t => t.EndsWith(" - " + label, StringComparison.OrdinalIgnoreCase));
+                if (i < 0 && !onSite && !exact) i = titles.FindIndex(t => t.EndsWith(" - " + label, StringComparison.OrdinalIgnoreCase));
                 if (i >= 0) return Select(tabs[i]);
             }
             return onSite && Navigate(address!, url.AbsoluteUri);

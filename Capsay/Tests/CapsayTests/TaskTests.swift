@@ -235,6 +235,7 @@ final class VersionNumberTests: XCTestCase {
 /// A fake app whose Save button never works.
 @MainActor
 private final class BrokenSave: TaskWorld {
+        func page() async -> String { "" }
     let el = AXUIElementCreateApplication(1)
     var actions = 0
     func look() async -> TaskAgent.Screen {
@@ -401,6 +402,7 @@ final class HandOffDoneTests: XCTestCase {
 /// A shop page whose model wants to stop without adding anything.
 @MainActor
 private final class Shop: TaskWorld {
+    func page() async -> String { "" }
     let el = AXUIElementCreateApplication(1)
     var clicked: [String] = []
     func look() async -> TaskAgent.Screen {

@@ -9,6 +9,7 @@ sealed record ActionContext
     public string AppName { get; init; } = "";
     public bool IsBrowser { get; init; }               // Chromium, Firefox or Electron content
     public string? FocusedRole { get; init; }          // UI Automation control type of the focused element, if known
+    public bool FocusedIsSearch { get; init; }         // the box calls itself a search
     public bool FocusedIsSecure { get; init; }         // password field
     public string ElementText { get; init; } = "";     // every label of the element about to be clicked
     public string? TaskGoal { get; init; }             // set while a task runs: the job the person asked for
@@ -30,6 +31,30 @@ static class ActionPolicy
     public static readonly HashSet<string> Terminals =
         ["windowsterminal", "wt", "cmd", "powershell", "pwsh", "conhost", "openconsole", "wezterm-gui", "alacritty", "mintty", "putty", "kitty", "hyper", "tabby", "warp", "wsl", "bash"];
     /// Editors with a built-in terminal, where Enter or a paste may run something.
+    /// Notes and documents: a new line is only a new line, and what is in them is the person's.
+    /// "64*" waits for its other half: clearing before "18/100=" threw the 64 away.
+    public static bool IsOpenSum(string text) => text.TrimEnd() is { Length: > 0 } t && "+-*/(×÷−".Contains(t[^1]);
+
+    /// A folder's or file's name in a list becomes a text box when it is clicked twice: typing there renames it.
+    public static bool IsSomeonesName(string old, string mine, IEnumerable<string> parents, string goal) =>
+        old.Length > 0 && old != mine && parents.Any(p => p is "tree" or "treeitem" or "list" or "listitem")
+        && !Regex.IsMatch(goal, @"(?i)\b(?:renam\w*|names?|titles?|labels?|calls?|called)\b");
+
+    public static readonly HashSet<string> Documents = ["notepad", "winword", "wordpad", "onenote", "gedit", "gnome-text-editor", "kate", "soffice.bin"];
+
+    public enum Filling { Fresh, Replace, Append, Already, NeedsNew }
+    /// What typing into a note or document does to the words already in it: only Capsay's own are ever replaced.
+    public static Filling FillingFor(string text, string existing, string mine, string goal)
+    {
+        static string Bare(string s) => string.Concat(s.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+        string old = Bare(existing), fresh = Bare(text);
+        if (old.Length == 0 && existing.Trim().Length == 0) return Filling.Fresh;
+        if (fresh.Length > 0 && old.Contains(fresh)) return Filling.Already;
+        if (old.Length > 0 && old == Bare(mine)) return fresh.Contains(old) ? Filling.Replace : Filling.Append;
+        if (Regex.IsMatch(goal, @"(?i)\b(?:replace|rewrite|overwrite|start over|erase|clear)\b")) return Filling.Replace;
+        return Regex.IsMatch(goal, @"(?i)\bnew\s+(?:\w+\s+)?(?:note|document|doc|page|file|letter|memo)\b") ? Filling.NeedsNew : Filling.Append;
+    }
+
     public static readonly HashSet<string> Editors = ["code", "code - insiders", "cursor", "windsurf", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "clion64", "goland64", "zed", "sublime_text", "eclipse", "notepad++"];
     public static readonly HashSet<string> Messaging =
         ["outlook", "olk", "hxoutlook", "thunderbird", "slack", "discord", "whatsapp", "telegram", "signal", "teams", "ms-teams", "messenger", "zoom", "skype", "claude", "chatgpt", "phoneexperiencehost", "mail"];
@@ -54,12 +79,12 @@ static class ActionPolicy
     {
         var s = new HashSet<string>
         {
-            "escape", "tab", "shift+tab", "space", "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "f5",
+            "escape", "tab", "shift+tab", "space", "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "f5", "f11",
             "alt+tab", "alt+shift+tab", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+shift+n", "ctrl+shift+z", "ctrl+y",
             "ctrl+=", "ctrl+-", "ctrl+0", "alt+left", "alt+right", "ctrl+home", "ctrl+end", "ctrl+pageup", "ctrl+pagedown",
-            "ctrl+shift+=", "win+left", "win+right", "win+up", "win+down", "win+d",
+            "ctrl+shift+=", "win+left", "win+right", "win+up", "win+down", "win+d", "ctrl+win+left", "ctrl+win+right",
         };
-        foreach (var key in "twlrnfgcazsmhb123456789") s.Add($"ctrl+{key}");
+        foreach (var key in "twlrnfgcazsmhbiu123456789") s.Add($"ctrl+{key}");
         // Not harmless everywhere: Ctrl-D bookmarks or deletes, Ctrl-K clears, Ctrl-O opens, Ctrl-X cuts, Ctrl-P prints.
         foreach (var key in "dkoxp") s.Remove($"ctrl+{key}");
         return s;
@@ -127,7 +152,8 @@ static class ActionPolicy
                 if (OffLimits.Contains(c.Process)) return new Verdict.Refuse("I don't type into system prompts.");
                 if (c.FocusedIsSecure) return new Verdict.Refuse("I don't type into password fields.");
                 if (Terminals.Contains(c.Process) || IsSensitive(c.Process)) return new Verdict.Confirm($"Type \"{Text.Brief(t.Text)}\" in {c.AppName}?");
-                if (t.Text.Contains('\n')) return new Verdict.Confirm($"Type several lines in {c.AppName}?");
+                // In a note or a document a new line is only a new line.
+                if (t.Text.Contains('\n') && !(c.Process is "notepad" or "winword" or "wordpad" or "gedit" or "gnome-text-editor" or "kate" or "soffice.bin" && IsTextRole(c.FocusedRole))) return new Verdict.Confirm($"Type several lines in {c.AppName}?");
                 // With no text field focused, letters are shortcuts on many pages (# deletes mail in Gmail).
                 if (c.IsBrowser && !IsTextRole(c.FocusedRole)) return new Verdict.Confirm($"No text field is selected. Type \"{Text.Brief(t.Text)}\" anyway?");
                 return new Verdict.Run();
@@ -143,8 +169,10 @@ static class ActionPolicy
                 if (name == "enter")
                 {
                     if (c.KeepsFiles && Calculators.Contains(c.Process)) return new Verdict.Run(); // equals, and nothing else
+                    if (ActionEngine.SturdyNow && Documents.Contains(c.Process) && IsTextRole(c.FocusedRole) && !c.FocusedIsSecure) return new Verdict.Run(); // only a new line
                     if (c.FocusedIsSecure || Editors.Contains(c.Process) || Messaging.Contains(c.Process)) return ask;
                     // In web text areas Enter usually sends (chat, mail, comments); in single-line fields it searches.
+                    if (c.IsBrowser && c.FocusedIsSearch && IsTextRole(c.FocusedRole)) return new Verdict.Run();
                     if (c.IsBrowser) return c.FocusedRole is "edit" or "combo box" ? new Verdict.Run() : ask;
                     return IsTextRole(c.FocusedRole) ? new Verdict.Run() : ask; // otherwise it may press a dialog's default button
                 }
@@ -176,6 +204,8 @@ static class ActionPolicy
         string[] lasting = ["delete", "erase", "trash", "uninstall", "discard", "empty trash", "empty recycle bin", "sign out", "log out", "logout", "deactivate", "revoke"];
         string[] sending = ["send", "post", "publish", "tweet", "reply", "forward", "share", "invite"];
         if (Has(label, money) || Has(label, lasting)) return true;
+        // "Stars Share Their Favorite Moments From the Set" is a headline, not a Share button.
+        if (!Has(label, ["send"]) && !label.Contains('$') && label.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 6) return false;
         if (Has(label, sending)) return !Has(goal, [.. sending, "text", "message", "email", "tell"]);
         if (label.Contains('$') && Has(label, ["order", "pay", "buy"])) return true;
         return false;

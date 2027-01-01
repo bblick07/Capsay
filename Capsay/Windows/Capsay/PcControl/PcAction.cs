@@ -185,7 +185,7 @@ sealed record Shortcut
 
     public Shortcut(IEnumerable<string> modifiers, string key) { Modifiers = [.. modifiers]; Key = key; }
 
-    public static readonly HashSet<string> NamedKeys = ["enter", "escape", "tab", "space", "backspace", "delete", "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "f4", "f5"];
+    public static readonly HashSet<string> NamedKeys = ["enter", "escape", "tab", "space", "backspace", "delete", "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "f4", "f5", "f11"];
 
     public static Shortcut? Parse(IEnumerable<string> keys)
     {
@@ -240,7 +240,7 @@ sealed record Shortcut
             var parts = order.Where(o => Modifiers.Contains(o.Item1)).Select(o => o.Item2).ToList();
             parts.Add(Key.Length == 1 ? Key.ToUpperInvariant() : Key switch
             {
-                "pageup" => "Page Up", "pagedown" => "Page Down", "f4" => "F4", "f5" => "F5",
+                "pageup" => "Page Up", "pagedown" => "Page Down", "f4" => "F4", "f5" => "F5", "f11" => "F11",
                 _ => char.ToUpperInvariant(Key[0]) + Key[1..],
             });
             return string.Join("+", parts);

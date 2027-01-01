@@ -13,6 +13,7 @@ CASES = [
     (A, 1, "skip the derivative", ["graph x^2", "screenshot", "send jordan"]),
     ("graph y equals 2x plus 1 in Desmos and take a screenshot and text it to Mom", 1, "text it to Dad", ["graph 2x+1", "screenshot", "send dad"]),
     ("graph y equals 2x plus 1 in Desmos and take a screenshot and text it to Mom", 1, "I meant 3x plus 1", ["graph 2x+1", "graph 3x+1", "screenshot", "send mom"]),
+    (A, 1, "they get pools", ["graph x^2", "derivative", "screenshot", "send jordan"]), # misheard: nothing changes
     ("take a screenshot and send it to Leo", 1, "send it to Nina too", ["screenshot", "send leo", "send nina"]),
 ]
 class Case(S.GraphAndSend):

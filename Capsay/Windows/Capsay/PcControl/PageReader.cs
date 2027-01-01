@@ -14,7 +14,39 @@ static class PageReader
     // A summary samples the whole page in about 2,000 tokens.
     const int LongLimit = 8000;
 
-    public static Page? Read(IntPtr hWnd, bool whole = false)
+    /// A page's headings in reading order, the short ones ("Politics", "Sign up") left out.
+    public static List<string> Headlines(IntPtr hWnd)
+    {
+        var found = new List<string>();
+        try
+        {
+            if (UiaScanner.Window(hWnd) is not { } window) return found;
+            var heading = new NotCondition(new PropertyCondition(AutomationElementIdentifiers.HeadingLevelProperty, AutomationHeadingLevel.None));
+            foreach (AutomationElement h in window.FindAll(TreeScope.Descendants, heading))
+            {
+                var text = string.Join(' ', (h.Current.Name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                if (text.Split(' ').Length >= 4 && text.Length < 220 && !found.Contains(text)) found.Add(text);
+                if (found.Count == 12) break;
+            }
+        }
+        catch { } // the page changed while it was read
+        if (found.Count >= 5) return found;
+        // Some news sites mark no headings: there, the long links are the stories.
+        try
+        {
+            if (UiaScanner.Window(hWnd) is { } page)
+                foreach (AutomationElement link in page.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)))
+                {
+                    var text = string.Join(' ', (link.Current.Name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                    if (text.Split(' ').Length >= 6 && text.Length < 220 && !found.Contains(text)) found.Add(text);
+                    if (found.Count == 12) break;
+                }
+        }
+        catch { }
+        return found;
+    }
+
+    public static Page? Read(IntPtr hWnd, bool whole = false, bool everything = false)
     {
         var window = UiaScanner.Window(hWnd);
         if (window == null) return null;
@@ -40,7 +72,7 @@ static class PageReader
             {
                 var text = ((TextPattern)p).DocumentRange.GetText(whole ? 40 * LongLimit : Limit * 3);
                 var lines = text.Split('\n').Select(l => Text.Collapse(l)).Where(l => l.Length > 0);
-                var clean = whole ? Whole(lines) : Assemble(lines);
+                var clean = whole ? Whole(lines, everything) : Assemble(lines);
                 if (clean.Length > 0) return new Page(clean, url);
             }
         }
@@ -72,13 +104,17 @@ static class PageReader
                 (frame.IntersectsWith(box) ? onScreen : offScreen).Add(name);
                 inOrder.Add(name);
             }
-            var all = whole ? Whole(inOrder) : Assemble(onScreen.Concat(offScreen));
+            var all = whole ? Whole(inOrder, everything) : Assemble(onScreen.Concat(offScreen));
             return all.Length == 0 ? null : new Page(all, url);
         }
         catch { return null; }
     }
 
-    static string Whole(IEnumerable<string> pieces) => Spread(Assemble(Trim(pieces), 40 * LongLimit), LongLimit);
+    static string Whole(IEnumerable<string> pieces, bool everything)
+    {
+        var all = Assemble(Trim(pieces), 40 * LongLimit);
+        return everything ? all : Spread(all, LongLimit);
+    }
 
     /// Without the reference list and what follows it, and without long passages a second time.
     static IEnumerable<string> Trim(IEnumerable<string> pieces)

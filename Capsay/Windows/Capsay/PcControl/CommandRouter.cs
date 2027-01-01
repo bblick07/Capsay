@@ -108,7 +108,7 @@ static class QuickCommand
         if (PcAction.Direct(utterance) is { } direct) return direct;
         var text = Regex.Replace(utterance.Trim(), @"[.!]+$", "");
         text = Regex.Replace(text, @"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+", "");
-        text = Regex.Replace(text, @"(?i),?\s+please$", "");
+        text = Regex.Replace(text, @"(?i),?\s+please\??$", "");
         var asked = Regex.Match(text, @"^(?i)(?:can|could|would|will) you (?:please )?");
         if (asked.Success)
         {
@@ -135,13 +135,25 @@ static class QuickCommand
                 try { return PcAction.Browsing(null, PcAction.Unquote(found), site); } catch { return null; }
         if (Text.Capture(text, @"^search youtube for\s+(.{2,120})$") is string yt && !HasSecondStep(yt))
             try { return PcAction.Browsing(null, PcAction.Unquote(yt), "youtube"); } catch { return null; }
-        if (Text.Capture(text, @"^(?:google|search google for|search for)\s+(.{2,120})$") is string q && !HasSecondStep(q))
+        // "Write down this address": what is meant is on the screen, not in the words.
+        if (Text.Capture(text, @"^(?:(?:make|take|create|add|write)(?: me)? a (?:quick )?note(?:(?: saying| that says| that|:)|(?= ))|note to self[,:]?|(?:jot|write|note) down(?: that|:)?|jot(?: that|:)?)\s+(.{2,500})$") is string words
+            && !Regex.IsMatch(words, @"(?i)^(?:in|on|to|for|about|called|named)\b|\b(?:this|these|those|on (?:the|my) screen)\b")) return new PcAction.System(new SystemCommand.Note(words));
+        if (Text.Capture(text, @"^(?:google|search google for|search for)\s+(.{2,120})$") is string q && !HasSecondStep(q) && q.ToLowerInvariant() is not ("this" or "that" or "it" or "these" or "them"))
             try { return PcAction.Browsing(null, PcAction.Unquote(q), "google"); } catch { return null; }
+        // "Open my messages with Sam": never a file or a web search. The answer says where to text.
+        if (OpensChat(text) is { } chat) return chat;
         if (Text.Capture(text, @"^(?:open up|open|launch|start|switch to|go to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$") is string app && !HasSecondStep(app) && (appExists(app) || ActionExecutor.Folder(app) != null))
             return new PcAction.OpenApp(app);
         if (Text.Capture(text, @"^(?:quit|exit|close|shut down)\s+(?:out of\s+)?(.{2,40}?)(?:\s+app)?$") is string quit && !HasSecondStep(quit) && appExists(quit)
             && !Regex.IsMatch(quit, @"(?i)^(?:this|the|that)\s+(?:tab|window)$|^(?:tab|window)$"))
             return new PcAction.System(new SystemCommand.Quit(quit));
+        return null;
+    }
+
+    static PcAction? OpensChat(string text)
+    {
+        foreach (var pattern in new[] { @"^(?i)(?:open(?: up)?|show(?: me)?|pull up|bring up|go (?:back )?to|take me to|let me see|see|view|find|switch to) (?:me )?(?:my |the |our )?(?:last |latest |recent )?(?:text |i)?(?:messages?|texts?|chats?|convo|conversation|thread|text thread|message thread) (?:with|from|to) ((?!(?:my |the )?(?:today|yesterday|last|this|that|work|class|school|group|everyone|people|him|her|them|siri|claude|capsay|chatgpt|gemini|copilot|ai)\b)[\p{L}][\p{L}'’.-]*(?: (?!(?:and|on|in|about|from|then|at|or|please|app)\b)[\p{L}][\p{L}'’.-]*){0,2})$", @"^(?i)(?:open(?: up)?|show(?: me)?|pull up|bring up|go (?:back )?to|take me to|let me see|see|view|find|switch to) (?:up )?(?!(?:my|the|our) (?:text |i)?(?:messages?|texts?|chats?|convo|conversation|thread|text thread|message thread)$)((?!(?:my |the )?(?:today|yesterday|last|this|that|work|class|school|group|everyone|people|him|her|them|siri|claude|capsay|chatgpt|gemini|copilot|ai)\b)[\p{L}][\p{L}'’.-]*(?: (?!(?:and|on|in|about|from|then|at|or|please|app)\b)[\p{L}][\p{L}'’.-]*){0,2})['’]s? (?:text |i)?(?:messages?|texts?|chats?|convo|conversation|thread|text thread|message thread)$" })
+            if (Regex.Match(text, pattern) is { Success: true } m) return new PcAction.Message(m.Groups[1].Value, "");
         return null;
     }
 
@@ -163,8 +175,23 @@ static class QuickCommand
         try { return [PcAction.Browsing(null, query, "youtube"), new PcAction.Click(item)]; } catch { return null; }
     }
 
+    /// "Put Edge on the left and Notepad on the right": each window is brought forward and then moved.
+    public static List<PcAction>? SideBySide(string utterance, Func<string, bool> appExists)
+    {
+        var text = Regex.Replace(utterance, @"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)+|(?i)[,]?\s*(?:please)?[.!?]*$", "");
+        const string App = @"(?:the |my )?(.{2,30}?)(?: window)?", On = " (?:on|to|at) the ", Between = "(?:,| and|, and)(?: put| move)? ", Side = "(left|right)(?: side)?(?: of (?:the|my) screen)?";
+        string[]? Groups(string pattern) => Text.Match(text, "(?:(?:put|move|place|have|snap|tile|open|show|split(?: the)? screen(?: with| between)?) )?" + pattern);
+        string left, right;
+        if (Groups(App + On + Side + Between + App + On + Side) is { } g && !g[2].Equals(g[4], StringComparison.OrdinalIgnoreCase))
+            (left, right) = g[2].Equals("left", StringComparison.OrdinalIgnoreCase) ? (g[1], g[3]) : (g[3], g[1]);
+        else if (Groups(App + " and " + App + " (?:side by side|next to each other)") is { } h) (left, right) = (h[1], h[2]);
+        else return null;
+        if (!appExists(left) || !appExists(right)) return null;
+        return [new PcAction.OpenApp(left), new PcAction.System(new SystemCommand.TileLeft()), new PcAction.OpenApp(right), new PcAction.System(new SystemCommand.TileRight())];
+    }
+
     static bool HasSecondStep(string text) =>
-        Regex.IsMatch(text, @"(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b", RegexOptions.IgnoreCase);
+        Regex.IsMatch(text, @"(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn|delete|remove|copy|cut|paste|move|drag|save|rename|replace|scroll|read|tell|take|print|share|email|call|find|show)\b", RegexOptions.IgnoreCase);
 }
 
 /// Questions the offline model must not answer from memory.
@@ -175,11 +202,26 @@ abstract record QuestionKind
     public sealed record Clock(string Answer) : QuestionKind;
     public sealed record Ordinary : QuestionKind;
 
-    static readonly Dictionary<string, string> Holidays = new()
+    /// "How long until 5 pm" and "what time will it be in 3 hours": both models got these wrong.
+    static string? ClockMath(string text, DateTime now)
     {
-        ["christmas eve"] = "december 24", ["christmas"] = "december 25", ["new year's eve"] = "december 31", ["new year's day"] = "january 1",
-        ["new years"] = "january 1", ["new year's"] = "january 1", ["halloween"] = "october 31", ["valentine's day"] = "february 14", ["valentines day"] = "february 14",
-    };
+        if (Regex.Match(text, @"^(?:how (?:long|much time|many (?:hours|minutes))(?: (?:is|are) (?:it|there|left))?|how much longer) (?:until|till|til|to|before) ") is { Success: true } a
+            && When.Find("at " + Regex.Replace(text[a.Length..], "^at ", ""), now) is { HasTime: true } w && w.Rest is ("" or "at"))
+        {
+            int minutes = (int)Math.Ceiling((w.Date - now).TotalMinutes), h = minutes / 60, m = minutes % 60;
+            if (minutes <= 0 || h >= 48) return null;
+            string[] parts = [h > 0 ? $"{h} hour{(h == 1 ? "" : "s")}" : "", m > 0 ? $"{m} minute{(m == 1 ? "" : "s")}" : ""];
+            return string.Join(" and ", parts.Where(p => p.Length > 0)) + ".";
+        }
+        if (Regex.Match(text, "^what time (?:will|would) it be in ") is { Success: true } b)
+        {
+            var tail = text[b.Length..];
+            if (When.Duration(tail) is not { } d || d.seconds >= 172_800 || d.start + d.length != tail.Length) return null;
+            var then = now.AddSeconds(d.seconds);
+            return Format.Time(then) + (then.Date == now.Date ? "" : $" on {then.ToString("dddd", System.Globalization.CultureInfo.GetCultureInfo("en-US"))}") + ".";
+        }
+        return null;
+    }
 
     /// "How many days until Christmas" or "until March 3rd". Date sums are done here: the model gets them wrong.
     static string? DaysUntil(string text, DateTime now)
@@ -187,7 +229,12 @@ abstract record QuestionKind
         var m = Regex.Match(text, @"^how (?:many days|long) (?:(?:are (?:there )?|is it |left )+)?(?:until|till|til|to) (.+)$");
         if (!m.Success) return null;
         var name = m.Groups[1].Value;
-        var parts = Regex.Replace(Holidays.GetValueOrDefault(name, name), @"(?<=\d)(?:st|nd|rd|th)$", "").Split(' ');
+        if (Holidays.Next(name, now) is { } feast)
+        {
+            var left = (feast - now.Date).Days;
+            return left == 0 ? "That's today." : $"{left} day{(left == 1 ? "" : "s")}, on {feast.ToString("dddd, MMMM d", System.Globalization.CultureInfo.GetCultureInfo("en-US"))}.";
+        }
+        var parts = Regex.Replace(name, @"(?<=\d)(?:st|nd|rd|th)$", "").Split(' ');
         string[] months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
         if (parts.Length != 2 || Array.IndexOf(months, parts[0]) is var month && month < 0 || !int.TryParse(parts[1], out var day) || day < 1) return null;
         var today = now.Date;
@@ -230,6 +277,10 @@ abstract record QuestionKind
             || Has(@"^who (?:just )?(?:texted|messaged|emailed|wrote to|replied to) me\b|^did (?:my )?[a-z]+(?: [a-z]+)? (?:text|message|email|reply|write)(?: to)? me\b"))
             return new Page();
         if (DaysUntil(text, now) is { } days) return new Clock(days);
+        if (Holidays.Answer(text, now) is { } feast) return new Clock(feast);
+        if (ClockMath(text, now) is { } time) return new Clock(time);
+        // "What does this mean?", "who is this?": whatever is in front.
+        if (Has(@"^(?:what(?:'s| is| does| are) (?:this|these)(?: mean| about| say)?|who(?:'s| is| are) (?:this|these)|(?:explain|summari[sz]e|describe|define) (?:this|these)|(?:quiz|test) me on (?:this|these|it)|(?:what(?:'s| is) the )?answer (?:to |for )?(?:this|(?:question |number |problem )+(?:\d+|one|two|three|four|five))|how do (?:i|you) (?:spell|say|pronounce) this)$")) return new Page();
         // How things work, the past, and definitions do not change from day to day.
         if (Has(@"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))")
             && !Has(@"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b")) return new Ordinary();
@@ -237,10 +288,10 @@ abstract record QuestionKind
         [
             @"\b(?:weather|forecast|do i need (?:an umbrella|a jacket|a coat))\b", @"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))",
             @"\b(?:is it|will it|is it going to|gonna) (?:rain|snow|be (?:sunny|cold|hot|warm|windy))\b|\b(?:raining|snowing) (?:in|today|outside|right now)\b",
-            @"\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b",
+            @"\b(?:stocks?|shares?) (?:price|at|worth|doing|trading)\b|\b(?:how(?:'s| is| are)|what(?:'s| is)) (?:the )?[\w&.' ]{2,30} (?:stock|shares)\b|\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b",
             @"\b(?:the |what(?:'s| is) the )?score (?:of|in|for)\b|\bwho (?:won|is winning|'s winning|plays|is playing)\b|\b(?:game|match) (?:tonight|today|score)\b|\bstandings\b",
             @"\b(?:latest|breaking|today's|recent|current) (?:news|headlines?|events?|update|version|price|score)\b|\bin the news\b|\bthe news\b",
-            @"\b(?:current|currently the|new) (?:president|prime minister|ceo|mayor|governor|champion|king|pope|world record)\b|\bwho is the (?:president|prime minister|ceo|mayor|governor)\b",
+            @"\b(?:current|currently the|new) (?:president|prime minister|ceo|mayor|governor|champion|king|pope|world record)\b|\bwho(?:'s| is) the (?:president|prime minister|ceo|mayor|governor)\b",
             @"\b(?:open|closed) (?:right now|now|today)\b|\bwhat time (?:does|do|is) .+ (?:open|close|start|play|game|on)\b|\bhours (?:of|for)\b|\btraffic\b|\bflight status\b|\bshowtimes?\b",
             @"\bwhat time is it in\b|\btime in [a-z]+$", @"\b(?:right now|tonight|this weekend)\b", @"\b(?:when does|when is) .+ (?:come out|release|released|on sale|next)\b|\brelease date\b",
         ];

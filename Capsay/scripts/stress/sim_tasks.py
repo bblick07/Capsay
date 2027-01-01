@@ -276,7 +276,13 @@ SCENARIOS = {"graph_send": GraphAndSend, "graph_no": GraphSaidNo, "graph_other":
              "deep_chain": DeepChain, "flaky_form": FlakyForm, "loop_break": LoopBreak, "unfocused": Unfocused,
              "hang": Hang, "checkout": Checkout, "long_form": LongForm}
 
+def only(model):
+    """Never two models in memory at once: the other one is let go first."""
+    for line in subprocess.run(["ollama", "ps"], capture_output=True, text=True).stdout.splitlines()[1:]:
+        if line.strip() and line.split()[0] != model: subprocess.run(["ollama", "stop", line.split()[0]], capture_output=True)
+
 def run(binary, model, name):
+    only(model)
     world = SCENARIOS[name]()
     proc = subprocess.Popen([binary, "--sim-task", model, world.goal, "-modelTier", "performance" if "3.5" in model else "speed"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     start = time.time(); result = None

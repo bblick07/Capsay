@@ -17,6 +17,7 @@ enum AXScanner {
     struct Focus {
         var role: String?
         var isSecure = false
+        var isSearch = false
     }
 
     private static let clickable: Set<String> = [
@@ -51,6 +52,33 @@ enum AXScanner {
         isChromium(app) || ["com.apple.Safari", "org.mozilla.firefox"].contains(app.bundleIdentifier ?? "")
     }
 
+    /// A page's headings in reading order, the short ones ("Politics", "Sign up") left out.
+    static func headlines(pid: pid_t, most: Int = 12) -> [String] {
+        guard let window = window(pid) else { return [] }
+        var stack: [(AXUIElement, Bool)] = [(window, false)], found: [String] = [], both: [String] = [], visited = 0
+        let deadline = Date().addingTimeInterval(2)
+        while let (at, inWeb) = stack.popLast(), found.count < most, visited < 9000, Date() < deadline {
+            visited += 1
+            let role = string(at, kAXRoleAttribute) ?? "", below = children(at)
+            if inWeb, role == "AXHeading" || role == "AXLink" {
+                let own = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { string(at, $0) }.first { !$0.isEmpty }
+                let text = (own ?? innerText(below, depth: 4).joined(separator: " ")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if role == "AXLink" { // some news sites mark no headings: there, the long links are the stories
+                    if text.split(separator: " ").count >= 6, text.count < 220, both.count < most, !both.contains(text) { both.append(text) }
+                    if own != nil || below.isEmpty { continue }
+                } else {
+                    if text.split(separator: " ").count >= 4, text.count < 220, !found.contains(text) {
+                        found.append(text)
+                        if both.count < most, !both.contains(text) { both.append(text) }
+                    }
+                    continue
+                }
+            }
+            stack.append(contentsOf: below.reversed().map { ($0, inWeb || role == "AXWebArea") })
+        }
+        return found.count < 5 ? both : found
+    }
+
     static func root(_ pid: pid_t) -> AXUIElement {
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.6)
@@ -72,6 +100,7 @@ enum AXScanner {
         if let element = element(root(pid), kAXFocusedUIElementAttribute) {
             focus.role = string(element, kAXRoleAttribute)
             focus.isSecure = string(element, kAXSubroleAttribute) == (kAXSecureTextFieldSubrole as String)
+            focus.isSearch = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute].contains { string(element, $0)?.lowercased().hasPrefix("search") == true }
         }
         return focus
     }

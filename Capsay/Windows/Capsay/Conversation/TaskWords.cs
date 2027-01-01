@@ -24,27 +24,37 @@ static class TaskWords
         If the words name something to do that the running task is not doing, they are after, never change.
         """;
 
-    const string RewritePrompt = "You rewrite a task for a computer assistant after the user changed it. Reply with the whole new task as one short instruction, in the user's words, and nothing else. Keep every part the user didn't change. Never add anything the user didn't say.";
+    const string RewritePrompt = """
+        You update a job for a computer assistant after the microphone heard the user say something while it was running. The microphone often mishears, so the words may be nonsense. Reply with ONE JSON object.
+        "a_means": what the user most likely wants changed or added, in a few plain words, or "nonsense" if the words make no sense as something to change, add or do in this job.
+        "b_job": the whole new job as one short instruction, in the user's words. Keep every part the user didn't change, and take out what they want skipped. Never add anything the user didn't say. For nonsense, the job as it was.
+        """;
 
     /// "open Photos and search for beach" and "no, mountains" become "open Photos and search for mountains".
+    /// Words that make no sense for the job, mostly misheard ones, leave it exactly as it was.
     public static async Task<string?> Rewrite(string goal, string words, OllamaModel model)
     {
-        var body = new JsonObject
-        {
-            ["model"] = model.Name, ["stream"] = false, ["keep_alive"] = ActionEngine.KeepAlive(model),
-            ["messages"] = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = RewritePrompt },
-                new JsonObject { ["role"] = "user", ["content"] = $"Task: {goal}\nThe user said: \"{words}\"\nNew task:" }),
-            ["options"] = new JsonObject { ["num_ctx"] = ActionEngine.ContextTokens, ["num_predict"] = 100, ["temperature"] = 0 },
-        };
-        if (model.Thinks) body["think"] = false;
         try
         {
-            var reply = JsonNode.Parse(await OllamaClient.Post("api/chat", body, TimeSpan.FromSeconds(20)));
-            var text = (reply?["message"]?["content"]?.GetValue<string>() ?? "").Trim().Trim('"', '“', '”');
-            text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)^(?:new )?task:\s*", "");
+            var o = await PageSearch.Ask(RewritePrompt, $"Job: {goal}\nHeard: \"{words}\"",
+                """{"type":"object","properties":{"a_means":{"type":"string"},"b_job":{"type":"string"}},"required":["a_means","b_job"]}""", model, 200);
+            if ((string?)o["a_means"] is not { } means || (string?)o["b_job"] is not { } job) return null;
+            if (means.Contains("nonsense", StringComparison.OrdinalIgnoreCase)) return goal;
             // "... and don't send it to anyone": what isn't wanted is left out, not kept as a step.
-            text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)[,;]?\s+(?:(?:and|then|but)\s+)*(?:don't|don’t|do not)\s+(?:send|text|share|message)\b[^,;.]*", "");
-            return text.Length == 0 || text.Contains('\n') || text.Length > goal.Length + words.Length + 40 ? null : text;
+            var text = System.Text.RegularExpressions.Regex.Replace(job.Trim().Trim('"', '“', '”'), @"(?i)[,;]?\s+(?:(?:and|then|but)\s+)*(?:don't|don’t|do not)\s+(?:send|text|share|message)\b[^,;.]*", "");
+            // "Skip that and open Notepad" came back word for word: skipping isn't part of the new job.
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)^\W*(?:skip|forget|never ?mind|cancel|stop|drop)(?: (?:that|it|this|about (?:that|it)))?\s*(?:,|\band\b|\bthen\b)\s*(?:(?:and|then|just|instead)\s+)*(?=\w+ \w)", "");
+            // "No, Chicago" understood, and the job still written out with Boston: what it understood goes along.
+            if (text.Equals(goal, StringComparison.OrdinalIgnoreCase) && !means.Contains('\n') && means.Length is >= 3 and <= 120)
+            {
+                // "Location" for "no, Chicago": then the person's own words say it better.
+                static string[] Bare(string s) => [.. System.Text.RegularExpressions.Regex.Matches(s.ToLowerInvariant(), @"[\p{L}\p{N}]{3,}").Select(m => m.Value)];
+                // "Search for Fenway Park, but Wrigley Field" kept both names, and the old one was searched again.
+                if (Swapped(goal, words) is { } swapped) return swapped;
+                if (words.Length < 60 && !Bare(words).Intersect(Bare(means)).Any()) return $"{goal}. Correction: {words}";
+                return $"{goal}, but {char.ToLowerInvariant(means[0])}{means[1..]}";
+            }
+            return text.Length == 0 || text == goal || text.Contains('\n') || text.Length > goal.Length + words.Length + 40 ? null : text;
         }
         catch { return null; }
     }
@@ -83,5 +93,14 @@ static class TaskWords
     {
         var trimmed = Regex.Replace(words, @"^(?i)\W*(?:(?:and|then|also|next|okay|ok|after (?:that|this)|when (?:you're|you are|that's|it's) (?:done|finished)(?: with (?:that|this))?)\b[\s,]*)+", "");
         return trimmed.Length == 0 ? words : trimmed;
+    }
+
+    /// "Search for Boston", "no, Chicago" -> "search for Chicago".
+    public static string? Swapped(string goal, string words)
+    {
+        var fresh = System.Text.RegularExpressions.Regex.Replace(words, @"(?i)^\W*(?:(?:no|wait|sorry|actually|oops|i (?:mean|meant)|make (?:it|that)|not that)\b\W*)+", "").Trim(' ', '.', '!', '?', ',');
+        if (fresh.Length == 0 || fresh.Split(' ').Length > 4 || fresh.Length >= words.Length) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(goal, @"(?i)^(.*\b(?:for|up|about|called|named)\s+)((?:[\w\'’.-]+\s?){1,3})$");
+        return m.Success && m.Groups[2].Value.Any(char.IsDigit) == fresh.Any(char.IsDigit) ? m.Groups[1].Value + fresh : null;
     }
 }

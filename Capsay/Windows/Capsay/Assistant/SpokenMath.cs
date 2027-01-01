@@ -50,6 +50,60 @@ static class SpokenMath
     }
 
     /// The LaTeX as a person would write it, for the chat: \left|x^{3}\right| is |x³|.
+    /// Whether one formula in x is the derivative of another, tried at a few points: 4x+3 is that of 2x^2+3x+4.
+    public static bool IsDerivative(string g, string f)
+    {
+        var compared = 0;
+        foreach (var x in new[] { -2.3, -1.1, -0.4, 0.37, 0.9, 1.7, 2.6 })
+        {
+            if (Value(f, x - 1e-4) is not { } a || Value(f, x + 1e-4) is not { } b || Value(g, x) is not { } slope) continue;
+            if (!(Math.Abs((b - a) / 2e-4 - slope) <= 1e-3 * Math.Max(1, Math.Abs(slope)))) return false;
+            compared++;
+        }
+        return compared >= 3;
+    }
+
+    /// A formula in x worked out at one point; null when it isn't one, or has no value there.
+    public static double? Value(string latex, double x)
+    {
+        var s = Plain(latex).ToLowerInvariant().Replace("y=", "").Replace(" ", "");
+        var i = 0;
+        bool Eat(char c) { if (i < s.Length && s[i] == c) { i++; return true; } return false; }
+        bool At(string w) => string.CompareOrdinal(s, i, w, 0, w.Length) == 0;
+        double? Sum()
+        {
+            var v = Product();
+            while (v != null) if (Eat('+')) v += Product(); else if (Eat('-')) v -= Product(); else break;
+            return v;
+        }
+        double? Product()
+        {
+            var v = Signed();
+            while (v != null && i < s.Length)
+                if (Eat('*')) v *= Signed(); else if (Eat('/')) v /= Signed();
+                else if (char.IsLetterOrDigit(s[i]) || s[i] == '(') v *= Power(); else break;
+            return v;
+        }
+        double? Signed() => Eat('-') ? -Signed() : Power();
+        double? Power()
+        {
+            if (Atom() is not { } b) return null;
+            return !Eat('^') ? b : Signed() is { } n ? Math.Pow(b, n) : null;
+        }
+        double? Atom()
+        {
+            if (Eat('(')) { var v = Sum(); return Eat(')') ? v : null; }
+            var start = i;
+            while (i < s.Length && (char.IsAsciiDigit(s[i]) || s[i] == '.')) i++;
+            if (i > start) return double.TryParse(s[start..i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : null;
+            foreach (var (name, f) in new (string, Func<double, double>)[] { ("sqrt", Math.Sqrt), ("sin", Math.Sin), ("cos", Math.Cos), ("tan", Math.Tan), ("abs", Math.Abs), ("ln", Math.Log), ("log", Math.Log10) })
+                if (At(name)) { i += name.Length; return (i < s.Length && s[i] == '(' ? Atom() : Power()) is { } v ? f(v) : null; }
+            if (At("pi")) { i += 2; return Math.PI; }
+            return Eat('x') ? x : Eat('e') ? Math.E : null;
+        }
+        return Sum() is { } all && i == s.Length && double.IsFinite(all) ? all : null;
+    }
+
     /// LaTeX as the model writes formulas: x^{2} is x^2.
     public static string Plain(string latex)
     {

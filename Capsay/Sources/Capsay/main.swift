@@ -57,6 +57,48 @@ if arguments.first == "--try-route" {
     }
     exit(0)
 }
+// Capsay --plan <model> <requests.json>: what each request would be taken as, in the same order as ConversationModel.respond. Does nothing.
+if arguments.first == "--plan", arguments.count >= 3 {
+    Task { @MainActor in
+        guard let model = try? await OllamaClient.localModels().first(where: { $0.name == arguments[1] }),
+              let cases = try? JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: arguments[2]))) else { print("no model or cases"); exit(1) }
+        await ActionEngine.warm(model)
+        for heard in cases {
+            let text = Correction.misheard(heard), said = Correction.strip(text) ?? text
+            var out = "", kind = QuestionKind.of(said)
+            if case .clock(let answer) = kind { kind = .ordinary; out = "clock: \(answer)" }
+            if let f = SpokenMath.request(said, onDesmos: false, last: nil) { out = "graph: \(f)" }
+            else if TaskExtras.isJob(said) { out = "JOB (extras)" }
+            else if PhraseBook.isEdit(said) { out = "edit selection" }
+            else if let step = PhraseBook.match(said) { out = "phrase: \(step)" }
+            else if let steps = QuickCommand.searchThenClick(said) ?? QuickCommand.playVideo(said) ?? QuickCommand.watchOnYouTube(said) ?? QuickCommand.sideBySide(said, appExists: { AppFinder.installed($0) != nil }) { out = "steps: \(steps)" }
+            else if let a = AssistantRequest.parse(said, routines: []), !a.isSiri { out = "assistant: \(a)" }
+            else if let d = DirectRequest.parse(said, shortcuts: []) { out = "direct: \(d)" }
+            else if FileFinder.mayAsk(said), !ActionEngine.performing, QuickCommand.parse(said, appExists: { AppFinder.installed($0) != nil }) == nil, let f = try? await FileFinder.ask(said, model: model) { out = "file: \(f)" }
+            else if let a = AssistantRequest.parse(said, routines: []) { out = "siri: \(a)" }
+            else if out.isEmpty {
+                if CommandRouter.sendsFile(said) { out = "sends file" }
+                else if TabSwitcher.wanted(said) != nil || TabSwitcher.closing(said) != nil { out = "tab: \(TabSwitcher.wanted(said) ?? TabSwitcher.closing(said) ?? "")" }
+                else if TaskHint.isTask(said) { out = "JOB" }
+                else if let step = QuickCommand.parse(said, appExists: { AppFinder.installed($0) != nil }) { out = "quick: \(step)" }
+                else if kind == .page { out = "read page" }
+                else if kind == .live, !CommandRouter.isCommand(said) || said.range(of: #"(?i)\b(?:check|look up|find out|see)\b"#, options: .regularExpression) != nil { out = "look up" }
+                else {
+                    var reply = ""
+                    let ask = !CommandRouter.isCommand(said) && ConversationModel.isQuestion(said) && !ActionEngine.performing
+                    do {
+                        let turn = [ChatMessage(role: .user, text: said)]
+                        if ask { try await ConversationEngine.reply(to: turn, model: model) { reply += $0 } } else { try await ActionEngine.reply(to: turn, model: model) { reply += $0 } }
+                    } catch { reply = "ERROR \(error.localizedDescription)" }
+                    out = (ask ? "answer: " : "model: ") + reply.replacingOccurrences(of: "\n", with: " ").prefix(260)
+                }
+            }
+            print("\(heard)\n    \(out)"); fflush(stdout)
+        }
+        exit(0)
+    }
+    dispatchMain()
+}
 // Capsay --try-task <model> "goal" <controls file: role|label|x,y,w,h per line> [picture.jpg] [steps file]:
 // the next step the task loop would take on that screen.
 if arguments.first == "--try-task", arguments.count >= 4 {
@@ -190,6 +232,12 @@ if arguments.first == "--sort-words", arguments.count >= 2 {
     }
     dispatchMain()
 }
+// Capsay --notes-like "Capsay test": prints only the lines of the Notes window that contain those words. Types and clicks nothing.
+if arguments.first == "--notes-like", arguments.count >= 2 {
+    Task { @MainActor in await StressHarness.notesLike(arguments[1]) }
+    NSApplication.shared.run()
+}
+
 // Capsay --run-real "request" ...: does each one for real on this Mac, answering no to every confirmation.
 if arguments.first == "--run-real", arguments.count >= 2 {
     NSApplication.shared.setActivationPolicy(.accessory)

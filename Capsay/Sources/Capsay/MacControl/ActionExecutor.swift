@@ -61,12 +61,14 @@ final class ActionExecutor {
             let context = try await approve(action)
             // An app that takes keys rather than text reads only the first character of each event:
             // "48*12" reached Calculator as "4".
+            if !context.isBrowser, let front = NSWorkspace.shared.frontmostApplication, let field = AXScanner.element(AXScanner.root(front.processIdentifier), kAXFocusedUIElementAttribute) { try sparesNames(field, text: text) }
             let keys = context.sturdy && !context.isBrowser && !ActionPolicy.isTextRole(context.focusedRole)
             // A whole new sum starts clean instead of joining what was left on the display.
-            if keys, context.bundleID == "com.apple.calculator", text.hasSuffix("="), text.first?.isNumber == true, let clear = Shortcut(["escape"]) {
+            if keys, context.bundleID == "com.apple.calculator", !ActionPolicy.isOpenSum(lastTyped), text.hasSuffix("="), text.first?.isNumber == true, let clear = Shortcut(["escape"]) {
                 for _ in 0..<2 { _ = InputInjector.press(clear); try await Task.sleep(for: .milliseconds(60)) }
             }
             try await InputInjector.type(text, oneByOne: keys)
+            lastTyped = text
             // Typed into Desmos rather than graphed: still what "its derivative" is about.
             if context.isBrowser, let formula = SpokenMath.written(text), await TabSwitcher.frontURL()?.contains("desmos.com/calculator") == true { lastFormula = formula }
             return "Typed \"\(ActionPolicy.brief(text))\""
@@ -117,13 +119,19 @@ final class ActionExecutor {
     }
 
     /// Opens in the Mac's default browser, so it works whichever browser a person uses.
+    /// Real-screen tests only: used in place of the default browser, which stays as the user set it.
+    static var testBrowser: URL?
+
     private func browse(_ url: URL, label: String) async throws -> String {
-        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: url) else { throw Failure.noBrowser }
+        // "Open Safari, then go to CNN" stays in Safari: the browser in front, else the default one.
+        let front = [NSWorkspace.shared.frontmostApplication, AppWatcher.forReading].compactMap { $0 }.first { $0.processIdentifier != getpid() }
+        let inFront = front?.bundleURL.flatMap { app in NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).first { $0.standardizedFileURL == app.standardizedFileURL } }
+        guard let browser = (front.map(AXScanner.isBrowser) == true ? inFront : nil) ?? Self.testBrowser ?? NSWorkspace.shared.urlForApplication(toOpen: url) else { throw Failure.noBrowser }
         let bundle = Bundle(url: browser)
         let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? browser.deletingPathExtension().lastPathComponent
         // Already on that site: use that tab rather than piling up new ones.
-        if let id = bundle?.bundleIdentifier, await TabSwitcher.reuse(url, in: id) {
+        if let id = bundle?.bundleIdentifier, await TabSwitcher.reuse(url, in: id, exact: ActionEngine.sturdyNow && taskGoal != nil) {
             try await waitUntilInFront(id)
             return "Opened \(label) in \(name)"
         }
@@ -497,12 +505,15 @@ final class ActionExecutor {
         }.value
         return ActionContext(
             bundleID: app.bundleIdentifier ?? "", appName: app.localizedName ?? "this app", isBrowser: browser,
-            focusedRole: focus.role, focusedIsSecure: focus.isSecure || IsSecureEventInputEnabled(), elementText: elementText,
+            focusedRole: focus.role, focusedIsSearch: focus.isSearch, focusedIsSecure: focus.isSecure || IsSecureEventInputEnabled(), elementText: elementText,
             taskGoal: taskGoal, sturdy: ActionEngine.sturdyNow, keepsFiles: ActionEngine.performing)
     }
 
     /// The job a running task was asked to do; clicks are then judged by the narrower task rules.
     var taskGoal: String?
+    /// What was typed into a note or document last.
+    private var lastTyped = ""
+    private var written = ""
 
     /// Whether the last approve() showed a question, so the screen may have changed meanwhile.
     private var approvalAsked = false
@@ -636,17 +647,58 @@ final class ActionExecutor {
         return done
     }
 
+    /// Opens a link's own address, after the same question a click on it would get.
+    func follow(_ node: AXScanner.Node, to url: URL, pid: pid_t) async throws -> String {
+        let label = node.labels.first ?? ""
+        if Self.dryRun { return "Would open \(label)" }
+        try await approve(.click(label), elementText: node.labels.joined(separator: " | "))
+        _ = try await run(.browse(url, label: url.host ?? label))
+        return "Opened \"\(ActionPolicy.brief(label))\""
+    }
+
+    /// A folder's or file's name in a sidebar or list becomes a text box when it is clicked twice.
+    /// "Capsay test 95" meant for a new note renamed someone's folder in Notes.
+    private func sparesNames(_ field: AXUIElement, text: String) throws {
+        guard ActionEngine.sturdyNow, AXScanner.string(field, kAXRoleAttribute) == "AXTextField", AXScanner.string(field, kAXSubroleAttribute) != "AXSearchField" else { return }
+        var at = AXScanner.element(field, kAXParentAttribute), lists: [String] = []
+        for _ in 0..<6 {
+            guard let here = at else { break }
+            lists.append(AXScanner.string(here, kAXRoleAttribute) ?? "")
+            at = AXScanner.element(here, kAXParentAttribute)
+        }
+        let old = AXScanner.value(field, kAXValueAttribute) as? String ?? ""
+        if ActionPolicy.isSomeonesName(old: old, mine: written, parents: lists, goal: taskGoal ?? "") {
+            throw MacAction.Failure.invalid("That box is the name of a folder or file in a list, not a place to write, so nothing was typed. Press the New button, then type in the big empty page")
+        }
+    }
+
     /// Puts text into a field the task loop picked, Accessibility first: the field is focused
     /// directly (no pointer travel), a native field gets its value set in one go and checked, and
     /// a web field is typed into (web pages often ignore a value set from outside).
-    func fill(_ node: AXScanner.Node, text: String, pid: pid_t) async throws -> String {
+    func fill(_ node: AXScanner.Node, text: String, pid: pid_t, ready: (() async throws -> Void)? = nil) async throws -> String {
         if Self.dryRun { return "Would type \"\(ActionPolicy.brief(text))\" into \(node.labels.first ?? "")" }
         let name = ActionPolicy.brief(node.labels.first ?? "the field")
+        try sparesNames(node.element, text: text)
         let focused = AXUIElementSetAttributeValue(node.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
             && (AXScanner.value(node.element, kAXFocusedAttribute) as? Bool) == true
         if !focused { _ = try await press(node, pid: pid) }
         try await Task.sleep(for: .milliseconds(30))
+        try await ready?()
         try await approve(.type(text)) // judged against the field now focused: never a password field
+        if ActionEngine.sturdyNow, !node.inWeb, node.role == "AXTextArea", ActionPolicy.writing.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "") {
+            let existing = AXScanner.value(node.element, kAXValueAttribute) as? String ?? node.value ?? ""
+            switch ActionPolicy.filling(text, over: existing, mine: written, goal: taskGoal ?? "") {
+            case .fresh, .replace: written = text
+            case .already: throw MacAction.Failure.invalid("Those words are already written there, so nothing was typed. Do the next step, or reply done")
+            case .needsNew: throw MacAction.Failure.invalid("This one already has words in it, so nothing was typed. Make a new one first, with its New button or the keys cmd and n, then type")
+            case .append:
+                try InputInjector.check()
+                if let end = Shortcut(["cmd", "down"]) { _ = InputInjector.press(end) }
+                try await InputInjector.type("\n" + text)
+                written = existing + text
+                return "Typed \"\(ActionPolicy.brief(text))\" at the end of what was there"
+            }
+        }
         let native = !node.inWeb && ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.role)
         try InputInjector.check()
         if native, AXUIElementSetAttributeValue(node.element, kAXValueAttribute as CFString, text as CFString) == .success,

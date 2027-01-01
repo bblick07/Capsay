@@ -70,11 +70,12 @@ sealed class DirectControls
 
             case DirectRequest.Reminder r:
             {
+                if (r.Title.ToLowerInvariant() is "this" or "that" or "it") throw new SayException("Remind you about what? Say the whole thing.");
                 // Windows has no reminders app Capsay can write to, so Capsay keeps them and notifies.
                 var due = r.When == null ? DateTime.Today.AddDays(1).AddHours(9) : r.When.HasTime ? r.When.Date : r.When.Date.Date.AddHours(9);
                 if (due <= DateTime.Now) due = DateTime.Now.AddMinutes(1);
-                TimerCenter.Shared.Add(r.Title, due, false, reminder: true);
-                return new Reply($"Reminder: {r.Title}, {When.Stamp(new When(due, true, ""))}");
+                TimerCenter.Shared.Add(r.Title, due, false, reminder: true, every: r.When?.Every);
+                return new Reply($"Reminder: {r.Title}, {When.Stamp(new When(due, true, ""))}" + (r.When?.Every is { } every ? $", then every {every}" : ""));
             }
             case DirectRequest.Reminders:
             {
@@ -299,7 +300,7 @@ static class Outlook
 
     static dynamic Folder(int id) => App().GetNamespace("MAPI").GetDefaultFolder(id); // 6 inbox, 9 calendar, 10 contacts
 
-    static List<(DateTime start, string subject, bool allDay, string location)> Events(DateTime from, DateTime to)
+    static List<(DateTime start, string subject, bool allDay, string location)> Events(DateTime from, DateTime to, int most = 40)
     {
         dynamic items = Folder(9).Items;
         items.IncludeRecurrences = true;
@@ -309,7 +310,7 @@ static class Outlook
         var list = new List<(DateTime, string, bool, string)>();
         foreach (dynamic item in restricted)
         {
-            if (list.Count > 40) break;
+            if (list.Count > most) break;
             try { list.Add(((DateTime)item.Start, (string)item.Subject, (bool)item.AllDayEvent, (string)(item.Location ?? ""))); } catch { }
         }
         return list.OrderBy(e => e.Item1).ToList();
@@ -331,6 +332,16 @@ static class Outlook
                 var list = Events(d.Date, d.Date.AddDays(1));
                 var name = d.Date == DateTime.Today ? "today" : d.Date == DateTime.Today.AddDays(1) ? "tomorrow" : Format.Day(d.Date);
                 return list.Count == 0 ? $"Nothing on your calendar {name}." : $"{list.Count} {name}: " + string.Join("; ", list.Take(10).Select(Line)) + ".";
+            case DirectRequest.Span.Days s:
+                var some = Events(s.First, s.First.AddDays(s.Count));
+                var start = s.First.ToString("MMMM d", System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+                return some.Count == 0 ? $"Nothing on your calendar for the {(s.Count == 2 ? "weekend" : "week")} of {start}." : string.Join("; ", some.Take(12).Select(e => $"{e.start:ddd} {Line(e)}")) + ".";
+            case DirectRequest.Span.Find f:
+                var words = f.What.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var key = words.Where(w => w is not ("appointment" or "meeting" or "class" or "event")).ToArray();
+                var hit = Events(now, now.AddDays(120), 400).FirstOrDefault(e => (key.Length == 0 ? words : key).All(w => e.subject.Contains(w, StringComparison.OrdinalIgnoreCase)));
+                if (hit.subject == null) return $"I don't see {f.What} on your calendar in the next four months.";
+                return $"{hit.subject} is {(hit.start.Date == DateTime.Today ? "today" : hit.start.Date == DateTime.Today.AddDays(1) ? "tomorrow" : Format.Day(hit.start))}" + (hit.allDay ? "." : $" at {Format.Time(hit.start)}.");
             default:
                 var week = Events(now, DateTime.Today.AddDays(7));
                 return week.Count == 0 ? "Nothing in the next 7 days." : string.Join("; ", week.Take(12).Select(e => $"{e.start:ddd} {Line(e)}")) + ".";

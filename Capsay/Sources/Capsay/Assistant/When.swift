@@ -6,6 +6,18 @@ struct When: Equatable {
     var date: Date
     var hasTime: Bool
     var rest: String
+    /// "Every Monday" is "week", "every day" is "day"; "other week" is every second one.
+    var every: String?
+
+    /// "Every Monday at 8": what repeats, and the words without it.
+    static func repeating(_ text: String) -> (every: String, rest: String)? {
+        guard let r = text.range(of: #"(?i)\b(?:every (?:single |other )?(?:day|morning|afternoon|evening|night|weekday|week|month|year|(?=(?:sun|mon|tues|wednes|thurs|fri|satur)day\b))|(?:daily|weekly|monthly|yearly)\b)"#, options: .regularExpression) else { return nil }
+        let said = text[r].lowercased()
+        let part = ["morning", "afternoon", "evening", "night"].first { said.contains($0) }
+        let bare = ["every", "single", "other"].contains { said.trimmingCharacters(in: .whitespaces).hasSuffix($0) }
+        let every = said.contains("month") ? "month" : said.contains("year") ? "year" : said.contains("weekday") ? "weekday" : said.contains("week") || bare ? "week" : "day"
+        return ((said.contains("other") && every != "weekday" ? "other " : "") + every, text.replacingCharacters(in: r, with: part.map { $0 == "night" ? "at night" : "in the \($0)" } ?? ""))
+    }
 
     private static let numbers: [String: Double] = [
         "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
@@ -22,7 +34,7 @@ struct When: Equatable {
         if let r = text.range(of: #"(?i)\b(?:\#(numberPattern) )?hours? and a half\b|\b(?:an|one) and a half hours\b|\bhalf (?:an )?hour\b"#, options: .regularExpression) {
             let s = text[r].lowercased()
             if s.hasPrefix("half") { return (1800, r) }
-            return (Int((s.split(separator: " ").first.flatMap { number(String($0)) } ?? 1) * 3600) + 1800, r)
+            return (Int(min(s.split(separator: " ").first.flatMap { number(String($0)) } ?? 1, 10_000) * 3600) + 1800, r) // a huge number would crash
         }
         guard let regex = try? NSRegularExpression(pattern: #"(?i)\b(\#(numberPattern))[ -]?(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)\b"#) else { return nil }
         var total = 0.0, first: Range<String.Index>?, last: Range<String.Index>?
@@ -34,12 +46,19 @@ struct When: Equatable {
             if first == nil { first = whole }
             last = whole
         }
-        guard total > 0, let first, let last else { return nil }
+        guard total > 0, total < 3.2e9, let first, let last else { return nil }
         return (Int(total), first.lowerBound..<last.upperBound)
     }
 
     static func find(in text: String, now: Date = Date(), calendar: Calendar = .current) -> When? {
         var rest = text
+        // "Half past six" and "quarter to seven".
+        if let regex = try? NSRegularExpression(pattern: #"(?i)\b(?:at )?(?:a )?(half past|quarter past|quarter after|quarter to|quarter of|quarter till) (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b"#),
+           let m = regex.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)), let whole = Range(m.range, in: rest), let k = Range(m.range(at: 1), in: rest), let n = Range(m.range(at: 2), in: rest), let h = number(String(rest[n])).map({ Int($0) }) {
+            let kind = rest[k].lowercased()
+            let before = !kind.hasPrefix("half") && !kind.hasSuffix("past") && !kind.hasSuffix("after")
+            rest.replaceSubrange(whole, with: "at \(before ? (h + 10) % 12 + 1 : h):\(kind.hasPrefix("half") ? "30" : before ? "45" : "15")")
+        }
         func take(_ pattern: String) -> [String]? {
             guard let regex = try? NSRegularExpression(pattern: "(?i)" + pattern),
                   let m = regex.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)), let whole = Range(m.range, in: rest) else { return nil }
@@ -61,7 +80,7 @@ struct When: Equatable {
         var day: Date?, defaultHour: Int?
         let today = calendar.startOfDay(for: now)
         func ahead(_ n: Int) -> Date? { calendar.date(byAdding: .day, value: n, to: today) }
-        if take(#"\bday after tomorrow\b"#) != nil { day = ahead(2) }
+        if take(#"\b(?:on )?(?:the )?day after tomorrow\b"#) != nil { day = ahead(2) }
         else if take(#"\btomorrow\b"#) != nil { day = ahead(1) }
         else if take(#"\btonight\b"#) != nil { day = today; defaultHour = 20 }
         else if take(#"\btoday\b"#) != nil { day = today }
@@ -77,6 +96,9 @@ struct When: Equatable {
             let n = (days[g[1].lowercased()]! - calendar.component(.weekday, from: now) + 7) % 7
             day = ahead(n == 0 ? 7 : n)
             _ = take(#"^\W*the (?:\d{1,2})(?:st|nd|rd|th)\b"#) // "Thursday the 17th"
+        } else if let g = take(#"\b(?:on|by|for) the (\d{1,2})(?:st|nd|rd|th)\b"#), let n = Int(g[1]), (1...31).contains(n) {
+            // The next month that has such a day.
+            day = calendar.component(.day, from: now) == n ? today : calendar.nextDate(after: today, matching: DateComponents(day: n), matchingPolicy: .strict)
         }
         var hour: Int?, minute = 0
         if let g = take(#"\b(?:at |by |around )?(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])"#), let h = Int(g[1]), (1...12).contains(h) {

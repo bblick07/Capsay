@@ -165,6 +165,7 @@ static class ConversationEngine
         while (kept.Count > 0 && kept[0].Role != ChatMessage.Roles.User) kept.RemoveAt(0);
         var manner = Manner.Prompt(Settings.Shared.Butler);
         var known = MemoryStore.Prompt() is string facts ? "\n\nThe user asked you to remember: " + facts : "";
+        if (kept.Count > 0 && ActionEngine.AboutItself(kept[^1].Text) is { Length: > 0 } about) known += "\n\n" + about;
         var array = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = SystemPrompt + (manner != null ? "\n\n" + manner : "") + $"\n\nToday is {DateTime.Now:dddd, MMMM d, yyyy}." + known });
         foreach (var m in kept)
             array.Add(new JsonObject { ["role"] = m.RoleName, ["content"] = m.Text.Length > budget ? m.Text[^budget..] : m.Text });
@@ -254,6 +255,11 @@ static class ActionEngine
 
     public static async Task Reply(List<ChatMessage> history, OllamaModel model, Action<string> onText, CancellationToken token)
     {
+        if (Sturdy(model) && history.LastOrDefault(m => m.Role == ChatMessage.Roles.User)?.Text is { } said && TaskAgent.SurelyOnSite(said) && !ActionPolicy.AsksToDeleteFiles(said))
+        {
+            onText(new JsonObject { ["action"] = "do_task", ["goal"] = said }.ToJsonString());
+            return;
+        }
         if (UsesTools(model)) { await ReplyWithTools(history, model, onText, token); return; }
         var messages = Primer();
         messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = "Ready." });
@@ -291,7 +297,8 @@ static class ActionEngine
         {
             var root = JsonNode.Parse(Regex.Replace(written.Trim(), @"^```[a-zA-Z]*\s*|\s*```$", ""));
             var steps = root is JsonArray list ? list.OfType<JsonObject>().ToList() : root is JsonObject one ? [one] : [];
-            return steps.Count > 0 && IsScreenJob(steps, asked) ? new JsonObject { ["action"] = "do_task", ["goal"] = asked }.ToJsonString() : written;
+            if (steps.Count > 0 && ActionPolicy.AsksToDeleteFiles(asked)) return ActionPolicy.KeepsFiles;
+            return steps.Count > 0 && (IsScreenJob(steps, asked) || StandsIn(steps, asked)) ? new JsonObject { ["action"] = "do_task", ["goal"] = asked }.ToJsonString() : written;
         }
         catch (System.Text.Json.JsonException) { return written; }
     }
@@ -318,11 +325,12 @@ static class ActionEngine
             if (line["message"]?["content"]?.GetValue<string>() is { Length: > 0 } text)
             {
                 if (held == null) onText(text);
-                else if ((held += text).Length > 80) { var start = held; held = null; onText(start); }
+                else if ((held += text).Length > 80 && !Refuses(held, asked)) { var start = held; held = null; onText(start); }
             }
             foreach (var call in line["message"]?["tool_calls"] as JsonArray ?? []) if (Take(call) is { } step) steps.Add(step);
             return Task.CompletedTask;
         }, token);
+        if (steps.Count == 0 && held != null && Refuses(held, asked)) steps.Add(new JsonObject { ["action"] = "do_task", ["goal"] = asked });
         if (held == null) return; // already answered in words; a call after that would show up as text
         // "Open Notepad and type buy milk": it calls one tool and waits to hear back before the next.
         // Nothing has run yet; Capsay checks and runs the whole list afterwards.
@@ -341,7 +349,7 @@ static class ActionEngine
         if (steps.Count > 0)
         {
             if (ActionPolicy.AsksToDeleteFiles(asked)) { onText(ActionPolicy.KeepsFiles); return; }
-            if (IsScreenJob(steps, asked)) steps = [new JsonObject { ["action"] = "do_task", ["goal"] = asked }];
+            if (IsScreenJob(steps, asked) || StandsIn(steps, asked)) steps = [new JsonObject { ["action"] = "do_task", ["goal"] = asked }];
             onText(steps.Count == 1 ? steps[0].ToJsonString() : new JsonArray([.. steps]).ToJsonString());
             return;
         }
@@ -358,6 +366,94 @@ static class ActionEngine
 
     static string ActionOf(JsonObject step) => TaskAgent.Str(step, "action") ?? "";
 
+    /// "I'm cold", "it's too loud in here": nothing was asked for, so a stand-in has no job to become.
+    public static bool IsRemark(string text) => Regex.IsMatch(text, @"(?i)^\W*(?:(?:ok|okay|well|so|and|but|man|ugh|wow)\W+)*(?:i'm|i am|i feel|it's|it is|that's|that is|he|she|they|we're|we are|this is)\b");
+
+    /// A step that isn't what was asked for, or a job whose goal lost most of the request's words.
+    static bool StandsIn(List<JsonObject> steps, string asked)
+    {
+        if (steps.Any(s => IsStandIn(s, asked, steps.Count == 1))) return true;
+        if (steps.Count != 1 || ActionOf(steps[0]) != "do_task" || TaskAgent.Str(steps[0], "goal") is not { } goal) return false;
+        HashSet<string> Words(string s) => Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w.Length > 2 && w is not ("the" or "and" or "can" or "you" or "please" or "for" or "this" or "that")).ToHashSet();
+        var mine = Words(asked);
+        return mine.Intersect(Words(goal)).Count() * 2 < mine.Count
+            // "Send Sam the address" was made an email, which nobody asked for.
+            || Regex.IsMatch(goal, @"(?i)\be-?mail") && !asked.Contains("mail", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// Asked for something it has no tool for, a small model fills in the nearest one: "rename this file to
+    /// homework" was written down as a note, and "sleep" is no command. The job is done on the screen instead.
+    public static bool TellsAfter(string asked) => Regex.IsMatch(asked, @"(?i)(?:\b(?:and|then)|,)\s+(?:(?:then|also)\s+)?(?:tell me|read me|read it|let me know|summari[sz]e|give me)\b");
+
+    /// "I cannot see the screen, so I cannot navigate to Wikipedia", said to a command: a screen job does exactly that.
+    public static bool Refuses(string reply, string asked) => CommandRouter.IsCommand(asked) && Regex.IsMatch(reply, @"(?i)\bI(?:['’]m| am)? (?:can(?:no|['’])t|unable to|not able to|don['’]t have (?:access|the ability)|do not have (?:access|the ability))\b.{0,40}\b(?:see|view|navigate|access|open|browse|visit|interact|control|click|screen|web|internet)\b");
+
+    public static bool IsStandIn(JsonObject step, string asked, bool alone = true)
+    {
+        bool Says(string words) => Regex.IsMatch(asked, $@"(?i)\b(?:{words})\b");
+        bool Starts(string verbs) => Regex.IsMatch(asked, $@"(?i)^\W*(?:(?:ok|okay|now|please|can you|could you|and)\W+)*(?:{verbs})\b");
+        var lower = asked.ToLowerInvariant();
+        var kind = ActionOf(step);
+        if (kind == "system_control")
+        {
+            var command = (TaskAgent.Str(step, "command") ?? "").Trim();
+            switch (SystemCommand.Parse(command))
+            {
+                case null: return command.Length > 0;
+                case SystemCommand.Note note:
+                    if (!Says(@"notes?|jot|write (?:(?:this|that|it) )?down|remember|memo|don't forget|keep track|record|that|it")) return true;
+                    // "Copy this and paste it in Notes" is not a note that says "copied text".
+                    string[] Split(string s) => Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w.Length > 0).ToArray();
+                    var mine = Split(asked).ToHashSet();
+                    var its = Split(note.Text);
+                    return its.Count(mine.Contains) * 2 < its.Length;
+                // "Close everything except Edge" was answered with "quit Music".
+                case SystemCommand.Quit quit: return Says("delete|remove|erase|trash") || !Says("this|that|it|one|current|them|these|those|again") && !quit.App.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(lower.Contains);
+                case SystemCommand.DarkMode: return !Says("dark|darker|light|lighter|bright|brighter|night|day|theme|mode|appearance|white|black|eyes|again|it|that|back");
+                // "I'm cold" turned the volume up.
+                case SystemCommand.Volume or SystemCommand.VolumeStep or SystemCommand.Mute:
+                    return !Says(@"volume|sound|audio|music|noise|noisy|loud\w*|quiet\w*|silen\w*|(?:un)?mut\w*|up|down|low\w*|high\w*|hear\w*|shut|hush|shh+|soft\w*|max\w*|percent|\d+%?|again|it|that|back|blast\w*|crank\w*|half\w*|full");
+                case SystemCommand.Play: return !Says(@"play\w*|resume|unpause|continue|start|music|song|songs|tunes?|sing|listen|video|movie|show|it|that|on|again|go");
+                case SystemCommand.TileLeft or SystemCommand.TileRight: return !Says("left|right|side|half|split|tile|snap|beside|next to|again");
+                case SystemCommand.Reminder: return !Says("remind|reminders?|remember|don't forget|don't let me forget|to-?do|that|it");
+                default: return false;
+            }
+        }
+        if (!alone) return false;
+        if (kind == "input_or_shortcut" && string.IsNullOrEmpty(TaskAgent.Str(step, "text")))
+        {
+            // "Bookmark this" was answered with Control-S and "close all tabs" with closing one.
+            if (step["shortcut"] is not JsonArray keys || Shortcut.Parse([.. keys.Select(k => (k as JsonValue)?.ToString() ?? "")]) is not { } pressed) return false;
+            var combo = string.Join(" ", pressed.Modifiers.Order()) + " " + pressed.Key;
+            if (combo == "ctrl w" && Says("all|every|everything|both|other|others|except")) return true;
+            var means = combo switch
+            {
+                "ctrl s" => @"sav\w*|keep|store", " f11" => @"full\w*|big\w*|maximi\w*|zoom|screen mode|whole", "ctrl w" => @"clos\w*|exit|shut|tabs?|windows?|out|away|rid",
+                "alt f4" => @"quit|clos\w*|exit|shut|kill|stop", "ctrl p" => @"print\w*|pdf", "ctrl z" => "undo|undid|revert|back|oops|mistake|typo|reverse|never", _ => null,
+            };
+            return means != null && !Says(means);
+        }
+        // "This" is on the screen, not a name to click or to search the web for.
+        // "Find a recipe on Allrecipes and tell me the ingredients" was answered with a page of Google results.
+        if (kind == "browser_action" && (TellsAfter(asked) || Jobs(asked) > (TaskAgent.OnlySearches(asked) ? 2 : 1))) return true;
+        if (kind == "browser_action" && step["query"] != null && (TaskAgent.Str(step, "site") ?? "google").ToLowerInvariant() != "youtube"
+            && (TellsAfter(asked) || TaskAgent.WorksOnSite(asked)) && !Says(@"google (?!maps|docs|drive|news|flights)\w+")) return true;
+        if (kind is "click_ui_element" or "browser_action")
+            return (TaskAgent.Str(step, "label") ?? TaskAgent.Str(step, "query") ?? "").ToLowerInvariant() is "this" or "that" or "it" or "these" or "those" or "them"
+                || step["query"] != null && Says("this|these") && Starts("download|save|copy|share|print|crop|zoom|edit|bookmark|pin|send");
+        // "Write an email to my teacher" isn't done by opening Mail.
+        if (kind == "open_app") return Starts("write|jot|compose|draft|email|create|make|start an?|add|delete|remove|rename|record|edit|change|set|turn");
+        if (kind == "send_message")
+        {
+            // "Type hello and send it" was sent to "contact name": nobody was named.
+            var to = (TaskAgent.Str(step, "to") ?? "").ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (to.Length > 0 && !to.Any(lower.Contains) && !Says("him|her|them|they|he|she|same|that|this|back|reply|everyone|both|one")) return true;
+            return Says("e-?mails?") && !Says("text|message|imessage|sms"); // a text isn't an email
+        }
+        // Looking is not what "rename", "make" or "take" ask for.
+        return kind == "find_file" && Starts("rename|make|create|take|grab|capture|move|copy|duplicate|compress|zip|convert|resize|crop|rotate|edit|change");
+    }
+
     /// Whether the steps the model chose fall short of the request, so the whole of it becomes a screen job.
     public static bool IsScreenJob(List<JsonObject> steps, string asked)
     {
@@ -370,6 +466,10 @@ static class ActionEngine
             // "Save this as a PDF" is about what is open, not a file called "this".
             return ActionOf(first) == "find_file" && (TaskAgent.Str(first, "name") ?? "").ToLowerInvariant() is "this" or "that" or "it" or "these" or "those";
         }
+        // "Open Wikipedia and search for origami": opened, and then searched on Google.
+        if (steps.Any(s => ActionOf(s) == "browser_action" && s["query"] != null && (TaskAgent.Str(s, "site") ?? "google").ToLowerInvariant() == "google") && TaskAgent.WorksOnSite(asked)) return true;
+        // Written in the same breath as the search it should come from: made up.
+        if (steps.Any(s => ActionOf(s) == "browser_action" && s["query"] != null) && Regex.IsMatch(asked, @"(?i)\b(?:look up|find|search|check)\b.*\b(?:write|put|note|save|add|type|jot)\b.*\b(?:it|its|that|them|the|down)\b")) return true;
         // A screen job or file search runs on its own; and three steps for four things leaves one out.
         return steps.Any(s => ActionOf(s) is "do_task" or "find_file") || steps.Count < Jobs(asked) || SearchesApp(steps, asked);
     }
@@ -397,13 +497,21 @@ static class ActionEngine
     /// Recent turns travel inside the question. As separate turns, Ollama would save another
     /// checkpoint for each one. Twelve messages keep "the first app" and "change that to 7" in
     /// reach (four lost them in the stress tests); at 180 characters each that is under 700 tokens.
+    /// Asked who made it, Speed said Apple. These are facts, given only when the question is about Capsay itself.
+    public static string AboutItself(string asked) =>
+        !Regex.IsMatch(asked, @"(?i)\b(?:are you|who(?:'s| is| are) (?:you|capsay)|what(?:'s| are| is) (?:you|your|capsay)|(?:made|built|created|trained|owns?|programmed) you|do you (?:record|listen|hear|save|store|send|share|use|run|work)|your (?:name|creator|maker|developer|privacy|model)|how do you work|capsay)\b") ? "" :
+        "About you: your name is Capsay, an app on this PC that types what people say, answers questions and does things on the screen. Capsay was made by Braden Blickstein, an independent developer, not by Microsoft or another company. You only listen while the user holds the talk key, after they tap it twice, or while hands-free is on. The sound is turned into words and never saved. Notes, reminders and things the user asks you to remember are saved. Answer in one or two sentences from these facts, and promise nothing beyond them."
+        + (LocalServer.Base == null ? " Your AI models run on this PC, not online. You do use the internet for one thing: opening or looking up web pages in the user's browser when a request needs it, like the weather or a price." : "") + "\n";
+
     public static string Question(List<ChatMessage> history, bool recalls = false)
     {
         var index = history.FindLastIndex(m => m.Role == ChatMessage.Roles.User);
         if (index < 0) return "";
         var asked = history[index].Text.Length > 2000 ? history[index].Text[^2000..] : history[index].Text;
         var earlier = history.Take(index).Where(m => !m.IsError && m.Text.Length > 0 && !m.FromPage).TakeLast(12).ToList();
-        var known = (MemoryStore.Prompt(400) is string facts ? $"Known about me: {facts}\n" : "") + AppsLine(history);
+        // Without it, Performance looked up Easter for the wrong year.
+        var dated = Regex.IsMatch(asked, @"(?i)\b(?:years?|months?|weeks?|days?|date|today|tomorrow|yesterday|tonight|when|next|last|until|since|ago|old|age|latest|current|now|\d{4})\b");
+        var known = AboutItself(asked) + (dated ? $"Today is {Format.LongDate(DateTime.Now)}.\n" : "") + (MemoryStore.Prompt(400) is string facts ? $"Known about me: {facts}\n" : "") + AppsLine(history);
         if (earlier.Count == 0) return known.Length == 0 ? asked : known + "\nNow: " + asked;
         var lines = earlier.Select(m =>
         {

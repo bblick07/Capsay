@@ -35,6 +35,59 @@ enum SpokenMath {
         return latex(s, last: last)
     }
 
+    /// Whether one formula in x is the derivative of another, tried at a few points: 4x+3 is that of 2x^2+3x+4.
+    static func isDerivative(_ g: String, of f: String) -> Bool {
+        var compared = 0
+        for x in [-2.3, -1.1, -0.4, 0.37, 0.9, 1.7, 2.6] {
+            guard let a = value(f, at: x - 1e-4), let b = value(f, at: x + 1e-4), let slope = value(g, at: x) else { continue }
+            guard abs((b - a) / 2e-4 - slope) <= 1e-3 * max(1, abs(slope)) else { return false }
+            compared += 1
+        }
+        return compared >= 3
+    }
+
+    /// A formula in x worked out at one point; nil when it isn't one, or has no value there.
+    static func value(_ latex: String, at x: Double) -> Double? {
+        let s = Array(plain(latex).lowercased().replacingOccurrences(of: "y=", with: "").filter { $0 != " " })
+        var i = 0
+        func eat(_ c: Character) -> Bool { if i < s.count, s[i] == c { i += 1; return true }; return false }
+        func sum() -> Double? {
+            guard var v = product() else { return nil }
+            while true {
+                if eat("+") { guard let r = product() else { return nil }; v += r }
+                else if eat("-") { guard let r = product() else { return nil }; v -= r } else { return v }
+            }
+        }
+        func product() -> Double? {
+            guard var v = signed() else { return nil }
+            while i < s.count {
+                if eat("*") { guard let r = signed() else { return nil }; v *= r }
+                else if eat("/") { guard let r = signed() else { return nil }; v /= r }
+                else if s[i].isLetter || s[i].isNumber || s[i] == "(" { guard let r = power() else { return nil }; v *= r } else { break }
+            }
+            return v
+        }
+        func signed() -> Double? { eat("-") ? signed().map { -$0 } : power() }
+        func power() -> Double? {
+            guard let base = atom() else { return nil }
+            guard eat("^") else { return base }
+            return signed().map { pow(base, $0) }
+        }
+        func atom() -> Double? {
+            if eat("(") { let v = sum(); return eat(")") ? v : nil }
+            let start = i
+            while i < s.count, s[i].isASCII, s[i].isNumber || s[i] == "." { i += 1 }
+            if i > start { return Double(String(s[start..<i])) }
+            for (name, f) in [("sqrt", { $0.squareRoot() }), ("sin", { sin($0) }), ("cos", { cos($0) }), ("tan", { tan($0) }), ("abs", { abs($0) }), ("ln", { log($0) }), ("log", { log10($0) })] as [(String, (Double) -> Double)]
+            where s[i...].starts(with: name) { i += name.count; return s.count > i && s[i] == "(" ? atom().map(f) : power().map(f) }
+            if s[i...].starts(with: "pi") { i += 2; return .pi }
+            if eat("x") { return x }
+            return eat("e") ? M_E : nil
+        }
+        guard let v = sum(), i == s.count, v.isFinite else { return nil }
+        return v
+    }
+
     /// LaTeX as the model writes formulas: x^{2} is x^2.
     static func plain(_ latex: String) -> String {
         var s = latex

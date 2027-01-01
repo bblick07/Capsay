@@ -97,6 +97,7 @@ static class InputInjector
             case "end": return Native.VK_END;
             case "f4": return 0x73;
             case "f5": return 0x74;
+            case "f11": return 0x7A;
         }
         if (key.Length != 1) return null;
         var c = char.ToLowerInvariant(key[0]);

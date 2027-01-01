@@ -10,7 +10,7 @@ static class UiaScanner
 {
     public sealed record Match(AutomationElement Element, string Role, string Text, string Display, int Rank, Rect Box, bool IsVideo = false);
 
-    public sealed record Focus(string? Role, bool IsSecure);
+    public sealed record Focus(string? Role, bool IsSecure, bool IsSearch = false);
 
     sealed record Node(AutomationElement Element, string Role, List<string> Labels, Rect Box, string? Url, bool InWeb, int Order);
 

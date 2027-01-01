@@ -111,6 +111,7 @@ sealed class CapsayApp
         keys.OnTakeover = how => conversation.Takeover(how);
         keys.OnConfirm = () => { if (conversation.Pending != null) conversation.ResolveConfirmation(true); };
         conversation.Level = () => recorder.Level;
+        conversation.StopListeningForGood = () => StopHandsFree("Hands-free off");
         recorder.OnInterruption = () =>
         {
             if (dictating) StopDictating("The microphone was disconnected"); else if (autoRecording) StopHandsFree("The microphone was disconnected"); else EndDictation();

@@ -66,7 +66,7 @@ enum QuickCommand {
         var text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[.!]+$"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"^(?i)(?:(?:ok|okay|now|please|hey)[,]?\s+)+"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i)(?:,?\s+(?:please|for me|real quick))+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)(?:,?\s+(?:please|for me|real quick))+\??$"#, with: "", options: .regularExpression)
         if let range = text.range(of: #"^(?i)(?:can|could|would|will) you (?:please )?"#, options: .regularExpression) {
             text.removeSubrange(range)
             if text.hasSuffix("?") { text.removeLast() }
@@ -122,7 +122,9 @@ enum QuickCommand {
             return try? MacAction.browse(url: host.lowercased(), query: nil, site: nil)
         }
         if let query = capture(#"^search(?: up)?\s+(.{2,120}?)\s+on youtube$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
-        if let words = capture(#"^(?:make|take|create|add) a note(?: saying| that says|:)?\s+(.{2,500})$"#) { return .system(.note(words)) }
+        if let words = capture(#"^(?:(?:make|take|create|add|write)(?: me)? a (?:quick )?note(?:(?: saying| that says| that|:)|(?= ))|note to self[,:]?|(?:jot|write|note) down(?: that|:)?|jot(?: that|:)?)\s+(.{2,500})$"#),
+           // "Write down this address": what is meant is on the screen, not in the words.
+           words.range(of: #"(?i)^(?:in|on|to|for|about|called|named)\b|\b(?:this|these|those|on (?:the|my) screen)\b"#, options: .regularExpression) == nil { return .system(.note(words)) }
         if let query = capture(#"^search up\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
         for site in ["youtube", "google"] {
             if let query = capture("^(?:open|go to)\\s+\(site)\\s+and\\s+(?:then\\s+)?search(?:\\s+up)?(?:\\s+for)?\\s+(.{2,120})$"), !hasSecondStep(query) {
@@ -131,7 +133,8 @@ enum QuickCommand {
         }
         if lower == "open my email" || lower == "check my email" { return .openApp("Mail") }
         if let query = capture(#"^search youtube for\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "youtube") }
-        if let query = capture(#"^(?:google|search google for|search for)\s+(.{2,120})$"#), !hasSecondStep(query) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
+        if let query = capture(#"^(?:google|search google for|search for)\s+(.{2,120})$"#), !hasSecondStep(query), !["this", "that", "it", "these", "them"].contains(query.lowercased()) { return try? MacAction.browse(url: nil, query: MacAction.unquote(query), site: "google") }
+        if let sent = tells(text) ?? opensChat(text) { return sent }
         if let app = capture(#"^(?:open up|open|launch|start|switch(?: back)? to|go (?:back )?to|bring up|pull up)\s+(?:(?:the|my)\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
            appExists(app) || ActionExecutor.folder(app) != nil || ActionExecutor.sites[app.lowercased().filter { $0.isLetter || $0.isNumber }] != nil { return .openApp(AppFinder.correctedName(app) ?? app) }
         if let app = capture(#"^(?:quit|exit|close|shut down)\s+(?:out of\s+)?(?:the\s+)?(.{2,40}?)(?:\s+app)?$"#), !hasSecondStep(app),
@@ -158,6 +161,48 @@ enum QuickCommand {
               let search = try? MacAction.browse(url: nil, query: query, site: "youtube") else { return nil }
         item = item.replacingOccurrences(of: #"\s(?:one|result)$"#, with: " video", options: .regularExpression)
         return [search, .click(item)]
+    }
+
+    /// "Tell Mom I'll be home by six", "let my sister know I'm late": a text. Speed once made it a reminder.
+    static func tells(_ text: String) -> MacAction? {
+        let who = #"((?:my )?(?:mom|mum|dad|mother|father|brother|sister|wife|husband|boss|roommate|girlfriend|boyfriend|son|daughter|aunt|uncle|grandma|grandpa)|(?-i:[A-Z])[\w'-]+(?: (?-i:[A-Z])[\w'-]+)?)"#
+        for pattern in ["(?i)^let \(who) know (?:that )?(.{2,300})$", "(?i)^tell \(who) (?:that )?((?:i|i'm|i'll|i've|i'd|we|we're|we'll|it's|it|the|my|happy|good|thanks|thank|yes|no|not|don't|he|she|they)\\b.{1,300})$"] {
+            guard let regex = try? NSRegularExpression(pattern: pattern), let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let to = Range(m.range(at: 1), in: text), let words = Range(m.range(at: 2), in: text) else { continue }
+            guard !["siri", "claude", "capsay", "chatgpt", "alexa", "gemini", "me", "us"].contains(text[to].lowercased()), !hasSecondStep(String(text[words])) else { return nil }
+            let said = String(text[words])
+            return .message(to: String(text[to]), text: said.prefix(1).uppercased() + said.dropFirst())
+        }
+        return nil
+    }
+
+    /// "Open my messages with Sam", "pull up Sam's texts": that person's conversation, with nothing written in it.
+    /// Both models went looking for a file, a web page, or only got as far as the app.
+    static func opensChat(_ text: String) -> MacAction? {
+        for pattern in [#"^(?i)(?:open(?: up)?|show(?: me)?|pull up|bring up|go (?:back )?to|take me to|let me see|see|view|find|switch to) (?:me )?(?:my |the |our )?(?:last |latest |recent )?(?:text |i)?(?:messages?|texts?|chats?|convo|conversation|thread|text thread|message thread) (?:with|from|to) ((?!(?:my |the )?(?:today|yesterday|last|this|that|work|class|school|group|everyone|people|him|her|them|siri|claude|capsay|chatgpt|gemini|copilot|ai)\b)[\p{L}][\p{L}'’.-]*(?: (?!(?:and|on|in|about|from|then|at|or|please|app)\b)[\p{L}][\p{L}'’.-]*){0,2})$"#, #"^(?i)(?:open(?: up)?|show(?: me)?|pull up|bring up|go (?:back )?to|take me to|let me see|see|view|find|switch to) (?:up )?(?!(?:my|the|our) (?:text |i)?(?:messages?|texts?|chats?|convo|conversation|thread|text thread|message thread)$)((?!(?:my |the )?(?:today|yesterday|last|this|that|work|class|school|group|everyone|people|him|her|them|siri|claude|capsay|chatgpt|gemini|copilot|ai)\b)[\p{L}][\p{L}'’.-]*(?: (?!(?:and|on|in|about|from|then|at|or|please|app)\b)[\p{L}][\p{L}'’.-]*){0,2})['’]s? (?:text |i)?(?:messages?|texts?|chats?|convo|conversation|thread|text thread|message thread)$"#] {
+            if let m = try? NSRegularExpression(pattern: pattern).firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let who = Range(m.range(at: 1), in: text) {
+                return .message(to: String(text[who]), text: "")
+            }
+        }
+        return nil
+    }
+
+    /// "Put Safari on the left and Notes on the right": each window is brought forward and then moved.
+    static func sideBySide(_ utterance: String, appExists: (String) -> Bool) -> [MacAction]? {
+        let text = utterance.replacingOccurrences(of: #"^(?i)(?:(?:ok|okay|now|please|hey|can you|could you)[,]?\s+)+|(?i)[,]?\s*(?:please)?[.!?]*$"#, with: "", options: .regularExpression)
+        let app = #"(?:the |my )?(.{2,30}?)(?: window)?"#, on = #" (?:on|to|at) the "#
+        func groups(_ pattern: String) -> [String]? {
+            guard let r = try? NSRegularExpression(pattern: "(?i)^(?:(?:put|move|place|have|snap|tile|open|show|split(?: the)? screen(?: with| between)?) )?" + pattern + "$"),
+                  let m = r.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+            return (1..<m.numberOfRanges).compactMap { Range(m.range(at: $0), in: text).map { String(text[$0]) } }
+        }
+        let between = #"(?:,| and|, and)(?: put| move)? "#, side = "(left|right)(?: side)?(?: of (?:the|my) screen)?"
+        var pair: (left: String, right: String)?
+        if let g = groups(app + on + side + between + app + on + side), g.count == 4, g[1].lowercased() != g[3].lowercased() {
+            pair = g[1].lowercased() == "left" ? (g[0], g[2]) : (g[2], g[0])
+        } else if let g = groups(app + " and " + app + " (?:side by side|next to each other)"), g.count == 2 { pair = (g[0], g[1]) }
+        guard let pair, appExists(pair.left), appExists(pair.right) else { return nil }
+        return [.openApp(AppFinder.correctedName(pair.left) ?? pair.left), .system(.tileLeft), .openApp(AppFinder.correctedName(pair.right) ?? pair.right), .system(.tileRight)]
     }
 
     /// "Play a Minecraft video": search YouTube for it and click the first one.
@@ -188,6 +233,6 @@ enum QuickCommand {
     }
 
     private static func hasSecondStep(_ text: String) -> Bool {
-        text.range(of: #"(?i)(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn)\b"#, options: .regularExpression) != nil
+        text.range(of: #"(?i)(,|\band\b|\bthen\b)\s*(then\s+)?(press|hit|click|tap|open|type|write|submit|send|go|search|close|select|make|play|quit|text|turn|delete|remove|copy|cut|paste|move|drag|save|rename|replace|scroll|read|tell|take|print|share|email|call|find|show)\b"#, options: .regularExpression) != nil
     }
 }

@@ -9,7 +9,7 @@ namespace Capsay;
 static class TabReuse
 {
     /// False when nothing fits or the browser can't be read, so the page opens normally.
-    public static bool Try(IntPtr hWnd, Uri url, string label)
+    public static bool Try(IntPtr hWnd, Uri url, string label, bool exact = false)
     {
         var window = UiaScanner.Window(hWnd);
         if (window == null) return false;
@@ -22,7 +22,7 @@ static class TabReuse
             var tabs = Tabs(window);
             var titles = tabs.Select(t => Regex.Replace(t.Name, @"^\(\d+\+?\)\s*", "").Split(" - Memory usage")[0].Trim()).ToList();
             int i = titles.FindIndex(t => t.Equals(label, StringComparison.OrdinalIgnoreCase));
-            if (i < 0 && !onSite) i = titles.FindIndex(t => t.EndsWith(" - " + label, StringComparison.OrdinalIgnoreCase) || t.EndsWith(" — " + label, StringComparison.OrdinalIgnoreCase));
+            if (i < 0 && !onSite && !exact) i = titles.FindIndex(t => t.EndsWith(" - " + label, StringComparison.OrdinalIgnoreCase) || t.EndsWith(" — " + label, StringComparison.OrdinalIgnoreCase));
             if (i >= 0) return UiaScanner.Invoke(tabs[i].Element);
         }
         return onSite && Navigate(new AutomationElement((int)address!["id"]!), url.AbsoluteUri);

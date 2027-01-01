@@ -106,6 +106,8 @@ class TimerEntry
     public DateTime End { get; set; }
     public bool Alarm { get; set; }
     public bool Reminder { get; set; }
+    /// How often, as `When.Every` has it, for one that repeats.
+    public string? Every { get; set; }
 }
 
 /// Everything the user can change, saved as JSON in %APPDATA%\Capsay\settings.json.

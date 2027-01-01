@@ -60,6 +60,7 @@ CASES = [
     ("search for flights to Denver on Google", "Searched", "to Chicago", "either", r"flights to chicago"),
 ]
 start = time.time()
+from sim_tasks import only; only(sys.argv[2])
 out = subprocess.run([sys.argv[1], "--try-follow", sys.argv[2], json.dumps([c[:3] for c in CASES])], capture_output=True, text=True).stdout.strip().split("\n")
 good = 0
 for (last, _, words, kind, want), got in zip(CASES, out):

@@ -24,7 +24,7 @@ static class InputInjector
         Native.VK_VOLUME_MUTE => Capsay.Evdev.KEY_MUTE, Native.VK_VOLUME_DOWN => Capsay.Evdev.KEY_VOLUMEDOWN, Native.VK_VOLUME_UP => Capsay.Evdev.KEY_VOLUMEUP,
         Native.VK_MEDIA_NEXT_TRACK => Capsay.Evdev.KEY_NEXTSONG, Native.VK_MEDIA_PREV_TRACK => Capsay.Evdev.KEY_PREVIOUSSONG,
         Native.VK_MEDIA_PLAY_PAUSE => Capsay.Evdev.KEY_PLAYPAUSE,
-        0x73 => Capsay.Evdev.KEY_F4, 0x74 => Capsay.Evdev.KEY_F5, 0x2D => Capsay.Evdev.KEY_INSERT,
+        0x73 => Capsay.Evdev.KEY_F4, 0x74 => Capsay.Evdev.KEY_F5, 0x7A => Capsay.Evdev.KEY_F11, 0x2D => Capsay.Evdev.KEY_INSERT,
         Native.VK_OEM_4 => 26, Native.VK_OEM_6 => 27, Native.VK_OEM_PLUS => 13, Native.VK_OEM_MINUS => 12, Native.VK_OEM_COMMA => 51, Native.VK_OEM_3 => 41,
         0xBE => 52, 0xBF => 53, 0xBA => 39, 0xDE => 40, 0xDC => 43,
         >= '0' and <= '9' => (ushort)(vk == '0' ? 11 : vk - '1' + 2),
@@ -119,6 +119,7 @@ static class InputInjector
             case "end": return Native.VK_END;
             case "f4": return 0x73;
             case "f5": return 0x74;
+            case "f11": return 0x7A;
         }
         if (key.Length != 1) return null;
         var c = char.ToLowerInvariant(key[0]);

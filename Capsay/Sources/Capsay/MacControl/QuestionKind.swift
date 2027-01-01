@@ -39,29 +39,52 @@ enum QuestionKind: Equatable {
             return .page
         }
         if let days = daysUntil(text, now: now) { return .clock(days) }
+        if let day = Holidays.answer(text, now: now) { return .clock(day) }
+        if let time = clockMath(text, now: now) { return .clock(time) }
+        // "What does this mean?", "who is this?": whatever is in front.
+        if has(#"^(?:what(?:'s| is| does| are) (?:this|these)(?: mean| about| say)?|who(?:'s| is| are) (?:this|these)|(?:explain|summari[sz]e|describe|define) (?:this|these)|(?:quiz|test) me on (?:this|these|it)|(?:what(?:'s| is) the )?answer (?:to |for )?(?:this|(?:question |number |problem )+(?:\d+|one|two|three|four|five))|how do (?:i|you) (?:spell|say|pronounce) this)$"#) { return .page }
         // How things work, the past, and definitions do not change from day to day.
         if has(#"^(?:how (?:do|does|did|is .* made|to)|why (?:do|does|did|is|are) (?!it )|define|what (?:is|are) (?:a|an)\b|what (?:causes|does .* mean)|explain|who (?:was|wrote|invented|discovered)|when (?:was|did))"#),
            !has(#"\b(?:today|right now|currently|tonight|this (?:week|morning|afternoon|evening|weekend)|latest)\b"#) { return .ordinary }
         let live = [
             #"\b(?:weather|forecast|do i need (?:an umbrella|a jacket|a coat))\b"#, #"\b(?:temperature|how (?:hot|cold|warm)) (?:is it|will it|in|outside|today|right now|tomorrow)\b|\bwhat(?:'s| is) the temperature(?:$| (?:in|outside|today|right))"#,
             #"\b(?:is it|will it|is it going to|gonna) (?:rain|snow|be (?:sunny|cold|hot|warm|windy))\b|\b(?:raining|snowing) (?:in|today|outside|right now)\b"#,
-            #"\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b"#,
+            #"\b(?:stocks?|shares?) (?:price|at|worth|doing|trading)\b|\b(?:how(?:'s| is| are)|what(?:'s| is)) (?:the )?[\w&.' ]{2,30} (?:stock|shares)\b|\b(?:stock|share) price\b|\bprice of\b|\bhow much (?:is|does) (?:a |an |the )?(?:bitcoin|ethereum|gold|gas|\w+ (?:stock|share|ticket)s?)\b|\bexchange rate\b|\btrading at\b"#,
             #"\b(?:the |what(?:'s| is) the )?score (?:of|in|for)\b|\bwho (?:won|is winning|'s winning|plays|is playing)\b|\b(?:game|match) (?:tonight|today|score)\b|\bstandings\b"#,
             #"\b(?:latest|breaking|today's|recent|current) (?:news|headlines?|events?|update|version|price|score)\b|\bin the news\b|\bthe news\b"#,
-            #"\b(?:current|currently the|new) (?:president|prime minister|ceo|mayor|governor|champion|king|pope|world record)\b|\bwho is the (?:president|prime minister|ceo|mayor|governor)\b"#,
+            #"\b(?:current|currently the|new) (?:president|prime minister|ceo|mayor|governor|champion|king|pope|world record)\b|\bwho(?:'s| is) the (?:president|prime minister|ceo|mayor|governor)\b"#,
             #"\b(?:open|closed) (?:right now|now|today)\b|\bwhat time (?:does|do|is) .+ (?:open|close|start|play|game|on)\b|\bhours (?:of|for)\b|\btraffic\b|\bflight status\b|\bshowtimes?\b"#,
             #"\bwhat time is it in\b|\btime in [a-z]+$"#, #"\b(?:right now|tonight|this weekend)\b"#, #"\b(?:when does|when is) .+ (?:come out|release|released|on sale|next)\b|\brelease date\b"#]
         return live.contains(where: has) ? .live : .ordinary
     }
 
-    private static let holidays = ["christmas eve": "december 24", "christmas": "december 25", "new year's eve": "december 31", "new year's day": "january 1",
-                                   "new years": "january 1", "new year's": "january 1", "halloween": "october 31", "valentine's day": "february 14", "valentines day": "february 14"]
+    /// "How long until 5 pm" and "what time will it be in 3 hours": both models got these wrong.
+    static func clockMath(_ text: String, now: Date) -> String? {
+        if let r = text.range(of: #"^(?:how (?:long|much time|many (?:hours|minutes))(?: (?:is|are) (?:it|there|left))?|how much longer) (?:until|till|til|to|before) "#, options: .regularExpression),
+           let when = When.find(in: "at " + text[r.upperBound...].replacingOccurrences(of: #"^at "#, with: "", options: .regularExpression), now: now), when.hasTime,
+           when.rest.range(of: #"^(?:at)?$"#, options: .regularExpression) != nil {
+            let minutes = Int((when.date.timeIntervalSince(now) / 60).rounded(.up)), h = minutes / 60, m = minutes % 60
+            guard minutes > 0, h < 48 else { return nil }
+            let parts = [h > 0 ? "\(h) hour\(h == 1 ? "" : "s")" : nil, m > 0 ? "\(m) minute\(m == 1 ? "" : "s")" : nil].compactMap { $0 }
+            return parts.joined(separator: " and ") + "."
+        }
+        if let r = text.range(of: #"^what time (?:will|would) it be in "#, options: .regularExpression), let d = When.duration(String(text[r.upperBound...])), d.seconds < 172_800,
+           text[r.upperBound...].distance(from: text[r.upperBound...].startIndex, to: text.endIndex) > 0, d.range.upperBound == String(text[r.upperBound...]).endIndex {
+            let then = now.addingTimeInterval(Double(d.seconds)), tomorrow = !Calendar.current.isDate(then, inSameDayAs: now)
+            return "\(then.formatted(date: .omitted, time: .shortened))\(tomorrow ? " on \(then.formatted(.dateTime.weekday(.wide)))" : "")."
+        }
+        return nil
+    }
 
     /// "How many days until Christmas" or "until March 3rd".
     static func daysUntil(_ text: String, now: Date = Date()) -> String? {
         guard let lead = text.range(of: #"^how (?:many days|long) (?:(?:are (?:there )?|is it |left )+)?(?:until|till|til|to) "#, options: .regularExpression) else { return nil }
         let name = String(text[lead.upperBound...])
-        let parts = (holidays[name] ?? name).replacingOccurrences(of: #"(?<=\d)(?:st|nd|rd|th)$"#, with: "", options: .regularExpression).split(separator: " ")
+        if let target = Holidays.next(name, after: now) {
+            let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: now), to: target).day ?? 0
+            return days == 0 ? "That's today." : "\(days) day\(days == 1 ? "" : "s"), on \(target.formatted(.dateTime.weekday(.wide).month(.wide).day()))."
+        }
+        let parts = name.replacingOccurrences(of: #"(?<=\d)(?:st|nd|rd|th)$"#, with: "", options: .regularExpression).split(separator: " ")
         let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
         guard parts.count == 2, let month = months.firstIndex(of: String(parts[0])), let day = Int(parts[1]), (1...31).contains(day) else { return nil }
         let calendar = Calendar.current, today = calendar.startOfDay(for: now)

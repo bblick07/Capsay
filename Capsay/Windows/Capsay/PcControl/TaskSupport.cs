@@ -85,6 +85,8 @@ static class TaskHint
 {
     static readonly string[] Patterns =
     [
+        // Answering what is open: only the screen says whom and where.
+        @"^(?:(?:can you|could you|please|ok|okay)\s+)*(?:reply|respond|write back)\b(?! to me\b)",
         // Carts, baskets, wishlists, playlists on a site. "card" is how speech models often hear "cart".
         @"\b(?:add|put|throw|get|place)\b.+\b(?:to|in|into) (?:(?:my|the|our|an?) )?(?:[\w.]+ )?(?:shopping )?(?:cart|card|basket|bag|wish ?list|registry)\b",
         // "go to Amazon and get/find/buy ...", "on YouTube find ..."

@@ -72,7 +72,7 @@ abstract record AssistantRequest
 /// Requests answered by Windows itself: no model, so they are quick and nothing is invented.
 abstract record DirectRequest
 {
-    public abstract record Span { public sealed record Day(DateTime Date) : Span; public sealed record Week : Span; public sealed record Next : Span; }
+    public abstract record Span { public sealed record Day(DateTime Date) : Span; public sealed record Week : Span; public sealed record Next : Span; public sealed record Days(DateTime First, int Count) : Span; public sealed record Find(string What) : Span; }
 
     public sealed record StartTimer(int Seconds, string Label) : DirectRequest;
     public sealed record Alarm(When When) : DirectRequest;
@@ -99,6 +99,20 @@ abstract record DirectRequest
     public sealed record SavePlaylist(string Name) : DirectRequest;
     public sealed record NowPlaying : DirectRequest;
 
+    /// "Take out the trash every Monday at 8": what, when and how often.
+    public static Reminder? Reminding(string text, DateTime? at = null)
+    {
+        var now = at ?? DateTime.Now;
+        var repeats = When.Repeating(text);
+        var words = repeats?.rest ?? text;
+        var when = When.Find(words, now);
+        if (repeats is { } again) when = (when ?? new When(now.Date, false, words)) with { Every = again.every };
+        // "Every weekday" said on a Friday night starts on Monday.
+        while (when is { Every: "weekday", Date.DayOfWeek: DayOfWeek.Saturday or DayOfWeek.Sunday }) when = when with { Date = when.Date.AddDays(1) };
+        var body = Regex.Replace(Text.Collapse(when?.Rest ?? words), @"^(?i)(?:to|that|about)\s+", "");
+        return body.Length > 0 ? new Reminder(Text.Capital(body), when) : null;
+    }
+
     public static DirectRequest? Parse(string utterance, DateTime? at = null)
     {
         var now = at ?? DateTime.Now;
@@ -112,10 +126,26 @@ abstract record DirectRequest
         bool Has(string pattern) => M(pattern) != null;
         bool Mentions(string pattern) => Regex.IsMatch(lower, pattern);
 
+        /// The days a calendar question is about.
+        Span SpanOf(string words)
+        {
+            var today = now.Date;
+            int weekday = (int)now.DayOfWeek; // 0 is Sunday
+            if (words.Contains("yesterday")) return new Span.Day(today.AddDays(-1));
+            if (words.Contains("weekend"))
+            {
+                var next = words.Contains("next weekend");
+                return weekday == 0 && !next ? new Span.Day(today) : new Span.Days(today.AddDays((6 - weekday) % 7 + (next && weekday != 0 ? 7 : 0)), 2);
+            }
+            if (words.Contains("next week")) return new Span.Days(today.AddDays((8 - weekday) % 7 == 0 ? 7 : (8 - weekday) % 7), 7);
+            if (words.Contains("week")) return new Span.Week();
+            return new Span.Day((When.Find(words, now)?.Date ?? now).Date);
+        }
+
         // Timers and alarms
         if (Has(@"(?:cancel|stop|clear|end|delete|turn off) (?:the |my |all |all my )*(?:\w+ )?(?:timers?|alarms?)")) return new CancelTimers();
         if (Has(@"how (?:much time|long)(?: is)? (?:left|remaining)(?: on (?:the |my )?(?:timer|alarm))?|(?:check|what's on) (?:the |my )?(?:timer|alarm)s?|(?:do i have |are there )?any (?:timers|alarms)(?: set| on)?|(?:what|when) (?:timers|alarms) (?:do i have|are set)")) return new TimerStatus();
-        if (lower.Contains("timer") && Mentions($@"^(?:set|start|make|create|give|put|begin|an? |{When.NumberPattern}\b|timer|new)") && When.Duration(text) is { } d)
+        if (lower.Contains("timer") && !Mentions(@"\b(?:two|three|four|2|3|4|both|several) timers\b") && Mentions($@"^(?:set|start|make|create|give|put|begin|an? |{When.NumberPattern}\b|timer|new)") && When.Duration(text) is { } d)
         {
             var label = text.Remove(d.start, d.length);
             label = Regex.Replace(label, @"(?i)\b(?:set|start|make|create|give me|put on|begin|an?|the|new|timer|for|of|called|named|on|to|me)\b", " ");
@@ -133,9 +163,7 @@ abstract record DirectRequest
         if (Has(@"(?:what are|what's|list|show|read)(?: me)? (?:on )?(?:my |the )(?:reminders|to-?do(?:s| list)?|tasks)(?: today| for today| due today)?|(?:do i have )?any reminders(?: today)?")) return new Reminders();
         if (M(@"(?:set |make |create |add )?(?:a )?remind(?:er)?(?: me)?(?: to| that| about| for)?[,:]? (.+)") is { } rg)
         {
-            var when = When.Find(rg[1], now);
-            var body = Regex.Replace(when?.Rest ?? rg[1], @"^(?i)(?:to|that|about)\s+", "");
-            if (body.Length > 0) return new Reminder(Text.Capital(body), when);
+            if (Reminding(rg[1], now) is { } reminder) return reminder;
         }
 
         // Calendar
@@ -143,14 +171,41 @@ abstract record DirectRequest
         if (Has(@"(?:what(?:'s| is| does) |how(?:'s| is| does) |show (?:me )?|read (?:me )?|check |do i have |what do i have |am i (?:free|busy)|any (?:meetings|events|classes|plans)).*")
             && Mentions(@"\b(?:my calendar|the calendar|my schedule|my agenda|my day|my week|my today|meetings|(?:any|my) (?:events|classes|plans)|am i (?:free|busy)|do i have (?:anything|a class|class|today|tomorrow|this|on|planned)|what do i have (?:today|tomorrow|this|on|next|planned))\b"))
         {
-            if (lower.Contains("week") && !lower.Contains("next week")) return new Agenda(new Span.Week());
-            return new Agenda(new Span.Day((When.Find(text, now)?.Date ?? now).Date));
+            return new Agenda(SpanOf(lower));
         }
-        if (M(@"(?:add|create|schedule|put|make|set up|book)(?: an?| the)? ?(?:new )?(?:calendar )?(?:event|meeting|appointment)?(?: called| named| for|:)? ?(.+?)(?: (?:to|on|in) (?:my )?calendar)?") is { } eg
-            && Mentions(@"\b(?:event|meeting|appointment|calendar|schedule|book)\b") && When.Find(eg[1], now) is { HasTime: true } ew)
+        // Speed made up an answer to this.
+        if (Has(@"did i have (?:anything|something|any (?:meetings|events|classes|plans)|a (?:meeting|class))(?: .+)?")) return new Agenda(SpanOf(lower));
+        if (Has(@"what (?:was|am|are) (?:i|we) supposed to (?:do|be doing|be at)(?: .+)?")) return new Agenda(SpanOf(lower));
+        if (Has(@"what (?:do i|have i|do i still) (?:have|need|got) to do(?: today| tomorrow| now| next)?")) return new Reminders();
+        // "What am I doing this weekend?" is on the calendar, not on the web.
+        if (M(@"what (?:am i|are we) (?:doing|up to)(?: on| for)? (.+)") is { } doing && (lower.Contains("week") || When.Find(doing[1], now)?.Rest.Length == 0)) return new Agenda(SpanOf(lower));
+        if (M(@"(?:when|what time)(?:'s| is| do i have)? (?:my |the |our )(?:next )?(.{2,40}? ?(?:appointment|meeting|class|exam|test|game|practice|party|flight|interview|lesson|trip|birthday|recital|rehearsal|concert|dinner|lunch))") is { } whenIs)
+            return new Agenda(new Span.Find(whenIs[1].ToLowerInvariant()));
+        // "From 12 to 1" is a start and a length.
+        var said = Regex.Replace(text, @"(?i)\s+(?:on|to|in|onto) (?:my |the )?calendar(?: for)?\b", "");
+        int minutes = 60;
+        if (Regex.Match(said, @"(?i)\bfrom (\d{1,2})(?::(\d{2}))? ?([ap])?\.?m?\.? (?:to|until|till|-) (\d{1,2})(?::(\d{2}))? ?([ap])?\.?(?:m\b)?\.?") is { Success: true } hours)
+        {
+            string G(int i) => hours.Groups[i].Value;
+            int N(int i) => int.TryParse(G(i), out var n) ? n : 0;
+            int from = N(1) % 12 * 60 + N(2), to = N(4) % 12 * 60 + N(5), length = (to - from + 720) % 720;
+            minutes = length == 0 ? 60 : length;
+            // "From 9 to 5 pm" starts in the morning; "from 3 to 4 pm" doesn't.
+            var half = G(3).Length > 0 ? $" {G(3)}m" : G(6).Length == 0 ? "" : from < to == (G(6).ToLowerInvariant() == "p") ? " pm" : " am";
+            said = said[..hours.Index] + $"at {G(1)}{(G(2).Length == 0 ? "" : ":" + G(2))}{half}" + said[(hours.Index + hours.Length)..];
+        }
+        if (Text.Match(said, @"(?:add|create|schedule|put|make|set up|book)(?: an?| the)? ?(?:new )?(?:calendar )?(event|meeting|appointment)?(?: called| named| for|:)? ?(.+?)") is { } eg
+            // Adding something at a time of day can only mean the calendar.
+            && (Mentions(@"\b(?:event|meeting|appointment|calendar|schedule|book)\b") || Mentions(@"^add\b(?!.*\b(?:to|into) (?:my|the|our|a)\b)(?!.*\b(?:timer|alarm|reminder|note)\b)"))
+            && When.Find(eg[2], now) is { HasTime: true } ew)
         {
             var body = ew.Rest;
-            int minutes = 60;
+            // "A two hour study session"
+            if (When.Duration(body) is { } long_ && long_.start < 3 && long_.seconds is >= 300 and <= 43200)
+            {
+                minutes = long_.seconds / 60;
+                body = body[(long_.start + long_.length)..];
+            }
             var forMatch = Regex.Match(body, $@"(?i)\bfor (?={When.NumberPattern}\b|half)");
             if (When.Duration(body) is { } dd && forMatch.Success && forMatch.Index + forMatch.Length <= dd.start)
             {
@@ -158,6 +213,7 @@ abstract record DirectRequest
                 body = body.Remove(forMatch.Index, dd.start + dd.length - forMatch.Index);
             }
             body = Regex.Replace(body, @"(?i)^(?:called|named|for|an?|the)\s+|\s+(?:to|on|in)(?: my)?(?: calendar)?$", "").Trim(' ', ',', '.');
+            if (body.Length < 2) body = eg[1]; // "a meeting next Wednesday at 2"
             if (body.Length >= 2) return new AddEvent(Text.Capital(body), ew, minutes);
         }
 
@@ -165,7 +221,7 @@ abstract record DirectRequest
         if (M(@"(?:do i have |have i got |are there |any |check |check for |read |show (?:me )?)(?:any |my |the )?(?:new |unread |recent )?(?:e-?mails?|mail|inbox)(?: from (.+?))?(?: today)?") is { } mg)
             return new Mail(mg[1].Length == 0 ? null : mg[1]);
         if (M(@"did (.+?) (?:e-?mail) me(?: back| today)?") is { } dm) return new Mail(dm[1]);
-        if (M(@"(?:call|dial|phone|ring) (?:up )?(.{2,40}?)") is { } cg && cg[1].ToLowerInvariant() is not ("it" or "it a day" or "this" or "that" or "me" or "the function") && !cg[1].ToLowerInvariant().StartsWith("it "))
+        if (M(@"(?:call|dial|phone|ring) (?:up )?(.{2,40}?)(?: (?:on|using) (?:speaker(?: ?phone)?|my (?:i?phone|pc|computer)))*") is { } cg && cg[1].ToLowerInvariant() is not ("it" or "it a day" or "this" or "that" or "me" or "the function") && !cg[1].ToLowerInvariant().StartsWith("it "))
             return new Call(cg[1]);
         if (M(@"(?:get |give me |show me )?directions to (.{2,80})|(?:navigate|drive|take me) to (.{2,80})") is { } dg) return new Directions(dg[1].Length == 0 ? dg[2] : dg[1]);
 
@@ -176,7 +232,7 @@ abstract record DirectRequest
         if (smart.Success && Parse("shuffle" + text[smart.Length..], now) is PlayMusic pm) return pm with { Shuffled = true, Smart = true };
         // Music by name. Bare "play" and "pause", and videos, are handled as commands.
         if (M(@"(?:turn |switch )?shuffle (on|off)|(?:turn|switch) (on|off) shuffle") is { } sg) return new Shuffle((sg[1] + sg[2]).ToLowerInvariant() == "on");
-        if (lower is "shuffle" or "shuffle it" or "shuffle my music") return new Shuffle(true);
+        if (lower is "shuffle" or "shuffle it" or "shuffle my music" || Has(@"shuffle (?:my |the |this )?(?:playlist|songs?|music|queue|album)")) return new Shuffle(true);
         if (Has(@"what(?:'s| is) (?:this song|playing|this track|the song)(?: called| right now| on spotify)?|what song is (?:this|playing)|who(?:'s| is) (?:this by|singing)")) return new NowPlaying();
         if (M(@"save (?:this|that|the) (?:playlist|album|song|artist|link|spotify link) as (?:my )?(.{2,40})|this is my (.{2,40}) playlist") is { } pg) return new SavePlaylist(pg[1].Length == 0 ? pg[2] : pg[1]);
         if (M(@"(play|shuffle|put on|start playing)(?: me)?(?: my| the| some)? (.{2,70}?)(?: on spotify| in spotify)?") is { } play

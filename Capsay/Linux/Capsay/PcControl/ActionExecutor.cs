@@ -14,6 +14,8 @@ sealed class ActionExecutor
     public Action<bool> SetPanelClickThrough = _ => { };
     /// Set while a task runs: the job the person asked for. Only clicks that spend money, delete,
     /// sign out or send something not asked for then stop to ask.
+    /// What was typed into a note or document last.
+    string written = "";
     public string? TaskGoal;
 
     public static readonly Dictionary<string, string> Sites = new()
@@ -221,7 +223,7 @@ sealed class ActionExecutor
         {
             BringToFront(open.Window);
             await ForegroundApp.WaitUntilInFront(f => f.Window == open.Window, token);
-            if (await Task.Run(() => TabReuse.Try(open.Window, url, label), token)) return $"Opened {label} in {open.Name}";
+            if (await Task.Run(() => TabReuse.Try(open.Window, url, label, ActionEngine.SturdyNow && TaskGoal != null), token)) return $"Opened {label} in {open.Name}";
         }
         var before = Native.GetForegroundWindow();
         try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
@@ -318,7 +320,7 @@ sealed class ActionExecutor
         return new ActionContext
         {
             Process = app.Process, AppName = app.Name, IsBrowser = app.IsBrowser || app.IsChromium,
-            FocusedRole = focus.Role, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, KeepsFiles = ActionEngine.Performing,
+            FocusedRole = focus.Role, FocusedIsSearch = ActionEngine.SturdyNow && focus.IsSearch, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, KeepsFiles = ActionEngine.Performing,
         };
     }
 
@@ -444,16 +446,41 @@ sealed class ActionExecutor
         return done;
     }
 
+    /// Opens a link's own address, after the same question a click on it would get.
+    public async Task<string> Follow(UiaScanner.TaskNode node, Uri url, CancellationToken token)
+    {
+        var label = node.Labels.FirstOrDefault() ?? "";
+        await Approve(new PcAction.Click(label), string.Join(" | ", node.Labels), token);
+        await Run(new PcAction.Browse(url, url.Host), token);
+        return $"Opened \"{Text.Brief(label)}\"";
+    }
+
     /// Puts text into a field the task loop picked: focused directly, a native field gets its value
     /// set in one go and checked, a web field is typed into (pages often ignore a value set from outside).
-    public async Task<string> Fill(UiaScanner.TaskNode node, string text, ForegroundApp app, CancellationToken token)
+    public async Task<string> Fill(UiaScanner.TaskNode node, string text, ForegroundApp app, CancellationToken token, Func<Task>? ready = null)
     {
         var name = Text.Brief(node.Labels.FirstOrDefault() ?? "the field");
         if (node.IsPassword) throw new SayException("I don't type into password fields.");
         var focused = node.Element != null && await Task.Run(() => UiaScanner.SetFocus(node.Element), token);
         if (!focused) await Press(node, app, token);
         await Task.Delay(30, token);
+        if (ready != null) await ready();
         await Approve(new PcAction.TypeText(text), "", token); // judged against the field now focused: never a password field
+        if (ready != null && !node.InWeb && node.Role is "document" or "edit" && ActionPolicy.Documents.Contains(app.Process))
+        {
+            switch (ActionPolicy.FillingFor(text, node.Value ?? "", written, TaskGoal ?? ""))
+            {
+                case ActionPolicy.Filling.Already: throw new SayException("Those words are already written there, so nothing was typed. Do the next step, or reply done.");
+                case ActionPolicy.Filling.NeedsNew: throw new SayException("This one already has words in it, so nothing was typed. Make a new one first, with its New button or the keys ctrl and n, then type.");
+                case ActionPolicy.Filling.Append:
+                    InputHold.Check(token);
+                    if (Shortcut.Parse(["ctrl", "end"]) is { } end) InputInjector.Press(end);
+                    await InputInjector.Type("\n" + text, token);
+                    written = node.Value + text;
+                    return $"Typed \"{Text.Brief(text)}\" at the end of what was there";
+                default: written = text; break;
+            }
+        }
         if (node.Element != null && !node.InWeb && ActionPolicy.IsTextRole(node.Role) && await Task.Run(() => UiaScanner.SetText(node.Element, text), token))
             return $"Typed \"{Text.Brief(text)}\" into {name}";
         // Replace what the field held rather than adding to it.

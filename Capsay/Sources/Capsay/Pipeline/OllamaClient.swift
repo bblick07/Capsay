@@ -21,7 +21,8 @@ struct OllamaModel: Identifiable, Equatable, Sendable {
 
 /// Ollama on this Mac, or the local server picked in Settings (LocalServer). Nothing else.
 enum OllamaClient {
-    static let base = URL(string: "http://localhost:11434")!
+    /// Always this Mac. Tests put a pretend Ollama on another port.
+    static let base = URL(string: "http://localhost:\(ProcessInfo.processInfo.environment["CAPSAY_OLLAMA_PORT"].flatMap { UInt16($0) } ?? 11434)")!
     static let appID = "com.electron.ollama"
 
     enum Failure: LocalizedError {
@@ -125,13 +126,20 @@ enum OllamaClient {
         }
     }
 
+    private static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do { return try await URLSession.shared.data(for: request) } catch let error as URLError
+            where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
+    }
+
     /// Calls `onLine` for each JSON object of a streaming reply.
     /// A whole reply, in Ollama's shape whichever program answered.
     static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         guard LocalServer.handles(request) else {
-            let data: Data, response: URLResponse
-            do { (data, response) = try await URLSession.shared.data(for: request) } catch let error as URLError
-                where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
+            var (data, response) = try await send(request)
+            if let model = chatModel(request) {
+                let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], error = object?["error"] as? String
+                if error.map(crashed) ?? isBroken(object) { await unload(model); (data, response) = try await send(request) }
+            }
             if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
                 let said = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
                 throw said.map(Failure.server) ?? Failure.http(status)
@@ -148,7 +156,28 @@ enum OllamaClient {
         return (try JSONSerialization.data(withJSONObject: shaped), URLResponse())
     }
 
+    /// After a graphics error, Ollama answers every request with nothing until the model is loaded again.
+    /// A real reply, even an empty one, ends with how much was read and written.
+    static func isBroken(_ last: [String: Any]?) -> Bool {
+        func count(_ key: String) -> Int { (last?[key] as? NSNumber)?.intValue ?? 0 }
+        return count("eval_count") < 1 && count("prompt_eval_count") < 1 && last?["done_reason"] as? String != "load"
+    }
+
+    /// The model a chat request is for: only those are tried again.
+    private static func chatModel(_ request: URLRequest) -> String? {
+        guard request.url?.path.hasSuffix("/api/chat") == true, let body = request.httpBody else { return nil }
+        return ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["model"] as? String
+    }
+
+    private static func crashed(_ message: String) -> Bool {
+        message.range(of: #"(?i)compute error|runner|ggml|metal|cuda|vulkan|exit status"#, options: .regularExpression) != nil
+    }
+
     static func stream(_ request: URLRequest, onLine: ([String: Any]) async throws -> Void) async throws {
+        try await stream(request, again: true, onLine: onLine)
+    }
+
+    private static func stream(_ request: URLRequest, again: Bool, onLine: ([String: Any]) async throws -> Void) async throws {
         if LocalServer.handles(request) {
             var whole = LocalServer.Reply()
             // Server-sent events: "data: {...}", then "data: [DONE]".
@@ -165,13 +194,27 @@ enum OllamaClient {
         do { (bytes, response) = try await URLSession.shared.bytes(for: request) } catch let error as URLError
             where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) { throw Failure.notRunning }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let model = chatModel(request)
+        var began = false, last: [String: Any]?
         for try await line in bytes.lines {
             guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
-            if let message = object["error"] as? String { throw Failure.server(message) }
+            if let message = object["error"] as? String {
+                guard let model, crashed(message) else { throw Failure.server(message) }
+                await unload(model)
+                guard again, !began else { throw Failure.server(message) }
+                return try await stream(request, again: false, onLine: onLine)
+            }
             guard status == 200 else { throw Failure.http(status) }
+            let said = object["message"] as? [String: Any]
+            if said?["tool_calls"] != nil || (said?["content"] as? String)?.isEmpty == false { began = true }
+            last = object
             try await onLine(object)
         }
         guard status == 200 else { throw Failure.http(status) }
+        guard let model, !began, isBroken(last) else { return }
+        await unload(model)
+        guard again else { throw Failure.server("The AI stopped answering. Quit Ollama, open it again, and try once more.") }
+        try await stream(request, again: false, onLine: onLine)
     }
 
     /// Names of the models currently in memory.

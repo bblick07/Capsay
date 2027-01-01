@@ -30,6 +30,9 @@ enum StressHarness {
     /// The screen and the effect of each step come from the test script over standard input and output.
     final class PipeWorld: TaskWorld {
         let dummy = AXUIElementCreateApplication(1)
+        var goal = ""
+        private var whole = ""
+        func page() async -> String { whole }
         /// Answers arrive in the order asked. One reader hands them out, so a step the task gave
         /// up waiting for still gets its own answer, and the next question gets the next one.
         private var waiting: [CheckedContinuation<String?, Never>] = []
@@ -60,6 +63,11 @@ enum StressHarness {
             screen.url = o["url"] as? String ?? ""
             screen.text = o["text"] as? String ?? ""
             screen.window = CGRect(x: 0, y: 0, width: 1440, height: 900)
+            // A long page: only what is in view, cut to size as on the real screen.
+            if let pieces = o["pieces"] as? [String] { screen.text = TaskAgent.relevantText(pieces, to: goal, limit: 300) }
+            whole = o["page"] as? String ?? ""
+            screen.moreBelow = o["below"] as? Bool ?? false
+            screen.moreAbove = o["above"] as? Bool ?? false
             for (i, c) in (o["controls"] as? [[String]] ?? []).enumerated() where c.count == 2 {
                 screen.controls.append(AXScanner.Node(element: dummy, role: c[0], labels: [c[1]], box: CGRect(x: 10, y: 10 + i * 30, width: 100, height: 24),
                                                       url: nil, inWeb: true, inHeading: false, order: i))
@@ -94,6 +102,7 @@ enum StressHarness {
             let agent = TaskAgent(executor: executor, model: model, sees: ProcessInfo.processInfo.environment["CAPSAY_SEES"] != nil)
             let world = PipeWorld()
             agent.world = world
+            world.goal = goal
             let env = ProcessInfo.processInfo.environment
             executor.lastFormula = env["CAPSAY_LAST"].flatMap { SpokenMath.written($0) }
             agent.earlier = env["CAPSAY_EARLIER"].map { [$0] } ?? []
@@ -146,17 +155,38 @@ enum StressHarness {
         exit(0)
     }
 
+    static func notesLike(_ words: String) async {
+        let running = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Notes" }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Notes"), let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init()) else { exit(1) }
+        try? await Task.sleep(for: .seconds(4))
+        let shot = AXScanner.snapshot(pid: app.processIdentifier, controlLimit: 400, textLimit: 20000, seconds: 5, maxVisited: 20000, rows: true)
+        for (i, c) in shot.controls.enumerated() {
+            let all = c.labels.joined(separator: " | ")
+            if all.contains(words) || c.value?.contains(words) == true { emit(["at": i, "role": c.role, "labels": all, "value": c.value ?? ""]) } else if ActionPolicy.isTextRole(c.role) { emit(["at": i, "role": c.role, "length": c.value?.count ?? 0, "focused": c.focused, "box": "\(c.box)", "labels": c.labels.map(\.count)]) } else if c.role == "AXButton" { emit(["button": c.labels[0]]) }
+        }
+        for c in shot.controls where c.role == "AXRow" { emit(["row": "\(c.box)", "name": c.box.minX > -600 && c.labels[0].contains(", ") ? "(a note)" : c.labels.joined(separator: " | "), "value": c.value ?? ""]) }
+        // Folder names only: rows of notes carry a time.
+        emit(["folders": shot.controls.filter { $0.role == "AXRow" && !$0.labels[0].contains(", ") }.map { $0.labels[0] }])
+        emit(["window": "\(AXScanner.window(app.processIdentifier).map(AXScanner.frame) ?? .zero)", "controls": shot.controls.count, "textLines": shot.text.split(separator: "\n").filter { $0.contains(words) }.map(String.init)])
+        if !running { app.terminate() }
+        exit(0)
+    }
+
     // MARK: Real requests
 
     /// Capsay --run-real "request" ...: each request through the app's own path, for real, on this Mac.
     /// Every confirmation is answered no, so nothing is sent, called, bought, deleted or quit.
     static func real(_ requests: [String]) async {
         ReplySpeaker.silent = true
+        ActionPolicy.unattended = true
+        ActionExecutor.testBrowser = UserDefaults.standard.string(forKey: "testBrowser").flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         let conversation = ConversationModel()
         conversation.speakReplies = false
         if ProcessInfo.processInfo.arguments.contains("-trace") { TaskAgent.trace = { emit(["trace": $0]) } }
         conversation.open()
         try? await Task.sleep(for: .seconds(30)) // the model loads and warms up
+        // Only what the test opened is closed again; whatever was already running is the user's.
+        let theirs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
         for request in requests {
             // "open Photos @@ then open Notes": the second part is said in hands-free while the first runs.
             let parts = request.components(separatedBy: " @@ "), text = parts[0]
@@ -191,6 +221,14 @@ enum StressHarness {
             emit(["request": request, "seconds": seconds, "timedOut": timedOut, "declined": declined,
                   "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
                   "messages": conversation.messages.dropFirst().map { "\($0.role == .action ? ($0.isError ? "✗" : "✓") : "says"): \($0.text)" }])
+            // Asked politely, never forced: an app with something unsaved may stay open.
+            func opened() -> [NSRunningApplication] {
+                NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !theirs.contains($0.processIdentifier) && $0.processIdentifier != getpid() }
+            }
+            opened().forEach { $0.terminate() }
+            for _ in 0..<20 where !opened().isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+            await TabSwitcher.closeTestTabs(in: "com.operasoftware.OperaGX")
+            if case let left = opened(), !left.isEmpty { emit(["leftOpen": left.map { $0.localizedName ?? "" }]) }
         }
         exit(0)
     }

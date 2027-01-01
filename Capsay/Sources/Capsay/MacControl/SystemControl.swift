@@ -58,7 +58,10 @@ enum SystemControl {
             return "Added a reminder: \(ActionPolicy.brief(text))"
         case .tileLeft, .tileRight:
             let left = command == .tileLeft
-            guard let pid = frontPID, let window = AXScanner.window(pid), await tile(window, left: left) else { throw Failure.noWindow }
+            // An app that was just opened shows its window a moment later.
+            var window = frontPID.flatMap(AXScanner.window)
+            for _ in 0..<10 where window == nil && frontPID != nil { try await Task.sleep(for: .milliseconds(200)); window = frontPID.flatMap(AXScanner.window) }
+            guard let window, await tile(window, left: left) else { throw Failure.noWindow }
             return left ? "Moved to the left half" : "Moved to the right half"
         case .quit(let name):
             guard let app = await AppFinder.running(name) else { throw Failure.script("\(name) isn't open.") }
@@ -105,8 +108,9 @@ enum SystemControl {
         let center = NSPoint(x: frame.midX, y: primary.frame.maxY - frame.midY)
         let area = (NSScreen.screens.first { $0.frame.contains(center) } ?? primary).visibleFrame
         let half = (area.width / 2).rounded(.down)
-        return AXScanner.set(window, frame: CGRect(
-            x: left ? area.minX : area.maxX - half, y: primary.frame.maxY - area.maxY, width: half, height: area.height))
+        let x = left ? area.minX : area.maxX - half
+        // Calculator keeps its own size: on the right side is enough.
+        return AXScanner.set(window, frame: CGRect(x: x, y: primary.frame.maxY - area.maxY, width: half, height: area.height)) || abs(AXScanner.frame(window).minX - x) < 30
     }
 
     @discardableResult
@@ -191,7 +195,7 @@ enum AppFinder {
     }
 
     /// Exact name first, then a unique name starting with it ("photoshop" finds "Photoshop 2026").
-    static func installed(_ name: String, fuzzy: Bool = true) -> URL? {
+    static func installed(_ name: String, fuzzy: Bool = true, partial: Bool = true) -> URL? {
         let wanted = key(resolve(name))
         guard !wanted.isEmpty else { return nil }
         let roots = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
@@ -207,6 +211,7 @@ enum AppFinder {
         }
         func title(_ url: URL) -> String { key(url.deletingPathExtension().lastPathComponent) }
         if let exact = apps.first(where: { title($0) == wanted }) { return exact }
+        guard partial else { return nil }
         let close = apps.filter { wanted.count >= 3 && title($0).hasPrefix(wanted) }
         if close.count == 1 { return close[0] }
         guard fuzzy, close.isEmpty, let i = soundalike(wanted, among: apps.map(title)) else { return nil }
