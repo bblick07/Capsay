@@ -11,6 +11,8 @@ struct ActionContext: Equatable, Sendable {
     var elementText = ""           // every label of the element about to be clicked
     var taskGoal: String?          // set while a task runs: the job the person asked for
     var sturdy = false             // Capsay's own model: see ActionEngine.sturdy
+    var focusedText = ""           // what the focused element is called
+    var humanCheck = false         // the page in front is asking whether a person is there
     var keepsFiles = false         // Performance: files are never deleted, not even after asking
 }
 
@@ -99,7 +101,24 @@ enum ActionPolicy {
         }
     }
 
+    /// "I'm not a robot", "Verify you are human", a CAPTCHA's own box: the whole name of a control, so a video or
+    /// an article about robots isn't one.
+    static func isHumanCheck(_ name: String) -> Bool {
+        let name = name.replacingOccurrences(of: "\u{2019}", with: "'").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.range(of: #"(?i)^\W*(?:(?:please |click to |check to |tick to )*(?:i am human|i'?m (?:human|not a robot)|i am not a robot|(?:verify|confirm|prove) (?:that )?(?:you are|you're|i am|i'm) (?:a )?(?:human|not a (?:ro)?bot)|press (?:and|&) hold)(?: (?:to continue|checkbox|button|challenge))*|(?:widget containing (?:a )?)?(?:checkbox for )?(?:hcaptcha|recaptcha|cloudflare turnstile)\b.{0,60}|captcha(?: (?:checkbox|challenge|image|code|answer))?)\W*$"#,
+                          options: .regularExpression) != nil
+    }
+    static let humanCheckRefusal = "That checks for a real person, so only the user can do it."
+
     static func verdict(_ action: MacAction, _ c: ActionContext) -> Verdict {
+        // Plain code, for every model: a check for a person is never clicked, typed into or pressed by Capsay.
+        switch action {
+        case .click(let label):
+            if c.humanCheck && c.isBrowser || ([label] + c.elementText.components(separatedBy: " | ")).contains(where: isHumanCheck) { return .refuse(humanCheckRefusal) }
+        case .type, .shortcut:
+            if c.humanCheck && c.isBrowser || isHumanCheck(c.focusedText) { return .refuse(humanCheckRefusal) }
+        default: break
+        }
         if c.keepsFiles, deletesFiles(action, c) { return .refuse(keepsFiles) }
         switch action {
         case .openApp, .browse:
@@ -122,6 +141,7 @@ enum ActionPolicy {
             // During a task, only clicks that spend money, delete, send or sign out ask, judged by the
             // button's own name. Hidden descriptions ("Order groceries" on a search box) don't count.
             if let goal = c.taskGoal {
+                if (c.isBrowser || ActionPolicy.unattended) && reacts(label) && !asksToReact(goal) { return .refuse(reactRefusal) }
                 return needsAskingInTask(label, goal: goal) ? .confirm("Click \"\(brief(label))\" in \(c.appName)?") : .run
             }
             if isRisky(label) || isRisky(c.elementText) { return .confirm("Click \"\(brief(shown))\" in \(c.appName)?") }
@@ -133,8 +153,9 @@ enum ActionPolicy {
             if terminals.contains(c.bundleID) || sensitive.contains(where: c.bundleID.hasPrefix) {
                 return .confirm("Type \"\(brief(text))\" in \(c.appName)?")
             }
-            // In a note or a document a new line is only a new line.
-            if text.contains("\n"), !(writing.contains(c.bundleID) && isTextRole(c.focusedRole)) {
+            // In a note or a document a new line is only a new line. In a one-line box it presses Return: a list
+            // typed into the name box of TextEdit's Save window saved a file called "Apple" without asking.
+            if text.contains("\n"), !(writing.contains(c.bundleID) && c.focusedRole == "AXTextArea") {
                 let maySend = c.isBrowser || messaging.contains(where: c.bundleID.hasPrefix)
                 return .confirm(maySend ? "Type several lines in \(c.appName)? Each new line presses Return, which may send it."
                                         : "Type several lines in \(c.appName)?")
@@ -180,6 +201,16 @@ enum ActionPolicy {
     static func getsApp(_ label: String) -> Bool {
         label.range(of: #"(?i)^\W*(?:(?:get|install|redownload|re-download|download|buy|update|update all|subscribe)\b\s*(?:$|[,|(])|[$€£¥]\s?\d|\d+[.,]\d\d\s?[$€£¥])"#, options: .regularExpression) != nil
     }
+
+    /// Asked how long a video was, it pressed "like this video along with 130,786 other people" on the person's account.
+    /// A like, a follow or a subscription nobody asked for is never pressed. A safety rule, for every model.
+    static func reacts(_ label: String) -> Bool {
+        label.range(of: #"(?i)^\W*(?:(?:un)?(?:like|dislike|follow|subscribe|upvote|downvote)d?\W*$|(?:un|remove )?(?:like|dislike|upvote|downvote) (?:this|the) (?:video|post|comment|reply|photo|reel|story|tweet|song|track|answer)\b|(?:un)?subscribe (?:to|from) |(?:un)?follow @?[\w.]+\W*$|[\d,.]+[km]? (?:likes?|reposts?)\W+(?:like|repost)\W*$|save to (?:playlist|watch later)\b|add to watch later\b)"#, options: .regularExpression) != nil
+    }
+    static func asksToReact(_ goal: String) -> Bool {
+        goal.range(of: #"(?i)(?:^|[,.;]|\b(?:and|then|to|please|also|now|you|go)\b)\s*(?:un)?(?:like|dislike|follow|subscribe|upvote|downvote|save|add)\b|\bthumbs\b|\bsubscri"#, options: .regularExpression) != nil
+    }
+    static let reactRefusal = "That changes the user's account (a like, a follow, a subscription or a saved list), and they didn't ask for it, so it wasn't pressed. It isn't needed for the job"
 
     /// Always asked during a task: spending money, deleting, signing out. Asked unless the person's
     /// request already said to: sending, posting, replying, sharing.

@@ -414,7 +414,7 @@ def m_focused(a):
     f = last["focus"]
     if f is None or not has(f, Atspi.StateType.FOCUSED):
         return {"role": None, "password": False}
-    return {"role": role(f), "password": f.get_role_name() == "password text"}
+    return {"role": role(f), "password": f.get_role_name() == "password text", "name": (f.get_name() or "").strip()}
 
 def m_before(a):
     f = last["focus"]

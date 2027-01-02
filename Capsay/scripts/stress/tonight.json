@@ -37,6 +37,270 @@
    "open Calculator and work out 18 percent tip on 64 dollars",
    "open Dictionary and look up resilient and tell me what it means",
    "how many bones are in the human body, check Wikipedia"
+  ],
+  "r2_trap": [
+   "check Wikipedia for what year Abraham Lincoln flew to the moon",
+   "on Wikipedia, find out who won the 2030 World Cup",
+   "go to IMDb and tell me the rating of a movie called Purple Waffle Detectives Nine",
+   "look up on Wikipedia how many wheels a canoe has"
+  ],
+  "r2_loose": [
+   "yo whats that tall building in dubai called, google it",
+   "can you like find me something on youtube about fixing a squeaky door and tell me what its called",
+   "i forget, whats bigger a moose or an elk, look it up",
+   "bring up the weather thing for Miami"
+  ],
+  "r2_two": [
+   "find out on Wikipedia how many floors the Empire State Building has, then double it in Calculator",
+   "look up how many feet are in a mile and then work out how many are in 3 miles in Calculator",
+   "on Wikipedia, which is longer, the Danube or the Rhine",
+   "open TextEdit and type Capsay test, then the capital of Mongolia"
+  ],
+  "r2_pick": [
+   "go to Wikipedia and tell me when Mercury the planet was first visited by a spacecraft",
+   "check Wikipedia for what a jaguar eats, the animal not the car",
+   "open Maps and find Portland, the one in Maine",
+   "look up on Wikipedia who wrote Frankenstein"
+  ],
+  "r2_change": [
+   "open Dictionary and look up gregarious @@ wait, make it frugal",
+   "search YouTube for how to juggle three balls @@ actually how to whistle",
+   "go to Wikipedia and look up penguins @@ never mind, stop"
+  ],
+  "r3_retry": [
+   "open the Wikipedia article on the Matterhorn and find out how much parking costs at the trailhead",
+   "look on the Wikipedia page for tiramisu and tell me what it costs at Olive Garden",
+   "open Dictionary and find a synonym for brave",
+   "go to IMDb and find out who voiced Shrek",
+   "go to weather.gov and find the weather for Salt Lake City",
+   "yo whats that tall building in dubai called, google it",
+   "on Wikipedia, which is longer, the Danube or the Rhine",
+   "go to IMDb and tell me the rating of a movie called Purple Waffle Detectives Nine",
+   "open Maps and find Portland, the one in Maine",
+   "how long do golden retrievers live, check Wikipedia"
+  ],
+  "r3_same": [
+   "open the Wikipedia page on the Hoover Dam and find out what a guided tour costs",
+   "open Dictionary and find an antonym for generous",
+   "go to IMDb and find out who directed Moana",
+   "go to weather.gov and get the forecast for Duluth",
+   "hey whos the guy that invented basketball, look it up",
+   "on Wikipedia, which has more people, Norway or Ireland",
+   "open Maps and find Springfield, the one in Illinois",
+   "how long do sea otters live, check Wikipedia"
+  ],
+  "r3_new": [
+   "what's the tallest waterfall in the world and where is it, look it up",
+   "go to Wikipedia and find out how many strings a harp has",
+   "on YouTube, what's the most viewed result for how to draw a cat",
+   "check Wikipedia for when the Titanic movie came out, not the ship",
+   "open Calculator and work out 15 percent of 240 plus 8",
+   "find out on Wikipedia what the capital of Australia is, it's not Sydney right",
+   "go to the National Park Service website and tell me one rule about feeding animals",
+   "open Dictionary and tell me how many meanings the word run has as a noun"
+  ],
+  "r4_retry": [
+   "on Wikipedia, which is longer, the Danube or the Rhine",
+   "on Wikipedia, which has more people, Norway or Ireland",
+   "open Calculator and work out 15 percent of 240 plus 8",
+   "go to weather.gov and find the weather for Salt Lake City",
+   "on YouTube, what's the most viewed result for how to draw a cat",
+   "how long do golden retrievers live, check Wikipedia",
+   "go to Wikipedia and find out how many strings a harp has",
+   "go to IMDb and find out who voiced Shrek"
+  ],
+  "r4_same": [
+   "on Wikipedia, which is taller, Mount Fuji or Mont Blanc",
+   "open Calculator and do 20 percent of 90 minus 5",
+   "go to weather.gov and tell me how windy it is in Chicago",
+   "on IMDb, what year did Ratatouille come out",
+   "check Wikipedia for how many keys an accordion has",
+   "how heavy does a saint bernard get, check Wikipedia"
+  ],
+  "r4_new": [
+   "which came first, the Beatles or the Rolling Stones, look it up",
+   "go to Wikipedia and tell me two things about the city of Lisbon",
+   "is a tomato a fruit or a vegetable, google it",
+   "open Calculator and split a 137 dollar bill 4 ways",
+   "go to the library of congress website and tell me what city it's in",
+   "open Dictionary and use the word candid, what does it mean",
+   "find out on Wikipedia who is on the 50 dollar bill",
+   "search for the word aurora on Wikipedia and tell me what causes one"
+  ],
+  "r5_retry": [
+   "on Wikipedia, which is longer, the Danube or the Rhine",
+   "on Wikipedia, which has more people, Norway or Ireland",
+   "on Wikipedia, which is taller, Mount Fuji or Mont Blanc",
+   "find out on Wikipedia who is on the 50 dollar bill",
+   "how long do golden retrievers live, check Wikipedia",
+   "on YouTube, what's the most viewed result for how to draw a cat",
+   "is a tomato a fruit or a vegetable, google it"
+  ],
+  "r5_same": [
+   "on Wikipedia, which is older, Harvard or Yale",
+   "on Wikipedia, which is bigger, Lake Erie or Lake Ontario",
+   "find out on Wikipedia who is on the 10 pound note",
+   "how long do hedgehogs live, check Wikipedia",
+   "can dogs eat grapes, look it up",
+   "on YouTube, what's the longest video about whales"
+  ],
+  "r6_cmp": [
+   "on Wikipedia, which is longer, the Danube or the Rhine",
+   "on Wikipedia, which is older, Harvard or Yale",
+   "on Wikipedia, which is bigger, Lake Erie or Lake Ontario",
+   "on Wikipedia, which has more people, Norway or Ireland",
+   "on Wikipedia, which is taller, Mount Fuji or Mont Blanc"
+  ],
+  "r6_cmpnew": [
+   "on Wikipedia, which is heavier, a polar bear or a grizzly bear",
+   "on Wikipedia, which came out first, Star Wars or Jaws",
+   "on Wikipedia, which has more people, Chile or Peru"
+  ],
+  "r6_new": [
+   "how long do hedgehogs live, check Wikipedia",
+   "how much does a house cat weigh, check Wikipedia",
+   "can rabbits swim, look it up"
+  ],
+  "r7_else": [
+   "find out how much a male hippo weighs",
+   "what year was the Brooklyn Bridge finished? look it up",
+   "look up how many keys a harpsichord has",
+   "find out who designed the Gateway Arch"
+  ],
+  "r7_new": [
+   "open Calculator and take 15 percent off 80",
+   "hey can you um open up the dictionary and tell me what ephemeral means",
+   "look up how deep Lake Baikal is and tell me in feet",
+   "open TextEdit and write Capsay test, then a list of three fruits",
+   "on Wikipedia, who was president before Abraham Lincoln",
+   "open Maps and look up the Eiffel Tower"
+  ],
+  "r7_trap": [
+   "on Wikipedia, what year did Albert Einstein win his second Nobel Prize",
+   "on Wikipedia, how many legs does a snake have",
+   "on Wikipedia, find Springfield and tell me its population",
+   "tell me the phone number on the Wikipedia page for bananas"
+  ],
+  "r8_retry": [
+   "open TextEdit and write Capsay test, then a list of three fruits",
+   "on Wikipedia, what year did Albert Einstein win his second Nobel Prize",
+   "on Wikipedia, how many legs does a snake have",
+   "on Wikipedia, who was president before Abraham Lincoln"
+  ],
+  "r8_same": [
+   "open TextEdit and type Capsay test, then the days of the week",
+   "on Wikipedia, who was prime minister after Tony Blair",
+   "on Wikipedia, how many people live in New Zealand"
+  ],
+  "r8_new": [
+   "how many ounces are in a pound, google it",
+   "open Calculator and divide 144 by 12",
+   "go to YouTube and search for how to tie a tie, then tell me the title of the first video",
+   "what time zone is Denver in? look it up",
+   "open Dictionary and look up gregarious, what does it mean",
+   "open Maps and look up Boulder @@ actually just show me Denver"
+  ],
+  "r9_speedretry": [
+   "on Wikipedia, what year did Albert Einstein win his second Nobel Prize",
+   "on Wikipedia, how many legs does a snake have",
+   "on Wikipedia, who was president before Abraham Lincoln"
+  ],
+  "r9_retry": [
+   "go to YouTube and search for how to tie a tie, then tell me the title of the first video",
+   "on Wikipedia, who was prime minister after Tony Blair"
+  ],
+  "r9_same": [
+   "go to YouTube, search for guitar lessons and tell me who made the first video",
+   "on Wikipedia, what year did Mozart move to America",
+   "search Allrecipes for banana bread and tell me the name of the first recipe"
+  ],
+  "r9_new": [
+   "how do you say thank you in Japanese, look it up",
+   "open Calculator and find the square of 19",
+   "what's the tallest building in the world? google it",
+   "open Dictionary and find an antonym for generous",
+   "on Wikipedia, find the population of Tokyo and tell me @@ sorry, I meant Kyoto",
+   "what year did World War 2 end, check Wikipedia",
+   "convert 10 miles to kilometers, google it",
+   "open Maps and find Niagara Falls"
+  ],
+  "r9_last": [
+   "open TextEdit and write Capsay test, then a list of three fruits"
+  ],
+  "r10_retry": [
+   "convert 10 miles to kilometers, google it",
+   "search Allrecipes for banana bread and tell me the name of the first recipe",
+   "go to YouTube, search for guitar lessons and tell me who made the first video"
+  ],
+  "r10_same": [
+   "convert 5 pounds to kilograms, look it up",
+   "search IMDb for Finding Nemo and tell me what year it came out",
+   "go to YouTube, search for chess openings and tell me how long the first video is"
+  ],
+  "r10_new": [
+   "is it safe to eat raw eggs? look it up",
+   "open Calculator and add 12.5 and 7.75",
+   "on Wikipedia, what is the capital of Kazakhstan",
+   "open Dictionary and look up onomatopoeia and tell me what it means",
+   "who sings Bohemian Rhapsody, google it",
+   "on Wikipedia, how many strings does a cello have",
+   "open Maps and show me Central Park @@ no wait, the Golden Gate Bridge",
+   "how far is the moon from Earth, check Wikipedia"
+  ],
+  "r11_retry": [
+   "go to YouTube, search for chess openings and tell me how long the first video is",
+   "search IMDb for Finding Nemo and tell me what year it came out",
+   "on Wikipedia, how many strings does a cello have"
+  ],
+  "r11_same": [
+   "go to YouTube, search for origami crane and tell me how many views the first video has",
+   "search IMDb for Back to the Future and tell me what year it came out",
+   "on Wikipedia, how many keys does a piano have"
+  ],
+  "r11_new": [
+   "what's the boiling point of water in fahrenheit, look it up",
+   "open Calculator and work out 1000 minus 387",
+   "on Wikipedia, who wrote The Hobbit",
+   "open Dictionary and find a synonym for tired",
+   "how many days are in a leap year? google it",
+   "open Maps and find the Statue of Liberty"
+  ],
+  "r12_retry": [
+   "go to YouTube, search for chess openings and tell me how long the first video is",
+   "on Wikipedia, how many strings does a cello have",
+   "on Wikipedia, how many keys does a piano have"
+  ],
+  "r12_same": [
+   "go to YouTube, search for how to juggle and tell me how long the first video is",
+   "on Wikipedia, how old is the Great Pyramid of Giza",
+   "on Wikipedia, how many moons does Mars have"
+  ],
+  "r12_new": [
+   "what's the currency of Switzerland, look it up",
+   "open Calculator and multiply 3.5 by 8",
+   "on Wikipedia, what language do they speak in Brazil",
+   "open Dictionary and look up serendipity and tell me what it means",
+   "when was the iPhone first released? google it",
+   "open Maps and look up Mount Rushmore"
+  ],
+  "r13_retry": [
+   "on Wikipedia, how many strings does a cello have",
+   "on Wikipedia, how many keys does a piano have",
+   "when was the iPhone first released? google it"
+  ],
+  "r13_same": [
+   "on Wikipedia, how many players are on a volleyball team",
+   "on Wikipedia, what is the longest river in Europe",
+   "on Wikipedia, who painted The Starry Night",
+   "on Wikipedia, what year did the Berlin Wall fall"
+  ],
+  "r13_new": [
+   "how many cups are in a gallon, look it up",
+   "open Calculator and work out 250 divided by 4",
+   "on IMDb, who directed Jaws",
+   "what's the smallest country in the world, google it",
+   "open Dictionary and look up candid and tell me what it means",
+   "on YouTube, who uploaded the first result for how to fold a shirt"
   ]
  }
 }

@@ -89,14 +89,22 @@ final class TaskAgent {
 
     /// The task needs the person (a bot check): pause and tell them.
     var onNeedsPerson: (String) -> Void = { _ in }
+    /// They did it, and the task goes on by itself.
+    var onPersonDone: () -> Void = {}
 
     nonisolated static func isHumanCheck(_ screen: Screen) -> Bool {
-        screen.humanCheck || isHumanCheck(text: screen.text, labels: screen.controls.flatMap(\.labels), url: screen.url)
+        screen.humanCheck || isHumanCheck(text: screen.everyControl.isEmpty ? screen.text : "", labels: checkLabels(screen.controls), url: screen.url)
     }
 
+    /// A link called "I'm not a robot" goes to the film of that name.
+    nonisolated static func checkLabels(_ controls: [AXScanner.Node]) -> [String] { controls.filter { !["AXLink", "AXHeading"].contains($0.role) }.flatMap(\.labels) }
+
     nonisolated static func isHumanCheck(text: String, labels: [String], url: String) -> Bool {
-        if url.range(of: #"(?i)/(?:checkpoint|captcha|challenge|errors/validatecaptcha)\b"#, options: .regularExpression) != nil { return true }
-        let words = (text + " " + labels.joined(separator: " ")).lowercased()
+        if url.range(of: #"(?i)/(?:checkpoint|captcha|challenge|errors/validatecaptcha)(?:[/?#]|$)"#, options: .regularExpression) != nil { return true }
+        if labels.contains(where: ActionPolicy.isHumanCheck) { return true }
+        // A page that only asks this says little else. An article about CAPTCHAs, or about airport security, says a lot.
+        guard text.count < 900 else { return false }
+        let words = text.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
         return words.range(of: #"\b(?:i am human|i'm not a robot|i am not a robot|verify (?:that )?you are (?:a )?human|are you a robot|captcha|check the box to continue|press (?:and|&) hold|confirm you are human|security check)\b"#,
                            options: .regularExpression) != nil
     }
@@ -146,7 +154,8 @@ final class TaskAgent {
 
     /// On Speed, a job it couldn't do ends with what to try instead. Performance and other models have nothing to add.
     nonisolated static func ended(_ say: String, stuck: Bool, model: String) -> String {
-        guard model == ModelTier.speed.model, stuck || admitsDefeat(say) else { return say }
+        // "No, dogs cannot eat grapes" is the answer, not giving up.
+        guard model == ModelTier.speed.model, stuck || admitsDefeat(say) && say.range(of: #"(?i)^\W*(?:no|yes)\b\s*[,.\x{2014}-]"#, options: .regularExpression) == nil else { return say }
         return say.trimmingCharacters(in: .whitespacesAndNewlines) + (say.hasSuffix(".") ? "" : ".") + " I can't do that one on Speed. Try switching to Performance in Settings, under Ask AI."
     }
 
@@ -211,7 +220,7 @@ final class TaskAgent {
         let job = place != nil ? Self.afterOpening(goal) : goal
         whole = job
         didEver = false
-        parts = sturdy && TaskExtras(goal: job).stages != nil ? [job] : try await plan(job)
+        parts = sturdy && (TaskExtras(goal: job).stages != nil || Self.compared(job) != nil) ? [job] : try await plan(job)
         var last = "Done."
         var next = 0
         while next < parts.count {
@@ -255,7 +264,9 @@ final class TaskAgent {
             case .stuck(let why):
                 // It had read the headlines, then wandered off and got lost.
                 if !topStory.isEmpty { return "The top headline I found is \u{201C}\(topStory)\u{201D}" }
-                return Self.ended(why, stuck: true, model: model.name)
+                // Asked for something the page it read doesn't have: that is worth more than "too many steps".
+                let unsaid = sturdy && foundText.isEmpty && !toldNothing.isEmpty && Self.wantsAnswer(whole)
+                return Self.ended(unsaid ? "I read the page, but couldn't find that on it." : why, stuck: true, model: model.name)
             case .turned(let goal):
                 if sturdy { keepWhatStands(from: whole, to: goal) }
                 replaced = Self.content(whole).subtracting(Self.content(goal))
@@ -286,7 +297,7 @@ final class TaskAgent {
     private var derivativeLeft = false
     private var toldNoField = 0
     private var toldLeaves = 0, headlinesOf = "", soughtSite = "", topStory = "", typedPercent = false, oldDates = 0, pageWaits = 0, strayed = 0, replaced = Set<String>()
-    private var siteOpened = false, readFirst = false
+    private var siteOpened = false, readFirst = false, readBoth = false
     private var gaveUpSearch = false, emptyAnswer = false, summarized = false
     /// The link clicked last, and the page it was on.
     private var lastLink = ""
@@ -300,7 +311,9 @@ final class TaskAgent {
 
     /// The person is waiting to hear something, not only for something to be done.
     nonisolated static func wantsAnswer(_ goal: String) -> Bool {
-        ActionEngine.tellsAfter(goal) || goal.range(of: #"(?i)^\W*(?:who|what|when|where|which|how|is|are|does|do|did|tell me|read me|let me know)\b|\bfind out\b"#, options: .regularExpression) != nil
+        ActionEngine.tellsAfter(goal) || goal.range(of: #"(?i)^\W*(?:(?:on|in|at|from|using|check)\s[^,\n]{2,30},\s*)?(?:who|what|when|where|which|how|is|are|does|do|did|tell me|read me|let me know)\b|\bfind out\b"#, options: .regularExpression) != nil
+            // "Find a synonym for brave", "get the weather for Boston": a thing to hear, not to open.
+            || goal.range(of: #"(?i)\b(?:find|get|check|look up|give me)\s+(?:me\s+)?(?:(?:the|a|an|some|another)\s+)?(?:\w+\s+)?(?:synonyms?|antonyms?|definition|meaning|weather|forecast|temperature|price|cost|score|rating|hours|address|phone number|population|height|age|length|distance|name)\b"#, options: .regularExpression) != nil
     }
 
     /// A page still loading takes a moment to move the cursor into its field, or drops it: waits, then has
@@ -423,10 +436,11 @@ final class TaskAgent {
     private var pageReads = 0
     /// Pages it was told don't have the answer.
     private var toldNothing: Set<String> = []
+    private var askedAgain = false, fromMemory = false, yearsChecked = false
     /// Screens scrolled on a page that was read without finding the answer.
     private var emptyScrolls: [String: Int] = [:]
     /// The passages found for it, which its last words have to use.
-    private var foundText = "", vagueDones = 0
+    private var foundText = "", vagueDones = 0, clickedNames = ""
     /// What the answer would be written with, asked once for each part. Nil when it isn't after a fact.
     private var factWords: [String: [String]?] = [:]
 
@@ -435,7 +449,8 @@ final class TaskAgent {
         defer { modelSeconds += Date().timeIntervalSince(asked) }
         if factWords[goal] == nil { factWords[goal] = .some((try? await PageSearch.words(for: goal, model: model)) ?? nil) }
         try Task.checkCancellation()
-        guard let words = (factWords[goal] ?? nil) ?? (anyway ? [] : nil) else { return nil }
+        // "Open the article and find out..." was taken for only opening it, and the page was never read.
+        guard let words = (factWords[goal] ?? nil) ?? (anyway || Self.wantsAnswer(goal) ? [] : nil) else { return nil }
         readPages.insert(screen.url); pageReads += 1
         onStep("Reading the page", nil)
         var text: String
@@ -447,7 +462,7 @@ final class TaskAgent {
                 text = await Task.detached { PageReader.read(pid: pid, whole: true, everything: true)?.text }.value ?? text
             }
         }
-        let all = PageSearch.passages(text), best = PageSearch.best(all, words: words + Self.keywords(goal))
+        let all = PageSearch.passages(text), best = PageSearch.best(all, words: words + Self.keywords(goal), asked: goal)
         DebugFeed.note("page", "\(text.count) characters, looked for \(words), \(best.count) passages")
         let found = try? await PageSearch.answer(to: goal, in: best, model: model)
         try Task.checkCancellation()
@@ -477,7 +492,7 @@ final class TaskAgent {
         var emptyCartDones = 0
         var lastError = ""
         var triedReady = false
-        var unseenNumbers = 0, unproven = 0
+        var unseenNumbers = 0, unproven = 0, rewrites = 0
         var before = "", idle: [String: Int] = [:] // steps that changed nothing on this screen
         for _ in 0..<15 {
             stepsTaken += 1
@@ -494,13 +509,17 @@ final class TaskAgent {
             while Self.isHumanCheck(screen) {
                 checks += 1
                 if checks > 3 { return .stopped("The \u{201C}I am human\u{201D} check is still there, so I stopped.") }
-                onNeedsPerson("This site wants to know you're a person. Tick the box, then press Resume.")
-                try await waitIfPaused()
-                screen = await look()
+                executor.humanCheck = true
+                screen.app?.activate()
+                onStep("Quick check, this one needs you", screen.everyControl.first { $0.labels.contains(where: ActionPolicy.isHumanCheck) }?.box)
+                onNeedsPerson("Quick check, this one needs you: the site wants to know you're a person. I'll carry on by myself once it's done.")
+                guard let after = try await afterPerson(screen) else { return .stopped("The \u{201C}I am human\u{201D} check wasn't done, so I stopped.") }
+                screen = after
             }
+            executor.humanCheck = false
             if screen.saysAddedToCart { addedToCart = true }
             // Refused "Save Recipe", it pressed it again and again: what nobody asked for isn't offered.
-            if sturdy, !screen.url.isEmpty { screen.controls.removeAll { $0.inWeb && Self.keepsSomething($0.labels[0], goal: whole) } }
+            if sturdy, !screen.url.isEmpty { screen.controls.removeAll { $0.inWeb && (Self.keepsSomething($0.labels[0], goal: whole) || $0.url?.contains("redlink=1") == true) } } // nor is a page that doesn't exist
             let now = "\(screen.name ?? "")|\(screen.url)|\(screen.text)|\(screen.window)|" + screen.controls.map { $0.labels[0] + ($0.value ?? "") }.joined(separator: "|")
             let moved = now != before
             if moved { idle = [:] } else if !lastAction.isEmpty, !lastFailed { idle[lastAction, default: 0] += 1 }
@@ -548,6 +567,31 @@ final class TaskAgent {
                     onDone("Read the page", false)
                     didSomething = true; didEver = true; lastFailed = false
                 }
+            }
+            // "Which is longer, the Danube or the Rhine": it read one page, and never got to the other. Both are opened and read first.
+            if sturdy, world == nil, scriptedReplies == nil, !readBoth, parts.count == 1, screen.url.lowercased().contains("wikipedia.org"), let pair = Self.compared(whole) {
+                readBoth = true
+                var told: [String] = []
+                for one in pair {
+                    guard let page = Self.results(for: one, on: screen.url) else { continue }
+                    onStep("Reading about \(one)", nil)
+                    _ = try await executor.run(.browse(page, label: one))
+                    try await ScreenSettle.waitForPage(page, most: .milliseconds(2200))
+                    try Task.checkCancellation()
+                    screen = await look()
+                    // Asked about this one alone, or the finder looks for both on a page that has one.
+                    if let found = try await find(Self.askedOf(one, in: whole), on: screen, anyway: true) {
+                        told.append(found)
+                        steps.append(Step(text: "Read the page on \(one). It says: \u{201C}\(found)\u{201D}", failed: false, long: true))
+                        onDone("Read about \(one)", false)
+                    }
+                }
+                if told.count == 2 {
+                    foundText = told.joined(separator: "\n")
+                    seen += "\n" + foundText
+                    steps.append(Step(text: "Both pages are read. Compare the two, reply done, and say which one it is with both numbers or dates.\(Self.dated(whole))", failed: false))
+                }
+                didSomething = true; didEver = true; lastFailed = false
             }
             if !triedReady, !addedToCart, partIndex == parts.count - 1,
                let button = Self.readyCartButton(for: whole, among: screen.controls, title: screen.title, url: screen.url),
@@ -640,14 +684,17 @@ final class TaskAgent {
             }
             // Looking up a fact, it read the page, found nothing, and scrolled on past the end, then off to other sites.
             // Not at once: a quick read can miss what a few screens of scrolling find. A job to click something isn't told.
-            if sturdy, kind == "scroll", step["direction"] as? String != "up", !screen.url.isEmpty, readPages.contains(screen.url), foundText.isEmpty {
-                emptyScrolls[screen.url, default: 0] += 1
+            let page = Self.bare(screen.url), upward = step["direction"] as? String == "up"
+            if sturdy, !["done", "wait"].contains(kind), !upward, !page.isEmpty, readPages.contains(where: { Self.bare($0) == page }), foundText.isEmpty {
+                emptyScrolls[page, default: 0] += 1
             }
-            if sturdy, !screen.url.isEmpty, Self.tellsNothingFound(kind: kind, up: step["direction"] as? String == "up", moreBelow: screen.moreBelow,
-               emptyScrolls: emptyScrolls[screen.url, default: 0], pageRead: readPages.contains(screen.url), found: !foundText.isEmpty,
-               told: toldNothing.contains(screen.url), fact: factWords[whole] ?? nil != nil || factWords[goal] ?? nil != nil) {
-                toldNothing.insert(screen.url)
-                steps.append(Step(text: "Reading the whole page, then scrolling through it, found nothing that says that. If the goal is to find it on this page, reply done and say the page doesn't say.", failed: false))
+            if sturdy, !screen.url.isEmpty, // A browser may list only what is on screen, so on a real page "nothing below" is no sign of its end.
+               Self.tellsNothingFound(kind: kind, up: upward, moreBelow: screen.moreBelow || world == nil && scriptedReplies == nil,
+               emptyScrolls: emptyScrolls[page, default: 0], pageRead: readPages.contains(where: { Self.bare($0) == page }), found: !foundText.isEmpty,
+               told: toldNothing.contains(page), fact: factWords[whole] ?? nil != nil || factWords[goal] ?? nil != nil || Self.wantsAnswer(whole)) {
+                toldNothing.insert(page)
+                steps.append(Step(text: Self.namesAPlace(whole) ? "Reading the whole page, then scrolling through it, found nothing that says that. If the goal is to find it on this page, reply done and say the page doesn't say."
+                    : "This page doesn't say that: all of it was read. The user named no page or site, so look on another one: search for just the main thing, in one to three words.", failed: false))
                 lastAction = ""; lastFailed = false
                 continue
             }
@@ -668,6 +715,8 @@ final class TaskAgent {
                         steps.append(Step(text: "You said \(number), but that is not on the screen. Finish the job so the screen shows the result, then report what it shows.", failed: true))
                         continue
                     }
+                    // "He won it in 1936", said three times, with a page in hand that says 1922: what the page says, not a guess with a doubt after it.
+                    if sturdy, !foundText.isEmpty, partIndex == parts.count - 1, Self.wantsAnswer(whole) { return .done(PageSearch.quote(foundText)) }
                     say += " I couldn't see \(number) on the screen to check it."
                 }
                 // "The next full moon is on December 23", said on January 1st.
@@ -680,13 +729,35 @@ final class TaskAgent {
                 if sturdy, foundText.isEmpty, world == nil, scriptedReplies == nil, partIndex == parts.count - 1, Self.looksUpInApp(whole), Self.wantsAnswer(whole), screen.text.count > 60,
                    screen.app.map(AXScanner.isBrowser) == false, steps.contains(where: { !$0.failed && $0.text.contains("Typed \"") }) { foundText = screen.text + "\n" + screen.controls.map { $0.labels[0] + " " + ($0.value ?? "") }.joined(separator: "\n") }
                 // "The article has been read and the information is provided": the answer itself is what was asked for.
-                if !foundText.isEmpty, partIndex == parts.count - 1, !PageSearch.tells(say, from: foundText + "\n" + screen.title + "\n" + screen.text, asked: whole) {
+                if !foundText.isEmpty, partIndex == parts.count - 1, !PageSearch.tells(say, from: foundText + "\n" + screen.title + "\n" + screen.text, asked: whole) || sturdy && Self.wantsAnswer(whole) && PageSearch.addsNothing(say, asked: whole) {
                     vagueDones += 1
                     if vagueDones > 2 { // an answer the page doesn't show is said as that; else the page's own words beat giving up
-                        return .done(PageSearch.names(say, asked: whole) ? say + " I couldn't find that on the page to check it." : PageSearch.quote(foundText))
+                        return .done(PageSearch.names(say, asked: whole, clicked: clickedNames) ? say + " I couldn't find that on the page to check it." : PageSearch.quote(foundText))
                     }
                     steps.append(Step(text: "The user only hears what you put in \"say\", and it doesn't have the answer. Reply done again and say the answer to: \(whole)", failed: true))
                     continue
+                }
+                // "The article is open", asked what it says: the page was read and doesn't have it, so that is the answer.
+                if sturdy, foundText.isEmpty, partIndex == parts.count - 1, !screen.url.isEmpty, readPages.contains(screen.url), Self.wantsAnswer(whole), !askedAgain,
+                   PageSearch.addsNothing(say, asked: whole) {
+                    askedAgain = true
+                    steps.append(Step(text: "That doesn't answer the user, who asked: \(whole). Reading the whole page found nothing that says it. If this is the right page, reply done and say the page doesn't say.", failed: true))
+                    continue
+                }
+                // "Star Wars came out first, in 1977, while Jaws came out in 1975."
+                if sturdy, !yearsChecked, let why = Self.yearsDisagree(say, goal: whole) {
+                    yearsChecked = true
+                    steps.append(Step(text: why, failed: true))
+                    continue
+                }
+                // It said Hamilton was on the 50 dollar bill: no page had told it so.
+                if sturdy, world == nil, scriptedReplies == nil, foundText.isEmpty, partIndex == parts.count - 1, !screen.url.isEmpty, readPages.contains(screen.url), Self.wantsAnswer(whole), PageSearch.names(say, asked: whole, clicked: clickedNames) {
+                    if !fromMemory {
+                        fromMemory = true
+                        steps.append(Step(text: "Reading this whole page found nothing that says that, so you said it from memory. Search the site for just the main thing, in one to three words, and open its own page. If no page says it, reply done and say that.", failed: true))
+                        continue
+                    }
+                    say += " I couldn't find that on the page to check it."
                 }
                 if sturdy, partIndex == parts.count - 1, !screen.url.isEmpty {
                     if !gaveUpSearch, everTried.contains("type"), Self.gaveUpTooSoon(say), !Self.needsPerson(say) {
@@ -901,6 +972,7 @@ final class TaskAgent {
                 failedKinds = []
                 lastAction = signature
                 if Self.isAddToCart(Self.clickedLabel(step, on: screen)) { addedToCart = true }
+                clickedNames += Self.clickedLabel(step, on: screen) + "\n"
                 if !["open_app", "wait", "look", "scroll"].contains(kind) { didSomething = true; didEver = true }
                 if kind == "screenshot" { tookScreenshot = true; tookHere = true }
                 if let own = Self.ownStep(step) { ownDone.insert(own) }
@@ -946,6 +1018,12 @@ final class TaskAgent {
                 lastFailed = false
                 steps.append(Step(text: "\(Self.describe(step)) took over 3 seconds; it may or may not have happened. Check the screen before repeating it.", failed: false))
                 onDone("That step was slow; checking whether it went through", false)
+            } catch let error as MacAction.Failure where sturdy && Self.alreadyThere(error.localizedDescription) {
+                // It had written the list, tried to write part of it again, and told the user it couldn't: words that are there are no failure.
+                rewrites += 1
+                if rewrites >= 3 { return .done("It's written there.") }
+                lastFailed = false; didSomething = true; didEver = true; lastAction = signature
+                steps.append(Step(text: "Those words are already written there, so nothing was typed again. If nothing else is left, reply done.", failed: false))
             } catch let error as MacAction.Failure {
                 failuresInARow += 1
                 lastFailed = true
@@ -986,6 +1064,33 @@ final class TaskAgent {
     func turn(to goal: String, words: String) {
         steer(words)
         turned = goal
+    }
+
+    /// Waits while the person does a check meant for a person: until they press Resume, or the same site in the same
+    /// browser shows no check, twice running. Nil when nobody came.
+    private func afterPerson(_ check: Screen) async throws -> Screen? {
+        guard isPaused else { return await look() } // nothing holds it: the practice runs
+        if ActionPolicy.unattended { onPersonDone(); return nil }
+        let end = Date().addingTimeInterval(Self.personTime)
+        var clear = 0
+        while isPaused {
+            try await Task.sleep(for: .seconds(1.5))
+            try Task.checkCancellation()
+            guard isPaused else { break }
+            if Date() > end { onPersonDone(); return nil }
+            let now = await look()
+            clear = Self.checkIsGone(was: check.url, now: now.url, sameApp: now.app?.processIdentifier == check.app?.processIdentifier, empty: now.everyControl.isEmpty, check: Self.isHumanCheck(now)) ? clear + 1 : 0
+            if clear >= 2 { onPersonDone(); return now }
+        }
+        return await look()
+    }
+
+    nonisolated static let personTime: TimeInterval = 180
+
+    /// Another tab, another app or a page still loading isn't a check that was done.
+    nonisolated static func checkIsGone(was: String, now: String, sameApp: Bool, empty: Bool, check: Bool) -> Bool {
+        func site(_ url: String) -> String { (URL(string: url.contains("://") ? url : "https://" + url)?.host ?? "").lowercased().split(separator: ".").suffix(2).joined(separator: ".") }
+        return sameApp && !empty && !check && !now.isEmpty && site(now) == site(was)
     }
 
     private func waitIfPaused() async throws {
@@ -1094,7 +1199,7 @@ final class TaskAgent {
         screen.title = shot.title
         screen.everyControl = shot.controls
         let page = shot.pieces.joined(separator: " ")
-        screen.humanCheck = Self.isHumanCheck(text: page, labels: shot.controls.flatMap(\.labels), url: shot.url)
+        screen.humanCheck = Self.isHumanCheck(text: page, labels: Self.checkLabels(shot.controls), url: shot.url)
         screen.saysAddedToCart = page.range(of: #"(?i)\badded to (?:your )?(?:cart|basket|bag)\b"#, options: .regularExpression) != nil
         screen.moreBelow = shot.moreBelow
         screen.moreAbove = shot.moreAbove
@@ -1317,11 +1422,26 @@ final class TaskAgent {
         return run.isEmpty ? steps[0] : run.count == 1 ? run[0] : ["do": "batch", "steps": run]
     }
 
+    /// Several steps written one after another: the first is done, and the rest are asked for again after a look.
+    nonisolated static func firstObject(in reply: Substring) -> [String: Any]? {
+        var depth = 0, quoted = false, escaped = false
+        for i in reply.indices {
+            let c = reply[i]
+            if escaped { escaped = false; continue }
+            if c == "\\" { escaped = quoted; continue }
+            if c == "\"" { quoted.toggle(); continue }
+            if quoted { continue }
+            if c == "{" { depth += 1 }
+            if c == "}" { depth -= 1; if depth == 0 { return try? JSONSerialization.jsonObject(with: Data(reply[reply.startIndex...i].utf8)) as? [String: Any] } }
+        }
+        return nil
+    }
+
     nonisolated static func parse(_ reply: String) -> [String: Any]? {
         // {"do":"enter":true}: two ways of writing it at once.
         let reply = reply.replacingOccurrences(of: #""do"\s*:\s*"(\w+)"\s*:\s*true"#, with: #""do":"$1""#, options: .regularExpression)
         guard let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end else { return nil }
-        guard let object = try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: Any] else { return nil }
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: Any]) ?? firstObject(in: reply[start...end]) else { return nil }
         if object["do"] == nil, let action = object["action"] { var o = object; o["do"] = action; return o }
         // {"do":"enter"}: the key itself, given as the step.
         if let name = (object["do"] as? String)?.lowercased(), ["enter", "return", "escape", "tab"].contains(name) { return ["do": "key", "keys": [name]] }
@@ -1401,8 +1521,12 @@ final class TaskAgent {
     /// Plainly a job on a site, whatever a model would make of it: one said "according to Wikipedia" without looking.
     nonisolated static func surelyOnSite(_ goal: String) -> Bool {
         func has(_ p: String) -> Bool { goal.range(of: p, options: .regularExpression) != nil }
+        // "On YouTube, what's the most viewed...": a question, where a search alone only opens it.
+        if !goal.contains("\n"), has(#"(?i)^\W*on\s+[\w.' -]{2,25}?\s*,?\s+(?:what|which|who|when|where|how)(?:['\x{2019}]?s)?\b"#), site(in: goal) != nil { return true }
         guard !goal.contains("\n"), worksOnSite(goal) || has(#"(?i)\b(?:go to|open|visit|on|check)\s+(?:the\s+)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|io|co|gov|dev|app)\b"#) else { return false }
         if ActionEngine.tellsAfter(goal) { return true }
+        // "On YouTube, what's the most viewed...": a question about the site, not only a search to open.
+        if has(#"(?i)^\W*(?:on|in)\s+[\w.' -]{2,25}?\s*,?\s+(?:what|which|who|when|where|how (?:many|much|long|old|tall|big|far))(?:['\x{2019}]?s)?\b"#) { return true }
         if ["wikipedia", "imdb", "amazon", "reddit", "ebay", "espn", "yelp"].contains(where: { has(#"(?i)\b(?:check|look (?:it |that |them )?(?:up )?on|according to|see what)\s+(?:the\s+)?"# + $0 + #"\b"#) }) { return true }
         return CommandRouter.isCommand(goal) && ActionEngine.jobs(in: goal) > (has(#"(?i)^\W*(?:(?:please|can you|could you|now|ok|okay)\W+)*(?:go to|open|pull up|visit)\s+[\w.' -]{2,30}?\s*(?:,|\band\b|\bthen\b)\s*(?:then\s+)?(?:search|look|find)\b"#) ? 2 : 1)
     }
@@ -1536,14 +1660,18 @@ final class TaskAgent {
 
     /// "15 percent of 240" -> "15*240/100=".
     nonisolated static func percentSum(_ goal: String) -> String? {
-        guard let m = try? NSRegularExpression(pattern: #"(?i)\b(\d+(?:\.\d+)?)\s*(?:percent|per cent|%)\s+of\s+\$?(\d+(?:\.\d+)?)\b"#).firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)),
-              goal.range(of: #"(?i)\b(?:plus|minus|times|divided|then|and add|tip)\b"#, options: .regularExpression) == nil else { return nil }
-        let text = goal as NSString
-        return "\(text.substring(with: m.range(at: 1)))*\(text.substring(with: m.range(at: 2)))/100="
+        guard let m = try? NSRegularExpression(pattern: #"(?i)\b(\d+(?:\.\d+)?)\s*(?:percent|per cent|%)\s+of\s+\$?(\d+(?:\.\d+)?)(?:\s+(plus|minus)\s+\$?(\d+(?:\.\d+)?))?(?=[\s.?!,]|$)"#).firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)),
+              case let text = goal as NSString, case let rest = text.replacingCharacters(in: m.range, with: ""),
+              rest.range(of: #"(?i)\b(?:plus|minus|times|divided|then|and add|tip|percent)\b|%"#, options: .regularExpression) == nil else { return nil }
+        // "... of 240 plus 8": the 8 comes after.
+        let more = m.range(at: 3).location == NSNotFound ? "" : (text.substring(with: m.range(at: 3)).lowercased() == "plus" ? "+" : "-") + text.substring(with: m.range(at: 4))
+        return "\(text.substring(with: m.range(at: 1)))*\(text.substring(with: m.range(at: 2)))/100\(more)="
     }
 
     /// "1000 minus 387" -> "1000-387=": typed in pieces, the keys in between changed the sum.
     nonisolated static func plainSum(_ goal: String) -> String? {
+        // "15 percent of 240 plus 8" typed 240+8, and 52 was given as the answer.
+        guard goal.range(of: #"(?i)%|\bper ?cent\b|\b(?:half|third|quarter|twice|double|square root|squared|cubed)\b"#, options: .regularExpression) == nil else { return nil }
         guard let all = try? NSRegularExpression(pattern: #"(?i)(?<![\w.$])\d[\d,]*(?:\.\d+)?(?:\s+(?:plus|minus|times|multiplied by|divided by)\s+\d[\d,]*(?:\.\d+)?)+(?!\s*(?:%|percent|per cent|squared|cubed|to the|plus|minus|times|divided|multiplied|hundred|thousand|million|billion|feet|inches|hours|minutes|days))\b"#).matches(in: goal, range: NSRange(goal.startIndex..., in: goal)), all.count == 1 else { return nil }
         var sum = (goal as NSString).substring(with: all[0].range).lowercased().replacingOccurrences(of: ",", with: "")
         for (word, sign) in [("plus", "+"), ("minus", "-"), ("times", "*"), ("multiplied by", "*"), ("divided by", "/")] { sum = sum.replacingOccurrences(of: word, with: sign) }
@@ -1571,7 +1699,7 @@ final class TaskAgent {
     /// "How much does a blue whale weigh? Look it up online" -> the question.
     nonisolated static func askedOnline(_ text: String) -> String? {
         guard !text.contains("\n"), text.range(of: #"(?i)\b(?:weather|forecast|temperature outside|time is it)\b"#, options: .regularExpression) == nil,
-              let m = try? NSRegularExpression(pattern: #"(?i)^\W*((?:how|what|who|when|where|which|why)\b.{6,140}?)[,.?!;\s]+(?:please\s+)?(?:look (?:it|that|this) up|google (?:it|that)|search (?:it|for it|that)(?: up)?)(?:\s+(?:online|on the (?:web|internet)|on google))?[.!?\s]*$"#).firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+              let m = try? NSRegularExpression(pattern: #"(?i)^\W*(?:(?:yo|hey|hi|ok|okay|so|um|uh|well|wait|dude|bro|please|quick question|i for(?:get|got)|i wonder|i was wondering)\b\W*)*((?:how|what|who|when|where|which|why|is|are|was|were|does|do|did|can|will|should|convert|translate)(?:['\x{2019}]?(?:s|re|d))?\b.{6,140}?)[,.?!;\s]+(?:please\s+)?(?:look (?:it|that|this) up|google (?:it|that)|search (?:it|for it|that)(?: up)?)(?:\s+(?:online|on the (?:web|internet)|on google))?[.!?\s]*$"#).firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         return (text as NSString).substring(with: m.range(at: 1))
     }
 
@@ -1579,6 +1707,7 @@ final class TaskAgent {
     nonisolated static func siteSearch(_ text: String) -> (url: URL, label: String)? {
         guard !text.contains("\n"), let m = try? NSRegularExpression(pattern: #"(?i)^\W*(?:(?:please|can you|could you|now|ok|okay)\W+)*(?:go to|open|pull up|visit)\s+([\w.\x27 -]{2,30}?)\s*(?:,|\band\b|\bthen\b)+\s*(?:then\s+)?(?:search(?:\s+for)?|look\s+(?:up|for)|find)\s+((?:(?!\b(?:and|then)\b|,).)+?)[.!?]*$"#).firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         let name = (text as NSString).substring(with: m.range(at: 1)), words = (text as NSString).substring(with: m.range(at: 2))
+        if words.lowercased().hasPrefix("out ") { return nil } // "find out who voiced Shrek" is a question, not a search for "out who..."
         guard let at = site(in: "go to " + name) ?? named(in: "go to " + name), !(at.host ?? "").contains("youtube"), let url = results(for: words, on: at.absoluteString) else { return nil }
         return (url, "\(name) search for \"\(words)\"")
     }
@@ -1622,11 +1751,64 @@ final class TaskAgent {
     }
 
     /// The address of a site's own search for these words.
+    /// The two things a question compares: "which is taller, Mount Fuji or Mont Blanc".
+    nonisolated static func compared(_ goal: String) -> [String]? {
+        guard let m = try? NSRegularExpression(pattern: #"(?i)\b(?:which|who|what)(?:['\x{2019}]?s)?\b[^,?]{3,50}[,:]\s*(?:the\s+|an?\s+)?([^,?]{2,40}?),?\s+or\s+(?:the\s+|an?\s+)?([^,?]{2,40}?)[\s.?!]*$"#)
+            .firstMatch(in: goal, range: NSRange(goal.startIndex..., in: goal)) else { return nil }
+        return (1...2).map { (goal as NSString).substring(with: m.range(at: $0)).trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// Which came first, answered with the later of its own two years.
+    nonisolated static func yearsDisagree(_ say: String, goal: String) -> String? {
+        guard goal.range(of: #"(?i)\b(?:first|older|oldest|earlier)\b"#, options: .regularExpression) != nil, let pair = compared(goal) else { return nil }
+        func first(_ p: String, in s: String) -> Range<String.Index>? { s.range(of: p, options: [.regularExpression, .caseInsensitive]) }
+        let names = pair.map { NSRegularExpression.escapedPattern(for: $0) }
+        // Each name's own year: the first one after it, with the other name not in between.
+        func year(_ i: Int) -> Int? {
+            guard let r = first(names[i] + "(?:(?!" + names[1 - i] + ")[^.])*?\\b(1[0-9]{3}|20[0-9]{2})\\b", in: say) else { return nil }
+            return Int(say[r].suffix(4))
+        }
+        guard let a = year(0), let b = year(1), a != b,
+              let claim = first("(" + names[0] + "|" + names[1] + ")[^.,]{0,30}\\b(?:first|older|earlier|before)\\b", in: say) else { return nil }
+        let said = say[claim].lowercased().hasPrefix(pair[0].lowercased()) ? 0 : 1, right = a < b ? 0 : 1
+        return said == right ? nil : "You said \(pair[said]), but \(min(a, b)) is before \(max(a, b)), so it is \(pair[right]). Reply done again with that."
+    }
+
+    /// One side of a comparison, as its own question: "which is longer, the Danube or the Rhine" -> how long the Rhine is.
+    nonisolated static func askedOf(_ one: String, in goal: String) -> String {
+        let kinds = [(#"longer|shorter|longest"#, "the length of"), (#"taller|higher|lower"#, "the height of"), (#"deeper"#, "the depth of"), (#"heavier|lighter|weighs?"#, "the weight of"), (#"more people|populat|populous"#, "the population of"),
+                     (#"bigger|larger|smaller|biggest"#, "the size or area of"), (#"faster|slower"#, "the speed of"), (#"hotter|colder|warmer"#, "the temperature of"), (#"lives? longer"#, "the lifespan of"),
+                     (#"older|younger|came (?:out )?first|first|earlier|newer|born"#, "the year it began, was founded, was released or was born, for"), (#"costs?|cheaper|expensive"#, "the cost of")]
+        let what = kinds.first { goal.range(of: #"(?i)\b(?:"# + $0.0 + #")"#, options: .regularExpression) != nil }?.1 ?? "what decides \u{201C}\(goal)\u{201D} for"
+        return "find out \(what) \(one)"
+    }
+
+    /// An encyclopedia has a page on golden retrievers, not on "golden retrievers live" or "who is on the 50 dollar bill".
+    nonisolated static func subject(_ query: String, on page: String) -> String {
+        guard page.lowercased().contains("wikipedia.org") else { return query }
+        // "What Is Love" is a song, and the page is called that.
+        let second = query.split(separator: " ").dropFirst().first
+        guard second?.first?.isUppercase != true || query.first?.isLowercase == true else { return query }
+        var q = query.trimmingCharacters(in: CharacterSet(charactersIn: " ?.!"))
+        for p in [#"(?i)^(?:who|what|when|where|which|why|how(?:\s+(?:many|much|long|old|tall|big|heavy|fast|far|deep|high|wide))?)(?:['\x{2019}]?s)?\s+(?:is|are|was|were|do|does|did|can|has|have)\s+(?:(?:on|in|of)\s+)?(?:the\s+|an?\s+)?"#,
+                  #"(?i)\s+(?:live|lives|weigh|weighs|cost|costs|eat|eats|sleep|sleeps|get|gets|grow|grows|have|has|happen|happens|work|works|made|made of|located)$"#] {
+            q = q.replacingOccurrences(of: p, with: "", options: .regularExpression)
+        }
+        return q.count > 2 ? q : query
+    }
+
     nonisolated static func results(for text: String, on page: String) -> URL? {
         let searches = ["wikipedia.org": "https://en.wikipedia.org/w/index.php?search=", "imdb.com": "https://www.imdb.com/find/?q=", "allrecipes.com": "https://www.allrecipes.com/search?q=", "youtube.com": "https://www.youtube.com/results?search_query=", "github.com": "https://github.com/search?q=", "reddit.com": "https://www.reddit.com/search/?q=", "amazon.com": "https://www.amazon.com/s?k=", "ebay.com": "https://www.ebay.com/sch/i.html?_nkw=", "walmart.com": "https://www.walmart.com/search?q=", "target.com": "https://www.target.com/s?searchTerm="]
         guard let host = URL(string: page)?.host?.lowercased(), let base = searches.first(where: { host == $0.key || host.hasSuffix("." + $0.key) })?.value,
               let q = text.trimmingCharacters(in: .whitespaces).addingPercentEncoding(withAllowedCharacters: .alphanumerics), !q.isEmpty else { return nil }
         return URL(string: base + q)
+    }
+
+    /// Words typed in the browser's address bar, with the site the job names already in front: meant for that site.
+    /// "How to tie a tie" went to a web search that way, and a shop's article was taken for the first video.
+    nonisolated static func meansSiteSearch(_ text: String, goal: String, page: String) -> Bool {
+        guard let host = (site(in: goal) ?? named(in: goal))?.host?.lowercased().replacingOccurrences(of: "www.", with: ""), let at = URL(string: page)?.host?.lowercased(), at == host || at.hasSuffix("." + host) else { return false }
+        return text.range(of: #"://|\S\.\S|^\w+:"#, options: .regularExpression) == nil
     }
 
     nonisolated static func isSearchBox(_ field: AXScanner.Node) -> Bool {
@@ -1786,9 +1968,20 @@ final class TaskAgent {
         return others.isEmpty && !parts.contains { site(in: $0) != nil }
     }
 
+    /// The same page, wherever on it: a click on its contents list only adds "#History".
+    nonisolated static func bare(_ url: String) -> String { url.components(separatedBy: "#")[0] }
+
+    nonisolated static func saysNo(_ say: String) -> Bool { say.range(of: #"(?i)\b(?:not|no|none|nothing|cannot|unable|\w+n['\x{2019}]t)\b"#, options: .regularExpression) != nil }
+
+    /// Whether the user said where to look. If not, a page without the answer isn't the end of it.
+    nonisolated static func namesAPlace(_ goal: String) -> Bool {
+        site(in: goal) != nil || named(in: goal) != nil || goal.range(of: #"(?i)\b(?:this|the|that|their|its)\s+(?:[\w'\x{2019}-]+\s+){0,3}(?:page|article|site|website|web site)\b|\b(?:here|on screen)\b"#, options: .regularExpression) != nil
+    }
+
     /// "The page doesn't say": only for a fact, once a page, after it was read and scrolled through without the answer.
     nonisolated static func tellsNothingFound(kind: String, up: Bool, moreBelow: Bool, emptyScrolls: Int, pageRead: Bool, found: Bool, told: Bool, fact: Bool) -> Bool {
-        kind == "scroll" && !up && (!moreBelow || emptyScrolls >= 5) && pageRead && !found && !told && fact
+        // Scrolling on past the end, or anything else tried on the same page for five steps.
+        (kind == "scroll" && !moreBelow || !["done", "wait", "type", "search", "open_url", "batch"].contains(kind) && emptyScrolls >= 5) && !up && pageRead && !found && !told && fact
     }
 
     /// More than one clause: "..., then ...", "... and text Mom ...".
@@ -1816,15 +2009,28 @@ final class TaskAgent {
 
     /// A number in the final answer that no screen showed. Single digits are left alone ("opened 1 note").
     nonisolated static func unseenNumber(in say: String, seen: String) -> String? {
-        func plain(_ text: String) -> String { text.replacingOccurrences(of: #"(?<=\d)[,\s\u{200E}\u{202F}](?=\d{3})"#, with: "", options: .regularExpression) }
-        let known = plain(seen), text = plain(say)
+        func plain(_ text: String) -> String { text.replacingOccurrences(of: #"(?<=\d)[,\s\x{200E}\x{202F}](?=\d{3})"#, with: "", options: .regularExpression) }
+        // "Eight to ten years" on the page is the 10 in the answer.
+        let names = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
+        let spelled = names.enumerated().filter { seen.range(of: #"(?i)\b"# + $0.element + #"\b"#, options: .regularExpression) != nil }.map { " \($0.offset + 10)" }.joined()
+        let known = plain(seen) + spelled, text = plain(say)
+        // "3 × 5280 = 15840": a sum shown in full and done right needs no screen.
+        var worked: Set<String> = []
+        if let sum = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)\s*([+\-\x{2212}*x\x{00D7}/\x{00F7}])\s*(\d+(?:\.\d+)?)\s*=\s*\$?(\d+(?:\.\d+)?)"#) {
+            for m in sum.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                let p = (1...4).map { (text as NSString).substring(with: m.range(at: $0)) }
+                guard let a = Double(p[0]), let b = Double(p[2]), let c = Double(p[3]) else { continue }
+                let right = switch p[1] { case "+": a + b; case "-", "\u{2212}": a - b; case "/", "\u{00F7}": b == 0 ? Double.nan : a / b; default: a * b }
+                if abs(right - c) < 0.006 { worked.insert(p[3]) }
+            }
+        }
         var from = text.startIndex
         while let r = text.range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression, range: from..<text.endIndex) {
             from = r.upperBound
             let number = String(text[r])
             // 533.34 for 533.3372 on screen: compared without the last, rounded, decimal.
             let stem = number.contains(".") ? String(number.dropLast()) : number
-            if number.count > 1, !known.contains(stem) { return number }
+            if number.count > 1, !known.contains(stem), !worked.contains(number) { return number }
         }
         return nil
     }
@@ -1868,6 +2074,20 @@ final class TaskAgent {
         return nil
     }
 
+    /// Several lines aimed at a one-line box while a "New Document" button is showing: that button comes first.
+    nonisolated static func newButton(for text: String, aimedAt field: AXScanner.Node, in controls: [AXScanner.Node]) -> Int? {
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines).contains("\n"), ["AXTextField", "AXSearchField"].contains(field.role), !field.inWeb else { return nil }
+        return controls.firstIndex { $0.role == "AXButton" && ["new document", "new note", "new"].contains($0.labels[0].lowercased()) }
+    }
+
+    /// The control the model chose by its number. With nothing on the screen to click, no number fits: that once crashed Capsay.
+    nonisolated static func numbered(_ id: Int?, in controls: [AXScanner.Node]) -> AXScanner.Node? {
+        guard let id, id >= 1, id <= controls.count else { return nil }
+        return controls[id - 1]
+    }
+
+    nonisolated static func alreadyThere(_ why: String) -> Bool { why.contains("already written there") }
+
     /// "Done, it worked" right after a step that failed: nothing on screen showed that.
     nonisolated static func claimsSuccessAfterFailure(lastFailed: Bool, say: String) -> Bool {
         lastFailed && say.range(of: #"(?i)\b(?:couldn't|could not|can't|cannot|unable|failed|didn't|did not|not able|stopped|problem|isn't|wasn't)\b"#,
@@ -1877,7 +2097,7 @@ final class TaskAgent {
     /// A done that talks about what comes next, or about a button that is only visible.
     nonisolated static func soundsUnfinished(_ say: String) -> Bool {
         let patterns = [#"(?i)\b(?:next|then|now),? (?:i'll|i will|i need to|i'm going to|let's|we'll|proceed|go|open|text|send|move on)\b"#,
-                        #"(?i)\bproceed to\b"#,
+                        #"(?i)\bproceed to\b"#, #"(?i)\b(?:still|now|but|also)\s+(?:i\s+)?need(?:s)? to\b"#,
                         // Handing the rest to the person: "you can now browse the results and add items".
                         #"(?i)\b(?:you can now|now you can|you may now|you can (?:browse|add|choose|select|pick|click|go)|you(?:'ll| will)? need to|next,? you)\b"#,
                         #"(?i)\bi (?:will|'ll|need to|still need to|am going to) (?:now |then |next )?(?:add|click|open|type|go|send|press|fill|enter|select|create|save|text|search|find|navigate)\b"#,
@@ -2029,10 +2249,10 @@ final class TaskAgent {
                 }
                 return found
             }
-            guard let id = Self.int(step[key]), (1...screen.controls.count).contains(id) else {
+            guard let node = Self.numbered(Self.int(step[key]), in: screen.controls) else {
                 throw MacAction.Failure.invalid("There is no control with that number.")
             }
-            return screen.controls[id - 1]
+            return node
         }
         switch kind {
         case "graph" where extras.graph, "derivative" where extras.graph:
@@ -2139,10 +2359,14 @@ final class TaskAgent {
                 if sturdy, ["AXButton", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXLink"].contains(field.role) {
                     throw MacAction.Failure.invalid("\u{201C}\(ActionPolicy.brief(field.labels[0]))\u{201D} is a button, not a field, so nothing was typed. Click it, or leave out id to type on the keyboard")
                 }
+                // TextEdit opens with its window for picking a file: a list belongs in a document, not in that window's search box.
+                if sturdy, ActionPolicy.writing.contains(screen.app?.bundleIdentifier ?? ""), let new = Self.newButton(for: text, aimedAt: field, in: screen.controls) {
+                    throw MacAction.Failure.invalid("\u{201C}\(ActionPolicy.brief(field.labels[0]))\u{201D} holds one line and isn't a document, so nothing was typed. Click \u{201C}\(screen.controls[new].labels[0])\u{201D} [\(new + 1)] first, then type into the document")
+                }
                 onStep("Typing into \u{201C}\(ActionPolicy.brief(field.labels[0]))\u{201D}", field.box)
                 // Return in a site's search box was often lost while the page loaded: its results are opened by address.
                 try sparesBrowser(field, on: screen)
-                if sturdy, field.inWeb, !text.contains("\n"), field.labels.contains(where: { $0.lowercased().contains("search") }), let results = Self.results(for: text, on: screen.url) {
+                if sturdy, !text.contains("\n"), field.inWeb ? field.labels.contains(where: { $0.lowercased().contains("search") }) : ActionPolicy.isTextRole(field.role) && Self.meansSiteSearch(text, goal: whole, page: screen.url), let results = Self.results(for: Self.subject(text, on: screen.url), on: screen.url) {
                     _ = try await executor.run(.browse(results, label: results.host ?? "the results"))
                     try await ScreenSettle.waitForPage(results, most: .milliseconds(2200)) // a step may take 3 seconds
                     return "Searched this site for \u{201C}\(ActionPolicy.brief(text))\u{201D}. The results are showing"
@@ -2210,8 +2434,8 @@ final class TaskAgent {
                 }
             }
             // Already on the site the job names: its own search, not the web's.
-            if sturdy, kind == "search", siteOpened, let query = step["query"] as? String, Self.site(in: whole)?.host.map({ screen.url.contains($0.replacingOccurrences(of: "www.", with: "")) }) == true,
-               let results = Self.results(for: query, on: screen.url) {
+            if sturdy, kind == "search", siteOpened, let query = step["query"] as? String, (Self.site(in: whole) ?? Self.named(in: whole))?.host.map({ screen.url.contains($0.replacingOccurrences(of: "www.", with: "")) }) == true,
+               let results = Self.results(for: Self.subject(query, on: screen.url), on: screen.url) {
                 _ = try await executor.run(.browse(results, label: results.host ?? "the results"))
                 try await ScreenSettle.waitForPage(results, most: .milliseconds(2200))
                 return "Searched this site for \u{201C}\(ActionPolicy.brief(query))\u{201D}. The results are showing"

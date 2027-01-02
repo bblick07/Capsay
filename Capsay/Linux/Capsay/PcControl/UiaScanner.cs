@@ -10,7 +10,7 @@ static class UiaScanner
 {
     public sealed record Match(AutomationElement Element, string Role, string Text, string Display, int Rank, Rect Box, bool IsVideo = false);
 
-    public sealed record Focus(string? Role, bool IsSecure, bool IsSearch = false);
+    public sealed record Focus(string? Role, bool IsSecure, bool IsSearch = false, string Name = "");
 
     sealed record Node(AutomationElement Element, string Role, List<string> Labels, Rect Box, string? Url, bool InWeb, int Order);
 
@@ -32,7 +32,7 @@ static class UiaScanner
     public static Focus FocusNow()
     {
         var r = AtSpi.Call("focused", timeoutMs: 1500);
-        return new Focus((string?)r?["role"], r?["password"]?.GetValue<bool>() ?? false);
+        return new Focus((string?)r?["role"], r?["password"]?.GetValue<bool>() ?? false, Name: (string?)r?["name"] ?? "");
     }
 
     static List<string> Labels(JsonNode n) => n["labels"] is JsonArray a ? a.Select(x => (string)x!).ToList() : [];

@@ -9,6 +9,12 @@ final class PageSearchTests: XCTestCase {
         XCTAssertTrue(passages.allSatisfy { $0.count <= 400 })
         XCTAssertTrue(PageSearch.best(passages, words: ["life expectancy", "lifespan", "breed"])[0].contains("12.7"))
         XCTAssertTrue(PageSearch.best(passages, words: ["volcano"]).isEmpty)
+        // "How many": the passage with the number beats twenty that only repeat the word.
+        let harp = (1...20).map { "Harp pedals and the harp pedal board, part \($0) of harp pedals" } + ["A concert harp has seven pedals"]
+        XCTAssertFalse(PageSearch.best(harp, words: ["harp", "pedals", "board"]).contains(harp[20]))
+        XCTAssertEqual(PageSearch.best(harp, words: ["harp", "pedals", "board"], asked: "on Wikipedia, how many pedals does a harp have").first, harp[20])
+        XCTAssertEqual(PageSearch.best(harp, words: ["harp", "pedals", "board"], asked: "on Wikipedia, how many pedals does a harp have").count, 12)
+        XCTAssertNil(PageSearch.counting("how old is the Great Pyramid"))
     }
 
     func testAnAnswerHasToSaySomethingFromThePage() {
@@ -456,7 +462,11 @@ final class EverydayRequestTests: XCTestCase {
     func testPercentAndPastDates() {
         XCTAssertEqual(TaskAgent.percentSum("open Calculator and work out 15 percent of 240"), "15*240/100=")
         XCTAssertEqual(TaskAgent.percentSum("what's 7.5% of $80"), "7.5*80/100=")
-        XCTAssertNil(TaskAgent.percentSum("15 percent of 240 plus 9"))
+        XCTAssertEqual(TaskAgent.percentSum("15 percent of 240 plus 9"), "15*240/100+9=")
+        XCTAssertEqual(TaskAgent.percentSum("20% of $50 minus 3."), "20*50/100-3=")
+        XCTAssertNil(TaskAgent.percentSum("15 percent of 240 plus 9 plus 4"))
+        XCTAssertNil(TaskAgent.percentSum("15 percent of 240 times 2"))
+        for goal in ["15 percent of 240 plus 9", "half of 80 plus 6", "12 percent of 50 times 3"] { XCTAssertNil(TaskAgent.plainSum(goal), goal) }
         XCTAssertNil(TaskAgent.percentSum("work out 1250 divided by 8"))
         let now = Date(timeIntervalSince1970: 1_798_800_000) // January 1, 2027
         XCTAssertTrue(TaskAgent.alreadyOver("It is on Wednesday, December 23, 2026.", goal: "when is the next full moon", now: now))

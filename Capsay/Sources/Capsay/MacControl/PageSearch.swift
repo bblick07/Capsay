@@ -24,7 +24,7 @@ enum PageSearch {
     }
 
     /// The passages that use the words, best first. A word found all over the page says little.
-    static func best(_ passages: [String], words: [String], limit: Int = 12) -> [String] {
+    static func best(_ passages: [String], words: [String], asked: String = "", limit: Int = 12) -> [String] {
         let low = passages.map { $0.lowercased() }
         var score = [Double](repeating: 0, count: passages.count)
         for word in Set(words.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }) where word.count > 1 {
@@ -34,7 +34,20 @@ enum PageSearch {
             let worth = log(1 + Double(low.count) / Double(hits.count))
             for i in hits { score[i] += worth }
         }
-        return score.indices.filter { score[$0] > 0 }.sorted { score[$0] != score[$1] ? score[$0] > score[$1] : $0 < $1 }.prefix(limit).map { passages[$0] }
+        let ranked = score.indices.filter { score[$0] > 0 }.sorted { score[$0] != score[$1] ? score[$0] > score[$1] : $0 < $1 }.map { passages[$0] }
+        // "How many strings": the passages with a number of strings go first, for the word itself is all over the page.
+        guard let count = counting(asked) else { return Array(ranked.prefix(limit)) }
+        let told = ranked.filter { $0.range(of: count, options: .regularExpression) != nil }.prefix(4)
+        return Array((told + ranked.filter { !told.contains($0) }).prefix(limit))
+    }
+
+    /// "How many strings does a cello have": a pattern for "four strings", "4 gut strings" or "a set of four".
+    static func counting(_ asked: String) -> String? {
+        let ask = #"(?i)\bhow many (?:\w+ )??(\w+?)s? (?:is|are|was|were|does|do|did|has|have|can|in|on|live|there)\b"#
+        guard let match = try? NSRegularExpression(pattern: ask).firstMatch(in: asked, range: NSRange(asked.startIndex..., in: asked)),
+              let noun = Range(match.range(at: 1), in: asked) else { return nil }
+        let number = #"(?:\d[\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|no)"#
+        return #"(?i)\b"# + number + #"[ -](?!of\b)(?:\w+[ -]){0,2}"# + NSRegularExpression.escapedPattern(for: String(asked[noun])) + #"|\b(?:teams?|sets?|groups?) of "# + number
     }
 
     /// "Current conditions at Chicago" ended the passage, and the temperature began the next: that one goes along.
@@ -54,12 +67,34 @@ enum PageSearch {
     }
 
     /// The words name someone, something or a number that wasn't in the question: an answer, right or wrong.
-    static func names(_ say: String, asked: String) -> Bool {
+    /// "The Wikipedia article for Matterhorn is now open": only the question's own words and where it is. Any other
+    /// word may be the answer, and is left alone.
+    static func addsNothing(_ say: String, asked: String) -> Bool {
+        // "synonyms" for a "synonym" asked about is the same word.
+        func words(_ s: String) -> Set<String> { Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 1 || $0.first!.isNumber }.map { $0.count > 3 && $0.hasSuffix("s") ? String($0.dropLast()) : String($0) }) }
+        let plain: Set<String> = ["the", "a", "an", "is", "are", "was", "has", "have", "been", "be", "now", "on", "in", "for", "of", "to", "and", "i", "it", "its", "you", "your", "can", "here", "this", "that", "with", "at", "done",
+                                  "article", "page", "site", "website", "wikipedia", "google", "search", "searched", "results", "result", "open", "opened", "found", "find", "read", "reading", "viewed", "viewing", "visited", "after", "searching", "shown", "showing", "shows", "displayed",
+                                  "information", "details", "about", "screen", "successfully", "completed", "ready", "available", "loaded", "see",
+                                  "app", "dictionary", "thesaurus", "section", "entry", "list", "listed", "looked", "up", "located", "definition", "word", "answer", "several", "some"]
+        // "The page is open, showing its history and links": what is in front, for someone who asked what it says.
+        if say.range(of: #"(?i)^(?:the |a )?[^.]{0,80}\b(?:page|article|website|site|results?)\b[^.]{0,60}\b(?:is|are|was|has been|have been)\s+(?:now\s+)?(?:open|opened|loaded|displayed|showing|shown)\b"#, options: .regularExpression) != nil,
+           say.range(of: #"(?i)\b(?:not|no|none|nothing|\w+n['\x{2019}]t)\b|\d"#, options: .regularExpression) == nil { return true }
+        // "The forecast is displayed on the screen": where it is, not what it says.
+        if say.range(of: #"(?i)\b(?:is|are|has been|have been)\s+(?:now\s+)?(?:displayed|shown|showing|listed|visible|available|up|provided)\s+(?:on|in)\s+(?:the|your)\s+(?:screen|page|app|window|results?|dictionary)\W*$"#, options: .regularExpression) != nil, say.range(of: #"(?i)\b(?:not|no|none|nothing)\b|\d|:"#, options: .regularExpression) == nil { return true }
+        // "How many strings": an answer has a number in it, or says there is none.
+        if asked.range(of: #"(?i)\b(?:how (?:many|old|tall|far|deep|high|heavy)|what year)\b"#, options: .regularExpression) != nil,
+           say.range(of: #"(?i)\d|\b(?:no|not|none|never|nothing|\w+n['\x{2019}]t|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|several|dozens?|couple|pair|few|both|half|countless|infinite|unlimited)\b"#, options: .regularExpression) == nil { return true }
+        return !say.isEmpty && words(say).subtracting(words(asked)).subtracting(words(plain.joined(separator: " "))).isEmpty
+    }
+
+    /// `clicked`: the names of what was clicked on the way. "8 minutes, 51 seconds" was in the video's own name, and no memory.
+    static func names(_ say: String, asked: String, clicked: String = "") -> Bool {
+        let clicked = Set(clicked.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let asked = asked.lowercased()
         guard let r = try? NSRegularExpression(pattern: #"(?<=[\p{L},:] )\p{Lu}\p{L}{2,}|\d+"#) else { return false }
         return r.matches(in: say, range: NSRange(say.startIndex..., in: say)).contains {
             let word = (say as NSString).substring(with: $0.range)
-            return word != "Wikipedia" && !asked.contains(word.lowercased())
+            return word != "Wikipedia" && !clicked.contains(word.lowercased()) && !asked.contains(word.lowercased())
         }
     }
 

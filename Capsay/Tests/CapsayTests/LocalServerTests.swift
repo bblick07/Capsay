@@ -1,3 +1,4 @@
+import ApplicationServices
 import XCTest
 @testable import Capsay
 
@@ -123,6 +124,106 @@ final class LocalServerTests: XCTestCase {
     }
 
     /// "The page doesn't say": never for a click job, only once a page, not mid-page before 5 empty screens.
+    func testWordsAlreadyThereAreNoFailure() {
+        XCTAssertTrue(TaskAgent.alreadyThere(MacAction.Failure.invalid("Those words are already written there, so nothing was typed. Do the next step, or reply done").localizedDescription))
+        XCTAssertFalse(TaskAgent.alreadyThere("Another window is covering that."))
+    }
+
+    func testWordsInTheAddressBarSearchTheSite() {
+        let goal = "go to YouTube and search for card tricks"
+        XCTAssertTrue(TaskAgent.meansSiteSearch("card tricks", goal: goal, page: "https://www.youtube.com/"))
+        XCTAssertTrue(TaskAgent.meansSiteSearch("lentil soup", goal: "search Allrecipes for lentil soup", page: "https://www.allrecipes.com/"))
+        for (text, page) in [("card tricks", "https://www.google.com/"), ("www.bbc.com", "https://www.youtube.com/"), ("https://x.org", "https://www.youtube.com/"), ("card tricks", "https://notyoutube.com/")] {
+            XCTAssertFalse(TaskAgent.meansSiteSearch(text, goal: goal, page: page), text + page)
+        }
+        XCTAssertFalse(TaskAgent.meansSiteSearch("card tricks", goal: "find out how card tricks work", page: "https://www.youtube.com/"))
+    }
+
+    func testNoLikesOrFollowsNobodyAskedFor() {
+        func verdict(_ label: String, _ goal: String) -> ActionPolicy.Verdict { ActionPolicy.verdict(.click(label), ActionContext(bundleID: "com.operasoftware.OperaGX", appName: "Opera GX", isBrowser: true, taskGoal: goal)) }
+        let goal = "go to YouTube, search for card tricks and tell me how long the first video is"
+        for label in ["like this video along with 1,234 other people", "Dislike this video", "Subscribe", "Subscribe to Some Channel.", "Follow", "Follow @someone", "Like", "upvote", "12 Likes. Like", "Save to playlist", "Unsubscribe from Some Channel"] {
+            XCTAssertEqual(verdict(label, goal), .refuse(ActionPolicy.reactRefusal), label)
+        }
+        for label in ["Like a Rolling Stone", "How to follow a recipe", "Follow the Money: a documentary", "What I like about maps", "Likely outcomes", "Next", "Search", "People like this"] { XCTAssertEqual(verdict(label, goal), .run, label) }
+        for asked in ["open that video and like it", "subscribe to this channel", "go to her page then follow her", "please upvote this post"] { XCTAssertTrue(ActionPolicy.asksToReact(asked), asked) }
+        for other in ["find a video like this one", "what does this look like", goal] { XCTAssertFalse(ActionPolicy.asksToReact(other), other) }
+    }
+
+    func testViewedThePageIsNoAnswer() {
+        let harp = "on Wikipedia, how many pedals does a harp have"
+        for empty in ["The page for 'Harp' has been read, covering its history, tuning and technique.", "The article on 'harp pedals' is now visible."] { XCTAssertTrue(PageSearch.addsNothing(empty, asked: harp), empty) }
+        for real in ["A harp has 7 pedals.", "Most have seven.", "It doesn't have any pedals.", "There are none."] { XCTAssertFalse(PageSearch.addsNothing(real, asked: harp), real) }
+        let video = "go to YouTube, search for card tricks and tell me how long the first video is", name = "Easy Card Tricks 4 minutes, 9 seconds"
+        XCTAssertFalse(PageSearch.names("It is 4 minutes and 9 seconds long.", asked: video, clicked: name), "the name of what was clicked")
+        XCTAssertTrue(PageSearch.names("It is 14 minutes and 9 seconds long.", asked: video, clicked: name))
+        XCTAssertTrue(PageSearch.names("It is 4 minutes and 9 seconds long.", asked: video))
+        XCTAssertTrue(PageSearch.addsNothing("Viewed the Wikipedia page for 'Harp' after searching for 'harp pedals'.", asked: "on Wikipedia, how many pedals does a harp have"))
+        XCTAssertFalse(PageSearch.addsNothing("A harp has seven pedals.", asked: "on Wikipedia, how many pedals does a harp have"))
+    }
+
+    func testSeveralLinesInAOneLineBoxAreAskedAbout() {
+        func asks(_ role: String, _ text: String) -> Bool {
+            if case .confirm = ActionPolicy.verdict(.type(text), ActionContext(bundleID: "com.apple.TextEdit", appName: "TextEdit", focusedRole: role)) { return true } else { return false }
+        }
+        for role in ["AXTextField", "AXSearchField"] { XCTAssertTrue(asks(role, "milk\neggs"), role); XCTAssertFalse(asks(role, "milk"), role) }
+        XCTAssertFalse(asks("AXTextArea", "milk\neggs"), "a document")
+    }
+
+    func testClickingWhenNothingIsOnScreenIsNoCrash() {
+        for id in [nil, -1, 0, 1, 7] { XCTAssertNil(TaskAgent.numbered(id, in: [])) }
+        func node(_ role: String, _ label: String) -> AXScanner.Node { .init(element: AXUIElementCreateSystemWide(), role: role, labels: [label], box: .zero, url: nil, inWeb: false, inHeading: false, order: 0) }
+        let picker = [node("AXSearchField", "Search"), node("AXButton", "Cancel"), node("AXButton", "New Document")]
+        XCTAssertEqual(TaskAgent.numbered(3, in: picker)?.labels, ["New Document"])
+        XCTAssertNil(TaskAgent.numbered(4, in: picker))
+        XCTAssertEqual(TaskAgent.newButton(for: "milk\neggs", aimedAt: picker[0], in: picker), 2)
+        XCTAssertNil(TaskAgent.newButton(for: "milk\n", aimedAt: picker[0], in: picker), "one line is a search")
+        XCTAssertNil(TaskAgent.newButton(for: "milk\neggs", aimedAt: node("AXTextArea", "text"), in: picker), "a document")
+    }
+
+    func testOvernightMisses() {
+        // Three steps in one reply: the first is done.
+        XCTAssertEqual(TaskAgent.parse("{\"do\":\"type\",\"id\":4,\"text\":\"a } b\"}\n{\"do\":\"click\",\"id\":5}")?["text"] as? String, "a } b")
+        XCTAssertNil(TaskAgent.parse("{\"do\":\"type\",\"id\":4"))
+        for (said, question) in [("hey whos the mayor of Chicago, look it up", "whos the mayor of Chicago"), ("so what\u{2019}s the deepest lake on earth, google it", "what\u{2019}s the deepest lake on earth"), ("how tall is a giraffe? look it up", "how tall is a giraffe")] { XCTAssertEqual(TaskAgent.askedOnline(said), question, said) }
+        XCTAssertEqual(TaskAgent.askedOnline("convert 3 cups to ounces, look it up"), "convert 3 cups to ounces")
+        XCTAssertNil(TaskAgent.askedOnline("open my notes, look it up"))
+        for goal in ["find an antonym for loud in Dictionary", "go to the zoo's website and check the opening hours", "get me the forecast for Denver"] { XCTAssertTrue(TaskAgent.wantsAnswer(goal), goal) }
+        for goal in ["on Wikipedia, how many pedals does a harp have", "in Dictionary, what does brisk mean", "on YouTube, which video about kites is first"] { XCTAssertTrue(TaskAgent.wantsAnswer(goal), goal) }
+        for goal in ["on Spotify, play some jazz", "open TextEdit and type hello, how are you", "in Notes, write what I need to buy"] { XCTAssertFalse(TaskAgent.wantsAnswer(goal), goal) }
+        for goal in ["open Maps and find Yosemite", "find a video about knots", "open TextEdit and type hello"] { XCTAssertFalse(TaskAgent.wantsAnswer(goal), goal) }
+        XCTAssertNil(TaskAgent.unseenNumber(in: "A mile is 5,280 feet, so 3 \u{00D7} 5,280 = 15,840 feet.", seen: "1 mile = 5280 feet, 3 miles"), "a sum it shows, done right")
+        XCTAssertNotNil(TaskAgent.unseenNumber(in: "3 \u{00D7} 5,280 = 16,840 feet.", seen: "1 mile = 5280 feet, 3 miles"), "and wrong")
+        XCTAssertEqual(TaskAgent.compared("on Wikipedia, which is deeper, Lake Baikal or Lake Tahoe?"), ["Lake Baikal", "Lake Tahoe"])
+        XCTAssertEqual(TaskAgent.compared("who was born first, Mozart or the Beethoven"), ["Mozart", "Beethoven"])
+        for goal in ["find a red or blue jacket", "which is the best one", "open Maps or Safari"] { XCTAssertNil(TaskAgent.compared(goal), goal) }
+        XCTAssertEqual(TaskAgent.askedOf("the Po", in: "which is longer, the Po or the Tiber"), "find out the length of the Po")
+        XCTAssertEqual(TaskAgent.askedOf("Chile", in: "which has more people, Chile or Peru"), "find out the population of Chile")
+        XCTAssertNil(TaskAgent.unseenNumber(in: "They live 8 to 12 years.", seen: "usually eight to twelve years"))
+        XCTAssertNotNil(TaskAgent.unseenNumber(in: "They live 8 to 13 years.", seen: "usually eight to twelve years"))
+        XCTAssertEqual(TaskAgent.ended("No, cats can't eat onions.", stuck: false, model: ModelTier.speed.model), "No, cats can't eat onions.")
+        XCTAssertNotEqual(TaskAgent.ended("I couldn't find that.", stuck: false, model: ModelTier.speed.model), "I couldn't find that.")
+        let films = "on Wikipedia, which came out first, Alien or Grease"
+        XCTAssertNotNil(TaskAgent.yearsDisagree("Alien came out first, in 1979, while Grease came out in 1978.", goal: films))
+        XCTAssertNil(TaskAgent.yearsDisagree("Grease came out first in 1978, while Alien came out later in 1979.", goal: films))
+        XCTAssertNil(TaskAgent.yearsDisagree("Grease came out first.", goal: films))
+        XCTAssertNil(TaskAgent.yearsDisagree("Oxford is older than Cambridge. Oxford was founded in 1096, while Cambridge was founded in 1209.", goal: "which is older, Oxford or Cambridge"))
+        for goal in ["check Wikipedia for how tall a llama is", "does this article say what a llama eats", "find out on the zoo's website what a llama eats"] { XCTAssertTrue(TaskAgent.namesAPlace(goal), goal) }
+        for goal in ["find out how much a llama weighs", "what do llamas eat, look it up"] { XCTAssertFalse(TaskAgent.namesAPlace(goal), goal) }
+        let wiki = "https://www.wikipedia.org/"
+        for (typed, page) in [("gray wolves live", "gray wolves"), ("who is on the 20 dollar bill", "20 dollar bill"), ("how long do parrots live", "parrots"), ("Norway population", "Norway population"), ("The Who", "The Who"), ("What Is Love", "What Is Love"), ("Golden Retriever", "Golden Retriever"), ("What a Wonderful World", "What a Wonderful World")] { XCTAssertEqual(TaskAgent.subject(typed, on: wiki), page, typed) }
+        XCTAssertEqual(TaskAgent.subject("how to knit", on: "https://www.youtube.com/"), "how to knit")
+        XCTAssertEqual(TaskAgent.askedOnline("is a pumpkin a fruit, google it"), "is a pumpkin a fruit")
+        XCTAssertTrue(TaskAgent.surelyOnSite("on YouTube, which video about kites is the longest"))
+        XCTAssertTrue(TaskAgent.soundsUnfinished("The Nile is 6,650 km long; now need to find the Amazon's length."))
+        XCTAssertFalse(TaskAgent.soundsUnfinished("The Nile is longer, at 6,650 km."))
+        XCTAssertTrue(PageSearch.addsNothing("The bus times for Oslo are displayed on the screen.", asked: "find the bus times for Oslo"))
+        XCTAssertFalse(PageSearch.addsNothing("The first bus is at six, as shown on the screen.", asked: "find the bus times for Oslo"))
+        XCTAssertTrue(TaskAgent.surelyOnSite("on Reddit, which post has the most votes today"))
+        XCTAssertFalse(TaskAgent.surelyOnSite("on Monday, what should I wear"))
+        XCTAssertNotNil(TaskAgent.unseenNumber(in: "It costs 412 dollars.", seen: "a page"))
+    }
+
     func testPageDoesntSayOnlyWhenItShould() {
         func tells(_ kind: String = "scroll", up: Bool = false, moreBelow: Bool = false, empty: Int = 0, read: Bool = true, found: Bool = false, told: Bool = false, fact: Bool = true) -> Bool {
             TaskAgent.tellsNothingFound(kind: kind, up: up, moreBelow: moreBelow, emptyScrolls: empty, pageRead: read, found: found, told: told, fact: fact)
@@ -132,7 +233,17 @@ final class LocalServerTests: XCTestCase {
         XCTAssertFalse(tells(moreBelow: true, empty: 4))
         XCTAssertFalse(tells(told: true), "only once a page")
         XCTAssertFalse(tells(fact: false), "never for a click job")
-        XCTAssertFalse(tells("click"))
+        XCTAssertFalse(tells("click"), "a click isn't scrolling past the end")
+        let asked = "open the article on lighthouses and find out what a ticket costs"
+        for say in ["The Wikipedia article on lighthouses is now open.", "Searched for lighthouses and found the article page.", "The page for lighthouses is open, showing its history and links to sections."] { XCTAssertTrue(PageSearch.addsNothing(say, asked: asked), say) }
+        for say in ["A ticket costs $12.", "Entry is free.", "The page doesn't say.", "The article is open but prices are not mentioned.", "Brick and stone.", "Yes."] { XCTAssertFalse(PageSearch.addsNothing(say, asked: asked), say) }
+        // It says it found the answer, and keeps it to itself.
+        for (ask, say) in [("open Dictionary and find a word that means happy", "Found words that mean happy in the Thesaurus."), ("look up an antonym for loud", "Several antonyms for loud are listed."), ("find the opening hours of the library", "Found the library's opening hours on the website.")] { XCTAssertTrue(PageSearch.addsNothing(say, asked: ask), say) }
+        for (ask, say) in [("look up an antonym for loud", "Antonyms for loud: quiet, soft."), ("find the opening hours of the library", "The library is open 9 to 5."), ("is the library open today", "Yes, it is open.")] { XCTAssertFalse(PageSearch.addsNothing(say, asked: ask), say) }
+        XCTAssertTrue(tells("click", moreBelow: true, empty: 5), "clicking around the same page")
+        XCTAssertFalse(tells("done", empty: 9))
+        XCTAssertEqual(TaskAgent.bare("https://a.example/wiki/Cake#Recipe"), "https://a.example/wiki/Cake")
+        XCTAssertTrue(TaskAgent.saysNo("The page doesn't say.") && TaskAgent.saysNo("It does not mention a price.") && !TaskAgent.saysNo("The article is open."))
         XCTAssertFalse(tells(up: true))
         XCTAssertFalse(tells(read: false))
         XCTAssertFalse(tells(found: true))

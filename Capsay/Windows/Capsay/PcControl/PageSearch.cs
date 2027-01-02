@@ -27,7 +27,7 @@ static class PageSearch
     }
 
     /// The passages that use the words, best first. A word found all over the page says little.
-    public static List<string> Best(List<string> passages, IEnumerable<string> words, int limit = 12)
+    public static List<string> Best(List<string> passages, IEnumerable<string> words, int limit = 12, string asked = "")
     {
         var low = passages.Select(p => p.ToLowerInvariant()).ToList();
         var score = new double[passages.Count];
@@ -37,7 +37,19 @@ static class PageSearch
             var hits = Enumerable.Range(0, low.Count).Where(i => low[i].Contains(stem, StringComparison.Ordinal)).ToList();
             foreach (var i in hits) score[i] += Math.Log(1 + (double)low.Count / hits.Count);
         }
-        return Enumerable.Range(0, score.Length).Where(i => score[i] > 0).OrderByDescending(i => score[i]).ThenBy(i => i).Take(limit).Select(i => passages[i]).ToList();
+        var ranked = Enumerable.Range(0, score.Length).Where(i => score[i] > 0).OrderByDescending(i => score[i]).ThenBy(i => i).Select(i => passages[i]).ToList();
+        // "How many strings": the passages with a number of strings go first, for the word itself is all over the page.
+        if (Counting(asked) is not { } count) return ranked.Take(limit).ToList();
+        var told = ranked.Where(p => Regex.IsMatch(p, count)).Take(4).ToList();
+        return told.Concat(ranked.Where(p => !told.Contains(p))).Take(limit).ToList();
+    }
+
+    /// "How many strings does a cello have": a pattern for "four strings", "4 gut strings" or "a set of four".
+    public static string? Counting(string asked)
+    {
+        var match = Regex.Match(asked, @"(?i)\bhow many (?:\w+ )??(\w+?)s? (?:is|are|was|were|does|do|did|has|have|can|in|on|live|there)\b");
+        const string number = @"(?:\d[\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|no)";
+        return match.Success ? @"(?i)\b" + number + @"[ -](?!of\b)(?:\w+[ -]){0,2}" + Regex.Escape(match.Groups[1].Value) + @"|\b(?:teams?|sets?|groups?) of " + number : null;
     }
 
     static readonly HashSet<string> Numbers = ["one", "two", "six", "ten"];
@@ -64,9 +76,30 @@ static class PageSearch
     }
 
     /// Whether the words say something from the page that wasn't in the question, or that it isn't there.
+    /// "The Wikipedia article for Matterhorn is now open": only the question's own words and where it is. Any other
+    /// word may be the answer, and is left alone.
+    public static bool AddsNothing(string say, string asked)
+    {
+        // "synonyms" for a "synonym" asked about is the same word.
+        static IEnumerable<string> Words(string s) => Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(w => w.Length > 1 || w.Length == 1 && char.IsDigit(w[0])).Select(w => w.Length > 3 && w.EndsWith('s') ? w[..^1] : w);
+        const string plain = "the a an is are was has have been be now on in for of to and i it its you your can here this that with at done "
+            + "article page site website wikipedia google search searched results result open opened found find read reading viewed viewing visited after searching shown showing shows displayed "
+            + "information details about screen successfully completed ready available loaded see "
+            + "app dictionary thesaurus section entry list listed looked up located definition word answer several some";
+        // "The page is open, showing its history and links": what is in front, for someone who asked what it says.
+        if (Regex.IsMatch(say, @"(?i)^(?:the |a )?[^.]{0,80}\b(?:page|article|website|site|results?)\b[^.]{0,60}\b(?:is|are|was|has been|have been)\s+(?:now\s+)?(?:open|opened|loaded|displayed|showing|shown)\b")
+            && !Regex.IsMatch(say, @"(?i)\b(?:not|no|none|nothing|\w+n['\u2019]t)\b|\d")) return true;
+        // "The forecast is displayed on the screen": where it is, not what it says.
+        if (Regex.IsMatch(say, @"(?i)\b(?:is|are|has been|have been)\s+(?:now\s+)?(?:displayed|shown|showing|listed|visible|available|up|provided)\s+(?:on|in)\s+(?:the|your)\s+(?:screen|page|app|window|results?|dictionary)\W*$") && !Regex.IsMatch(say, @"(?i)\b(?:not|no|none|nothing)\b|\d|:")) return true;
+        // "How many strings": an answer has a number in it, or says there is none.
+        if (Regex.IsMatch(asked, @"(?i)\b(?:how (?:many|old|tall|far|deep|high|heavy)|what year)\b") && !Regex.IsMatch(say, @"(?i)\d|\b(?:no|not|none|never|nothing|\w+n['\u2019]t|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|several|dozens?|couple|pair|few|both|half|countless|infinite|unlimited)\b")) return true;
+        return say.Length > 0 && !Words(say).Except(Words(asked)).Except(Words(plain)).Any();
+    }
+
     /// The words name someone, something or a number that wasn't in the question: an answer, right or wrong.
-    public static bool Names(string say, string asked) =>
-        Regex.Matches(say, @"(?<=[\p{L},:] )\p{Lu}\p{L}{2,}|\d+").Any(m => !asked.Contains(m.Value, StringComparison.OrdinalIgnoreCase) && m.Value != "Wikipedia");
+    /// `clicked`: the names of what was clicked on the way. "8 minutes, 51 seconds" was in the video's own name, and no memory.
+    public static bool Names(string say, string asked, string clicked = "") =>
+        Regex.Matches(say, @"(?<=[\p{L},:] )\p{Lu}\p{L}{2,}|\d+").Any(m => !Regex.IsMatch(clicked, @"(?i)(?<![\p{L}\p{N}])" + Regex.Escape(m.Value) + @"(?![\p{L}\p{N}])") && !asked.Contains(m.Value, StringComparison.OrdinalIgnoreCase) && m.Value != "Wikipedia");
 
     public static bool Tells(string say, string found, string asked)
     {

@@ -85,30 +85,68 @@ enum TabSwitcher {
     }
 
     /// Real-screen tests only: closes the front window's tabs on sites the tests use, always leaving one tab open.
-    /// The tabs open in the browser's front window, for a test to leave as it found them.
-    static func openTabs(in id: String) async -> [String]? { await tabs(id)?.map(\.url) }
+    // A test works in a browser window of its own, known by its id, and closes nothing outside it. Going by
+    // addresses, it took over one of the user's tabs (a search reuses a tab on Google) and then closed it.
 
-    /// Closes the front window's tabs that weren't open when the test began, and never the last one.
-    /// Returns how many are left, or nil if the browser couldn't be asked.
-    static func closeTabs(in id: String, except kept: [String]) async -> Int? {
-        guard chromium.contains(id), let all = await tabs(id) else { return nil }
-        var left = all.count, keep = kept
-        for i in all.indices.reversed() where left > 1 {
-            if let k = keep.firstIndex(of: all[i].url) { keep.remove(at: k); continue }
-            if await run("tell application id \"\(id)\" to close tab \(i + 1) of front window", list: false) != nil { left -= 1 }
-        }
-        return left
+    private static func windowIDs(_ id: String) async -> Set<String>? {
+        await run("set AppleScript's text item delimiters to linefeed\nset out to {\"-\"}\ntell application id \"\(id)\"\nrepeat with w in windows\nset end of out to (id of w) as text\nend repeat\nend tell\nreturn out as text", list: true)
+            .map { Set($0.filter { !$0.isEmpty && $0 != "-" }) }
     }
 
-    static func closeTestTabs(in id: String) async {
-        let sites = ["wikipedia.org", "google.com", "youtube.com", "amazon.com", "cnn.com", "weather.gov", "reddit.com", "imdb.com", "allrecipes.com", "nasa.gov", "example.com",
-                     "reuters.com", "loc.gov", "npr.org", "apnews.com", "nbcnews.com", "abcnews.go.com", "abcnews.com", "espn.com", "nps.gov", "theguardian.com"]
-        guard chromium.contains(id), let all = await tabs(id) else { return }
-        var left = all.count
-        for i in all.indices.reversed() where left > 1 {
-            guard let host = URL(string: all[i].url)?.host, sites.contains(where: { host == $0 || host.hasSuffix("." + $0) }), host != "mail.google.com", host != "docs.google.com", host != "drive.google.com" else { continue }
-            if await run("tell application id \"\(id)\" to close tab \(i + 1) of front window", list: false) != nil { left -= 1 }
+    /// Opera can't be asked to make a window, so it is started with one, and the id that wasn't there before is it.
+    static func testWindow(in id: String) async -> String? {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id), let program = Bundle(url: app)?.executableURL, let before = await windowIDs(id) else { return nil }
+        let p = Process()
+        p.executableURL = program
+        p.arguments = ["--new-window", "about:blank"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        for _ in 0..<16 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if let new = await windowIDs(id)?.subtracting(before), !new.isEmpty { return new.count == 1 ? new.first : nil }
         }
+        return nil
+    }
+
+    /// The ids of every tab outside that window: the user's.
+    static func tabsOutside(_ window: String, in id: String) async -> Set<String>? {
+        let source = """
+        set AppleScript's text item delimiters to linefeed
+        set out to {"-"}
+        tell application id "\(id)"
+            repeat with w in windows
+                if ((id of w) as text) is not "\(window)" then
+                    repeat with t in tabs of w
+                        set end of out to (id of t) as text
+                    end repeat
+                end if
+            end repeat
+        end tell
+        return out as text
+        """
+        return await run(source, list: true).map { Set($0.filter { !$0.isEmpty && $0 != "-" }) }
+    }
+
+    static func bringForward(_ window: String, in id: String) async -> Bool {
+        await run("tell application id \"\(id)\"\nset index of (first window whose id is \"\(window)\") to 1\nreturn (id of front window) as text\nend tell", list: true)?.contains(window) == true
+    }
+
+    /// Back to one empty tab, in the test's own window only.
+    static func clearTestWindow(_ window: String, in id: String) async {
+        _ = await run("""
+        tell application id "\(id)"
+            set w to first window whose id is "\(window)"
+            repeat while (count of tabs of w) > 1
+                close last tab of w
+            end repeat
+            set URL of tab 1 of w to "about:blank"
+        end tell
+        """, list: false)
+    }
+
+    static func closeTestWindow(_ window: String, in id: String) async {
+        _ = await run("tell application id \"\(id)\" to close (first window whose id is \"\(window)\")", list: false)
     }
 
     /// Opens the page in a tab that is already on that site, instead of a new one: the tab in front

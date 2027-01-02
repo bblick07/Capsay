@@ -19,6 +19,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     public Action<string, bool> OnDone = (_, _) => { };
     /// The task needs the person (a bot check): pause and tell them.
     public Action<string> OnNeedsPerson = _ => { };
+    /// They did it, and the task goes on by itself.
+    public Action OnPersonDone = () => { };
     /// Which part of the job this is, of how many, and which step since it began. How many steps are left isn't known.
     public Action<int, int, int> OnProgress = (_, _, _) => { };
     int stepNumber;
@@ -45,8 +47,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     bool typedPercent;
     HashSet<string> replaced = [];
     int oldDates, pageWaits, strayed;
-    bool siteOpened, readFirst;
-    bool gaveUpSearch, emptyAnswer, summarized;
+    bool siteOpened, readFirst, readBoth;
+    bool askedAgain, fromMemory, yearsChecked, gaveUpSearch, emptyAnswer, summarized;
     /// The link clicked last, and the page it was on.
     string lastLink = "";
 
@@ -57,7 +59,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     /// The person is waiting to hear something, not only for something to be done.
     public static bool WantsAnswer(string goal) =>
-        ActionEngine.TellsAfter(goal) || Regex.IsMatch(goal, @"(?i)^\W*(?:who|what|when|where|which|how|is|are|does|do|did|tell me|read me|let me know)\b|\bfind out\b");
+        ActionEngine.TellsAfter(goal) || Regex.IsMatch(goal, @"(?i)^\W*(?:(?:on|in|at|from|using|check)\s[^,\n]{2,30},\s*)?(?:who|what|when|where|which|how|is|are|does|do|did|tell me|read me|let me know)\b|\bfind out\b")
+        // "Find a synonym for brave", "get the weather for Boston": a thing to hear, not to open.
+        || Regex.IsMatch(goal, @"(?i)\b(?:find|get|check|look up|give me)\s+(?:me\s+)?(?:(?:the|a|an|some|another)\s+)?(?:\w+\s+)?(?:synonyms?|antonyms?|definition|meaning|weather|forecast|temperature|price|cost|score|rating|hours|address|phone number|population|height|age|length|distance|name)\b");
 
     /// A page still loading takes a moment to move the cursor into its field, or drops it: waits, then has
     /// the model look again. After two of those the usual question is asked.
@@ -181,7 +185,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     sealed class StepTookTooLong : Exception;
 
     /// On Speed, a job it couldn't do ends with what to try instead. Performance and other models have nothing to add.
-    public static string Ended(string say, bool stuck, string model) => model != ModelTiers.Speed || !stuck && !AdmitsDefeat(say) ? say
+    public static string Ended(string say, bool stuck, string model) => model != ModelTiers.Speed || !stuck && (!AdmitsDefeat(say) || Regex.IsMatch(say, @"(?i)^\W*(?:no|yes)\b\s*[,.\u2014-]")) ? say // "No, dogs cannot eat grapes" is the answer
         : say.Trim() + (say.EndsWith('.') ? "" : ".") + " I can't do that one on Speed. Try switching to Performance in Settings, under Ask AI.";
 
     /// "I couldn't find it", as the model's own last words.
@@ -235,7 +239,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             OnDone(results, false);
             await ScreenSettle.Wait("open_url", ScreenSettle.Area(Native.GetForegroundWindow()), token);
         }
-        parts = sturdy && new TaskExtras(whole).Stages != null ? [whole] : await Plan(whole, token);
+        parts = sturdy && (new TaskExtras(whole).Stages != null || Compared(whole) != null) ? [whole] : await Plan(whole, token);
         var last = "Done.";
         for (int i = 0; i < parts.Count; i++)
         {
@@ -281,14 +285,16 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 case Outcome.Stuck s:
                     // It had read the headlines, then wandered off and got lost.
                     if (topStory.Length > 0) return $"The top headline I found is “{topStory}”";
-                    return Ended(s.Why, true, model.Name);
+                    // Asked for something the page it read doesn't have: that is worth more than "too many steps".
+                    var unsaid = sturdy && foundText.Length == 0 && toldNothing.Count > 0 && WantsAnswer(whole);
+                    return Ended(unsaid ? "I read the page, but couldn't find that on it." : s.Why, true, model.Name);
                 case Outcome.Turned t:
                     if (sturdy) KeepWhatStands(whole, t.Goal);
                     replaced = [.. Content(whole).Except(Content(t.Goal))];
                     whole = t.Goal;
                     addedToCart = false;
                     stepsTaken = 0;
-                    parts = sturdy && new TaskExtras(whole).Stages != null ? [whole] : await Plan(whole, token);
+                    parts = sturdy && (new TaskExtras(whole).Stages != null || Compared(whole) != null) ? [whole] : await Plan(whole, token);
                     i = -1;
                     break;
             }
@@ -308,7 +314,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     readonly HashSet<string> toldNothing = [];
     readonly Dictionary<string, int> emptyScrolls = [];
     /// The passages found for it, which its last words have to use.
-    string foundText = "";
+    string foundText = "", clickedNames = "";
     int vagueDones;
     /// What the answer would be written with, asked once for each part. Null when it isn't after a fact.
     readonly Dictionary<string, List<string>?> factWords = [];
@@ -321,7 +327,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             factWords[goal] = words;
         }
         token.ThrowIfCancellationRequested();
-        if (anyway) words ??= [];
+        // "Open the article and find out..." was taken for only opening it, and the page was never read.
+        if (anyway || WantsAnswer(goal)) words ??= [];
         if (words == null || screen.App is not { } app) return null;
         readPages.Add(screen.Url); pageReads++;
         OnStep("Reading the page", null);
@@ -333,7 +340,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         }
         string? found = null;
         var all = PageSearch.Passages(text);
-        try { found = await PageSearch.Answer(goal, PageSearch.Best(all, words.Concat(Keywords(goal))), model); } catch { }
+        try { found = await PageSearch.Answer(goal, PageSearch.Best(all, words.Concat(Keywords(goal)), asked: goal), model); } catch { }
         token.ThrowIfCancellationRequested();
         return found == null ? null : PageSearch.WithNext(found, all);
     }
@@ -353,7 +360,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         var didSomething = false; // beyond opening an app or waiting, in this part
         var lastError = "";
         var triedReady = false;
-        int unseenNumbers = 0, unproven = 0;
+        int unseenNumbers = 0, unproven = 0, rewrites = 0;
         var before = "";
         var idle = new Dictionary<string, int>(); // steps that changed nothing on this screen
         for (int round = 0; round < 15; round++)
@@ -407,18 +414,48 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                     didSomething = didEver = true;
                 }
             }
+            // "Which is longer, the Danube or the Rhine": it read one page, and never got to the other. Both are opened and read first.
+            if (sturdy && !readBoth && parts.Count == 1 && screen.Url.Contains("wikipedia.org", StringComparison.OrdinalIgnoreCase) && Compared(whole) is { } pair)
+            {
+                readBoth = true;
+                var told = new List<string>();
+                foreach (var one in pair)
+                {
+                    if (Results(one, screen.Url) is not { } about) continue;
+                    OnStep($"Reading about {one}", null);
+                    await executor.Run(new PcAction.Browse(about, one), token);
+                    await ScreenSettle.WaitForPage(about, 2200, token);
+                    screen = await Look(true, token);
+                    // Asked about this one alone, or the finder looks for both on a page that has one.
+                    if (await Find(AskedOf(one, whole), screen, token, true) is not { } said) continue;
+                    told.Add(said);
+                    steps.Add(new Step($"Read the page on {one}. It says: “{said}”", false, true));
+                    OnDone($"Read about {one}", false);
+                }
+                if (told.Count == 2)
+                {
+                    foundText = string.Join("\n", told);
+                    seen += "\n" + foundText;
+                    steps.Add(new Step($"Both pages are read. Compare the two, reply done, and say which one it is with both numbers or dates.{Dated(whole)}", false));
+                }
+                didSomething = didEver = true;
+                LastFailed = false;
+            }
             // A bot check is for a person: never clicked by Capsay. Hold the task until they've done it.
             int checks = 0;
             while (IsHumanCheck(screen))
             {
                 if (++checks > 3) return new Outcome.Stopped("The “I am human” check is still there, so I stopped.");
-                OnNeedsPerson("This site wants to know you're a person. Tick the box, then press Resume.");
-                await WaitIfPaused(token);
-                screen = await Look(true, token);
+                executor.HumanCheck = true;
+                OnStep("Quick check, this one needs you", screen.EveryControl.FirstOrDefault(c => c.Labels.Any(ActionPolicy.IsHumanCheck))?.Box);
+                OnNeedsPerson("Quick check, this one needs you: the site wants to know you're a person. I'll carry on by myself once it's done.");
+                if (await AfterPerson(screen, token) is not { } after) return new Outcome.Stopped("The “I am human” check wasn't done, so I stopped.");
+                screen = after;
             }
+            executor.HumanCheck = false;
             if (screen.SaysAddedToCart) addedToCart = true;
             // Refused "Save Recipe", it pressed it again and again: what nobody asked for isn't offered.
-            if (sturdy && screen.Url.Length > 0) screen.Controls.RemoveAll(c => c.InWeb && KeepsSomething(c.Labels[0], whole));
+            if (sturdy && screen.Url.Length > 0) screen.Controls.RemoveAll(c => c.InWeb && (KeepsSomething(c.Labels[0], whole) || c.Url?.Contains("redlink=1") == true)); // nor is a page that doesn't exist
             var listed = string.Join("\n", screen.Controls.Select(c => c.Labels[0] + " " + (c.Value ?? "")));
             var now = $"{screen.Name}|{screen.Url}|{screen.Text}|{screen.Window}|{listed}";
             var moved = now != before;
@@ -530,13 +567,16 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             // Looking up a fact, it read the page, found nothing, and scrolled on past the end, then off to other sites.
             // Not at once: a quick read can miss what a few screens of scrolling find. A job to click something isn't told.
             var up = Str(step, "direction")?.ToLowerInvariant() == "up";
-            if (sturdy && kind == "scroll" && !up && screen.Url.Length > 0 && readPages.Contains(screen.Url) && foundText.Length == 0)
-                emptyScrolls[screen.Url] = emptyScrolls.GetValueOrDefault(screen.Url) + 1;
-            if (sturdy && screen.Url.Length > 0 && TellsNothingFound(kind, up, screen.MoreBelow, emptyScrolls.GetValueOrDefault(screen.Url), readPages.Contains(screen.Url),
-                    foundText.Length > 0, toldNothing.Contains(screen.Url), factWords.GetValueOrDefault(whole) != null || factWords.GetValueOrDefault(goal) != null))
+            var page = Bare(screen.Url);
+            var pageRead = page.Length > 0 && readPages.Any(u => Bare(u) == page);
+            if (sturdy && kind is not ("done" or "wait") && !up && pageRead && foundText.Length == 0) emptyScrolls[page] = emptyScrolls.GetValueOrDefault(page) + 1;
+            // A browser may list only what is on screen, so "nothing below" is no sign of a page's end.
+            if (sturdy && screen.Url.Length > 0 && TellsNothingFound(kind, up, true, emptyScrolls.GetValueOrDefault(page), pageRead,
+                    foundText.Length > 0, toldNothing.Contains(page), factWords.GetValueOrDefault(whole) != null || factWords.GetValueOrDefault(goal) != null || WantsAnswer(whole)))
             {
-                toldNothing.Add(screen.Url);
-                steps.Add(new Step("Reading the whole page, then scrolling through it, found nothing that says that. If the goal is to find it on this page, reply done and say the page doesn't say.", false));
+                toldNothing.Add(page);
+                steps.Add(new Step(NamesAPlace(whole) ? "Reading the whole page, then scrolling through it, found nothing that says that. If the goal is to find it on this page, reply done and say the page doesn't say."
+                    : "This page doesn't say that: all of it was read. The user named no page or site, so look on another one: search for just the main thing, in one to three words.", false));
                 lastAction = "";
                 LastFailed = false;
                 continue;
@@ -560,6 +600,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                         steps.Add(new Step($"You said {number}, but that is not on the screen. Finish the job so the screen shows the result, then report what it shows.", true));
                         continue;
                     }
+                    // "He won it in 1936", said three times, with a page in hand that says 1922: what the page says, not a guess with a doubt after it.
+                    if (sturdy && foundText.Length > 0 && partIndex == parts.Count - 1 && WantsAnswer(whole)) return new Outcome.Done(PageSearch.Quote(foundText));
                     say += $" I couldn't see {number} on the screen to check it.";
                 }
                 // "The next full moon is on December 23", said on January 1st.
@@ -573,12 +615,37 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 if (sturdy && foundText.Length == 0 && partIndex == parts.Count - 1 && LooksUpInApp(whole) && WantsAnswer(whole) && screen.Text.Length > 60
                     && screen.App is { IsBrowser: false } && steps.Any(s => !s.Failed && s.Text.Contains("Typed \""))) foundText = screen.Text + "\n" + string.Join("\n", screen.Controls.Select(c => c.Labels[0] + " " + c.Value));
                 // "The article has been read and the information is provided": the answer itself is what was asked for.
-                if (foundText.Length > 0 && partIndex == parts.Count - 1 && !PageSearch.Tells(say, foundText + "\n" + screen.Title + "\n" + screen.Text, whole))
+                if (foundText.Length > 0 && partIndex == parts.Count - 1 && (!PageSearch.Tells(say, foundText + "\n" + screen.Title + "\n" + screen.Text, whole) || sturdy && WantsAnswer(whole) && PageSearch.AddsNothing(say, whole)))
                 {
                     if (++vagueDones > 2) // an answer the page doesn't show is said as that; else the page's own words beat giving up
-                        return new Outcome.Done(PageSearch.Names(say, whole) ? say + " I couldn't find that on the page to check it." : PageSearch.Quote(foundText));
+                        return new Outcome.Done(PageSearch.Names(say, whole, clickedNames) ? say + " I couldn't find that on the page to check it." : PageSearch.Quote(foundText));
                     steps.Add(new Step($"The user only hears what you put in \"say\", and it doesn't have the answer. Reply done again and say the answer to: {whole}", true));
                     continue;
+                }
+                // "The article is open", asked what it says: the page was read and doesn't have it, so that is the answer.
+                if (sturdy && foundText.Length == 0 && partIndex == parts.Count - 1 && readPages.Contains(screen.Url) && WantsAnswer(whole) && !askedAgain && PageSearch.AddsNothing(say, whole))
+                {
+                    askedAgain = true;
+                    steps.Add(new Step($"That doesn't answer the user, who asked: {whole}. Reading the whole page found nothing that says it. If this is the right page, reply done and say the page doesn't say.", true));
+                    continue;
+                }
+                // "Star Wars came out first, in 1977, while Jaws came out in 1975."
+                if (sturdy && !yearsChecked && YearsDisagree(say, whole) is { } wrongWay)
+                {
+                    yearsChecked = true;
+                    steps.Add(new Step(wrongWay, true));
+                    continue;
+                }
+                // It said Hamilton was on the 50 dollar bill: no page had told it so.
+                if (sturdy && foundText.Length == 0 && partIndex == parts.Count - 1 && readPages.Contains(screen.Url) && WantsAnswer(whole) && PageSearch.Names(say, whole, clickedNames))
+                {
+                    if (!fromMemory)
+                    {
+                        fromMemory = true;
+                        steps.Add(new Step("Reading this whole page found nothing that says that, so you said it from memory. Search the site for just the main thing, in one to three words, and open its own page. If no page says it, reply done and say that.", true));
+                        continue;
+                    }
+                    say += " I couldn't find that on the page to check it.";
                 }
                 if (sturdy && partIndex == parts.Count - 1 && screen.Url.Length > 0)
                 {
@@ -787,6 +854,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 lastAction = signature;
                 failedKinds.Clear();
                 if (IsAddToCart(ClickedLabel(step, screen))) addedToCart = true;
+                clickedNames += ClickedLabel(step, screen) + "\n";
                 if (kind is not ("open_app" or "wait" or "look" or "scroll")) didSomething = didEver = true;
                 if (kind == "screenshot") tookScreenshot = true;
                 if (TaskExtras.OwnStep(step) is { } made) ownDone.Add(made);
@@ -809,6 +877,13 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 LastFailed = false;
                 steps.Add(new Step($"{Describe(step)} took over 3 seconds; it may or may not have happened. Check the screen before repeating it.", false));
                 OnDone("That step was slow; checking whether it went through", false);
+            }
+            catch (SayException e) when (sturdy && AlreadyThere(e.Message))
+            {
+                // It had written the list, tried to write part of it again, and told the user it couldn't: words that are there are no failure.
+                if (++rewrites >= 3) return new Outcome.Done("It's written there.");
+                LastFailed = false; didSomething = true; didEver = true; lastAction = signature;
+                steps.Add(new Step("Those words are already written there, so nothing was typed again. If nothing else is left, reply done.", false));
             }
             catch (SayException e)
             {
@@ -861,6 +936,32 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         Steer(words);
         turned = goal;
+    }
+
+    /// Waits while the person does a check meant for a person: until they press Resume, or the same site in the same
+    /// browser shows no check, twice running. Null when nobody came.
+    async Task<Screen?> AfterPerson(Screen check, CancellationToken token)
+    {
+        if (!IsPaused) return await Look(true, token);
+        var end = DateTime.Now.AddMinutes(3);
+        int clear = 0;
+        while (IsPaused)
+        {
+            await Task.Delay(1500, token);
+            if (!IsPaused) break;
+            if (DateTime.Now > end) { OnPersonDone(); return null; }
+            var now = await Look(true, token);
+            clear = CheckIsGone(check.Url, now.Url, now.Name == check.Name, now.EveryControl.Count == 0, IsHumanCheck(now)) ? clear + 1 : 0;
+            if (clear >= 2) { OnPersonDone(); return now; }
+        }
+        return await Look(true, token);
+    }
+
+    /// Another tab, another app or a page still loading isn't a check that was done.
+    public static bool CheckIsGone(string was, string now, bool sameApp, bool empty, bool check)
+    {
+        static string Site(string url) => Uri.TryCreate(url.Contains("://") ? url : "https://" + url, UriKind.Absolute, out var u) ? string.Join(".", u.Host.ToLowerInvariant().Split('.').TakeLast(2)) : "";
+        return sameApp && !empty && !check && now.Length > 0 && Site(now) == Site(was);
     }
 
     async Task WaitIfPaused(CancellationToken token)
@@ -922,7 +1023,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         screen.Title = shot.Title;
         screen.EveryControl = shot.Controls;
         var page = string.Join(" ", shot.Pieces);
-        screen.HumanCheck = IsHumanCheck(page, shot.Controls.SelectMany(c => c.Labels), shot.Url);
+        screen.HumanCheck = IsHumanCheck(page, CheckLabels(shot.Controls), shot.Url);
         screen.SaysAddedToCart = Regex.IsMatch(page, @"(?i)\badded to (?:your )?(?:cart|basket|bag)\b");
         screen.MoreBelow = shot.MoreBelow;
         screen.MoreAbove = shot.MoreAbove;
@@ -1090,6 +1191,22 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         return reply;
     }
 
+    static JsonObject? FirstObject(string reply)
+    {
+        int depth = 0;
+        bool quoted = false;
+        for (int i = 0; i < reply.Length; i++)
+        {
+            var c = reply[i];
+            if (quoted && c == '\\') { i++; continue; }
+            if (c == '"') quoted = !quoted;
+            if (quoted) continue;
+            if (c == '{') depth++;
+            if (c == '}' && --depth == 0) try { return JsonNode.Parse(reply[..(i + 1)]) as JsonObject; } catch (JsonException) { return null; }
+        }
+        return null;
+    }
+
     public static JsonObject? Parse(string reply)
     {
         // {"do":"enter":true}: two ways of writing it at once.
@@ -1097,7 +1214,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         int start = reply.IndexOf('{'), end = reply.LastIndexOf('}');
         if (start < 0 || end <= start) return null;
         JsonObject? o;
-        try { o = JsonNode.Parse(reply[start..(end + 1)]) as JsonObject; } catch (JsonException) { return null; }
+        // Several steps written one after another: the first is done, and the rest are asked for again after a look.
+        try { o = JsonNode.Parse(reply[start..(end + 1)]) as JsonObject; } catch (JsonException) { o = FirstObject(reply[start..(end + 1)]); }
         if (o == null) return null;
         if (o["do"] == null && o["action"] is JsonNode action) o["do"] = action.DeepClone();
         // {"do":"enter"}: the key itself, given as the step.
@@ -1157,8 +1275,12 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     /// Plainly a job on a site, whatever a model would make of it: one said "according to Wikipedia" without looking.
     public static bool SurelyOnSite(string goal)
     {
+        // "On YouTube, what's the most viewed...": a question, where a search alone only opens it.
+        if (!goal.Contains('\n') && Regex.IsMatch(goal, @"(?i)^\W*on\s+[\w.' -]{2,25}?\s*,?\s+(?:what|which|who|when|where|how)(?:['\u2019]?s)?\b") && Site(goal) != null) return true;
         if (goal.Contains('\n') || !(WorksOnSite(goal) || Regex.IsMatch(goal, @"(?i)\b(?:go to|open|visit|on|check)\s+(?:the\s+)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|io|co|gov|dev|app)\b"))) return false;
         if (ActionEngine.TellsAfter(goal)) return true;
+        // "On YouTube, what's the most viewed...": a question about the site, not only a search to open.
+        if (Regex.IsMatch(goal, @"(?i)^\W*(?:on|in)\s+[\w.' -]{2,25}?\s*,?\s+(?:what|which|who|when|where|how (?:many|much|long|old|tall|big|far))(?:['\u2019]?s)?\b")) return true;
         if (new[] { "wikipedia", "imdb", "amazon", "reddit", "ebay", "espn", "yelp" }.Any(n => Regex.IsMatch(goal, @"(?i)\b(?:check|look (?:it |that |them )?(?:up )?on|according to|see what)\s+(?:the\s+)?" + n + @"\b"))) return true;
         return CommandRouter.IsCommand(goal) && ActionEngine.Jobs(goal) > (OnlySearches(goal) ? 2 : 1);
     }
@@ -1232,13 +1354,18 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     /// "15 percent of 240" -> "15*240/100=".
     public static string? PercentSum(string goal)
     {
-        var m = Regex.Match(goal, @"(?i)\b(\d+(?:\.\d+)?)\s*(?:percent|per cent|%)\s+of\s+\$?(\d+(?:\.\d+)?)\b");
-        return !m.Success || Regex.IsMatch(goal, @"(?i)\b(?:plus|minus|times|divided|then|and add|tip)\b") ? null : $"{m.Groups[1].Value}*{m.Groups[2].Value}/100=";
+        var m = Regex.Match(goal, @"(?i)\b(\d+(?:\.\d+)?)\s*(?:percent|per cent|%)\s+of\s+\$?(\d+(?:\.\d+)?)(?:\s+(plus|minus)\s+\$?(\d+(?:\.\d+)?))?(?=[\s.?!,]|$)");
+        if (!m.Success || Regex.IsMatch(goal.Remove(m.Index, m.Length), @"(?i)\b(?:plus|minus|times|divided|then|and add|tip|percent)\b|%")) return null;
+        // "... of 240 plus 8": the 8 comes after.
+        var more = m.Groups[3].Success ? (m.Groups[3].Value.Equals("plus", StringComparison.OrdinalIgnoreCase) ? "+" : "-") + m.Groups[4].Value : "";
+        return $"{m.Groups[1].Value}*{m.Groups[2].Value}/100{more}=";
     }
 
     /// "1000 minus 387" -> "1000-387=": typed in pieces, the keys in between changed the sum.
     public static string? PlainSum(string goal)
     {
+        // "15 percent of 240 plus 8" typed 240+8, and 52 was given as the answer.
+        if (Regex.IsMatch(goal, @"(?i)%|\bper ?cent\b|\b(?:half|third|quarter|twice|double|square root|squared|cubed)\b")) return null;
         var all = Regex.Matches(goal, @"(?i)(?<![\w.$])\d[\d,]*(?:\.\d+)?(?:\s+(?:plus|minus|times|multiplied by|divided by)\s+\d[\d,]*(?:\.\d+)?)+(?!\s*(?:%|percent|per cent|squared|cubed|to the|plus|minus|times|divided|multiplied|hundred|thousand|million|billion|feet|inches|hours|minutes|days))\b");
         if (all.Count != 1) return null;
         var sum = all[0].Value.ToLowerInvariant().Replace(",", "").Replace("plus", "+").Replace("minus", "-").Replace("times", "*").Replace("multiplied by", "*").Replace("divided by", "/");
@@ -1265,13 +1392,14 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     /// "How much does a blue whale weigh? Look it up online" -> the question.
     public static string? AskedOnline(string text) =>
         !text.Contains('\n') && !Regex.IsMatch(text, @"(?i)\b(?:weather|forecast|temperature outside|time is it)\b")
-        && Regex.Match(text, @"(?i)^\W*((?:how|what|who|when|where|which|why)\b.{6,140}?)[,.?!;\s]+(?:please\s+)?(?:look (?:it|that|this) up|google (?:it|that)|search (?:it|for it|that)(?: up)?)(?:\s+(?:online|on the (?:web|internet)|on google))?[.!?\s]*$") is { Success: true } m ? m.Groups[1].Value : null;
+        && Regex.Match(text, @"(?i)^\W*(?:(?:yo|hey|hi|ok|okay|so|um|uh|well|wait|dude|bro|please|quick question|i for(?:get|got)|i wonder|i was wondering)\b\W*)*((?:how|what|who|when|where|which|why|is|are|was|were|does|do|did|can|will|should|convert|translate)(?:['\u2019]?(?:s|re|d))?\b.{6,140}?)[,.?!;\s]+(?:please\s+)?(?:look (?:it|that|this) up|google (?:it|that)|search (?:it|for it|that)(?: up)?)(?:\s+(?:online|on the (?:web|internet)|on google))?[.!?\s]*$") is { Success: true } m ? m.Groups[1].Value : null;
 
     /// "Go to GitHub and search for python games": that site's own search, opened by address.
     public static (Uri Url, string Label)? SiteSearch(string text)
     {
         if (text.Contains('\n') || Regex.Match(text, @"(?i)^\W*(?:(?:please|can you|could you|now|ok|okay)\W+)*(?:go to|open|pull up|visit)\s+([\w.\x27 -]{2,30}?)\s*(?:,|\band\b|\bthen\b)+\s*(?:then\s+)?(?:search(?:\s+for)?|look\s+(?:up|for)|find)\s+((?:(?!\b(?:and|then)\b|,).)+?)[.!?]*$") is not { Success: true } m) return null;
         string name = m.Groups[1].Value, words = m.Groups[2].Value;
+        if (words.StartsWith("out ", StringComparison.OrdinalIgnoreCase)) return null; // "find out who voiced Shrek" is a question
         return (Site("go to " + name) ?? Named("go to " + name)) is { } at && !at.Host.Contains("youtube") && Results(words, at.AbsoluteUri) is { } url ? (url, $"{name} search for \"{words}\"") : null;
     }
 
@@ -1306,6 +1434,48 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     }
 
     /// The address of a site's own search for these words.
+    /// The two things a question compares: "which is taller, Mount Fuji or Mont Blanc".
+    public static string[]? Compared(string goal) =>
+        Regex.Match(goal, @"(?i)\b(?:which|who|what)(?:['\u2019]?s)?\b[^,?]{3,50}[,:]\s*(?:the\s+|an?\s+)?([^,?]{2,40}?),?\s+or\s+(?:the\s+|an?\s+)?([^,?]{2,40}?)[\s.?!]*$") is { Success: true } m
+            ? [m.Groups[1].Value.Trim(), m.Groups[2].Value.Trim()] : null;
+
+    /// Which came first, answered with the later of its own two years.
+    public static string? YearsDisagree(string say, string goal)
+    {
+        if (!Regex.IsMatch(goal, @"(?i)\b(?:first|older|oldest|earlier)\b") || Compared(goal) is not { } pair) return null;
+        var names = pair.Select(Regex.Escape).ToArray();
+        // Each name's own year: the first one after it, with the other name not in between.
+        int? Year(int i) => Regex.Match(say, $@"(?i){names[i]}(?:(?!{names[1 - i]})[^.])*?\b(1[0-9]{{3}}|20[0-9]{{2}})\b") is { Success: true } y ? int.Parse(y.Groups[1].Value) : null;
+        if (Year(0) is not { } a || Year(1) is not { } b || a == b) return null;
+        var claim = Regex.Match(say, $@"(?i)({names[0]}|{names[1]})[^.,]{{0,30}}\b(?:first|older|earlier|before)\b");
+        if (!claim.Success) return null;
+        int said = claim.Groups[1].Value.Equals(pair[0], StringComparison.OrdinalIgnoreCase) ? 0 : 1, right = a < b ? 0 : 1;
+        return said == right ? null : $"You said {pair[said]}, but {Math.Min(a, b)} is before {Math.Max(a, b)}, so it is {pair[right]}. Reply done again with that.";
+    }
+
+    /// One side of a comparison, as its own question: "which is longer, the Danube or the Rhine" -> how long the Rhine is.
+    public static string AskedOf(string one, string goal)
+    {
+        (string Kind, string What)[] kinds = [("longer|shorter|longest", "the length of"), ("taller|higher|lower", "the height of"), ("deeper", "the depth of"), ("heavier|lighter|weighs?", "the weight of"), ("more people|populat|populous", "the population of"),
+            ("bigger|larger|smaller|biggest", "the size or area of"), ("faster|slower", "the speed of"), ("hotter|colder|warmer", "the temperature of"),
+            ("older|younger|came (?:out )?first|first|earlier|newer|born", "the year it began, was founded, was released or was born, for"), ("costs?|cheaper|expensive", "the cost of")];
+        var what = kinds.FirstOrDefault(k => Regex.IsMatch(goal, $@"(?i)\b(?:{k.Kind})")).What ?? $"what decides “{goal}” for";
+        return $"find out {what} {one}";
+    }
+
+    /// An encyclopedia has a page on golden retrievers, not on "golden retrievers live" or "who is on the 50 dollar bill".
+    public static string Subject(string query, string page)
+    {
+        if (!page.Contains("wikipedia.org", StringComparison.OrdinalIgnoreCase) || query.Length == 0) return query;
+        // "What Is Love" is a song, and the page is called that.
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length > 1 && char.IsUpper(words[1][0]) && !char.IsLower(query[0])) return query;
+        var q = query.Trim(' ', '?', '.', '!');
+        q = Regex.Replace(q, @"(?i)^(?:who|what|when|where|which|why|how(?:\s+(?:many|much|long|old|tall|big|heavy|fast|far|deep|high|wide))?)(?:['\u2019]?s)?\s+(?:is|are|was|were|do|does|did|can|has|have)\s+(?:(?:on|in|of)\s+)?(?:the\s+|an?\s+)?", "");
+        q = Regex.Replace(q, @"(?i)\s+(?:live|lives|weigh|weighs|cost|costs|eat|eats|sleep|sleeps|get|gets|grow|grows|have|has|happen|happens|work|works|made|made of|located)$", "");
+        return q.Length > 2 ? q : query;
+    }
+
     public static Uri? Results(string text, string page)
     {
         var searches = new (string Site, string Base)[] { ("wikipedia.org", "https://en.wikipedia.org/w/index.php?search="), ("imdb.com", "https://www.imdb.com/find/?q="), ("allrecipes.com", "https://www.allrecipes.com/search?q="), ("youtube.com", "https://www.youtube.com/results?search_query="), ("github.com", "https://github.com/search?q="), ("reddit.com", "https://www.reddit.com/search/?q="), ("amazon.com", "https://www.amazon.com/s?k="), ("ebay.com", "https://www.ebay.com/sch/i.html?_nkw="), ("walmart.com", "https://www.walmart.com/search?q="), ("target.com", "https://www.target.com/s?searchTerm=") };
@@ -1522,9 +1692,16 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         catch { return [goal]; }
     }
 
+    /// Whether the user said where to look. If not, a page without the answer isn't the end of it.
+    public static bool NamesAPlace(string goal) => Site(goal) != null || Named(goal) != null || Regex.IsMatch(goal, @"(?i)\b(?:this|the|that|their|its)\s+(?:[\w'\u2019-]+\s+){0,3}(?:page|article|site|website|web site)\b|\b(?:here|on screen)\b");
+
     /// "The page doesn't say": only for a fact, once a page, after it was read and scrolled through without the answer.
     public static bool TellsNothingFound(string kind, bool up, bool moreBelow, int emptyScrolls, bool pageRead, bool found, bool told, bool fact) =>
-        kind == "scroll" && !up && (!moreBelow || emptyScrolls >= 5) && pageRead && !found && !told && fact;
+        // Scrolling on past the end, or anything else tried on the same page for five steps.
+        (kind == "scroll" && !moreBelow || kind is not ("done" or "wait" or "type" or "search" or "open_url" or "batch") && emptyScrolls >= 5) && !up && pageRead && !found && !told && fact;
+
+    /// The same page, wherever on it: a click on its contents list only adds "#History".
+    public static string Bare(string url) => url.Split('#')[0];
 
     const string PlanPrompt = """
         Split the user's goal for operating their PC into parts, in order. A part is what gets done in one app or on one website. Keep exact names, times, numbers and text from the goal in each part, and say in a part when it needs something found in an earlier part. A goal that stays in one app or page is a single part. At most 6 parts.
@@ -1568,10 +1745,20 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     public static string? UnseenNumber(string say, string seen)
     {
         static string Plain(string text) => Regex.Replace(text, @"(?<=\d)[,\s\u200E\u202F](?=\d{3})", "");
-        var known = Plain(seen);
+        // "Eight to ten years" on the page is the 10 in the answer.
+        string[] names = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+        var known = Plain(seen) + string.Concat(names.Select((n, i) => Regex.IsMatch(seen, $@"(?i)\b{n}\b") ? $" {i + 10}" : ""));
+        // "3 × 5280 = 15840": a sum shown in full and done right needs no screen.
+        var worked = new HashSet<string>();
+        foreach (Match m in Regex.Matches(Plain(say), @"(\d+(?:\.\d+)?)\s*([+\-\u2212*x\u00D7/\u00F7])\s*(\d+(?:\.\d+)?)\s*=\s*\$?(\d+(?:\.\d+)?)"))
+        {
+            double N(int g) => double.Parse(m.Groups[g].Value, System.Globalization.CultureInfo.InvariantCulture);
+            var right = m.Groups[2].Value switch { "+" => N(1) + N(3), "-" or "\u2212" => N(1) - N(3), "/" or "\u00F7" => N(1) / N(3), _ => N(1) * N(3) };
+            if (Math.Abs(right - N(4)) < 0.006) worked.Add(m.Groups[4].Value);
+        }
         foreach (Match m in Regex.Matches(Plain(say), @"\d+(?:\.\d+)?"))
             // 533.34 for 533.3372 on screen: compared without the last, rounded, decimal.
-            if (m.Length > 1 && !known.Contains(m.Value.Contains('.') ? m.Value[..^1] : m.Value)) return m.Value;
+            if (m.Length > 1 && !worked.Contains(m.Value) && !known.Contains(m.Value.Contains('.') ? m.Value[..^1] : m.Value)) return m.Value;
         return null;
     }
 
@@ -1687,14 +1874,31 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     }
 
     static bool IsHumanCheck(Screen screen) =>
-        screen.HumanCheck || IsHumanCheck(screen.Text, screen.Controls.SelectMany(c => c.Labels), screen.Url);
+        screen.HumanCheck || IsHumanCheck(screen.EveryControl.Count == 0 ? screen.Text : "", CheckLabels(screen.Controls), screen.Url);
+
+    /// A link called "I'm not a robot" goes to the film of that name.
+    static IEnumerable<string> CheckLabels(IEnumerable<UiaScanner.TaskNode> controls) => controls.Where(c => !c.Role.Contains("link") && c.Role != "heading").SelectMany(c => c.Labels);
 
     public static bool IsHumanCheck(string text, IEnumerable<string> labels, string url)
     {
-        if (Regex.IsMatch(url, @"(?i)/(?:checkpoint|captcha|challenge|errors/validatecaptcha)\b")) return true;
-        var words = (text + " " + string.Join(" ", labels)).ToLowerInvariant();
+        if (Regex.IsMatch(url, @"(?i)/(?:checkpoint|captcha|challenge|errors/validatecaptcha)(?:[/?#]|$)")) return true;
+        if (labels.Any(ActionPolicy.IsHumanCheck)) return true;
+        // A page that only asks this says little else. An article about CAPTCHAs, or about airport security, says a lot.
+        if (text.Length >= 900) return false;
+        var words = text.Replace('\u2019', '\'').ToLowerInvariant();
         return Regex.IsMatch(words, @"\b(?:i am human|i'm not a robot|i am not a robot|verify (?:that )?you are (?:a )?human|are you a robot|captcha|check the box to continue|press (?:and|&) hold|confirm you are human|security check)\b");
     }
+
+    // Words typed in the browser's address bar, with the site the job names already in front: meant for that site.
+    // "How to tie a tie" went to a web search that way, and a shop's article was taken for the first video.
+    internal static bool MeansSiteSearch(string text, string goal, string page)
+    {
+        if ((Site(goal) ?? Named(goal)) is not { } site || !Uri.TryCreate(page, UriKind.Absolute, out var at)) return false;
+        var host = site.Host.ToLowerInvariant().Replace("www.", "");
+        return (at.Host == host || at.Host.EndsWith("." + host)) && !Regex.IsMatch(text, @"://|\S\.\S|^\w+:");
+    }
+
+    internal static bool AlreadyThere(string why) => why.Contains("already written there");
 
     /// "Done, it worked" right after a step that failed: nothing on screen showed that.
     public static bool ClaimsSuccessAfterFailure(bool lastFailed, string say) =>
@@ -1705,6 +1909,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         string[] patterns =
         [
+            @"(?i)\b(?:still|now|but|also)\s+(?:i\s+)?need(?:s)? to\b",
             @"(?i)\b(?:next|then|now),? (?:i'll|i will|i need to|i'm going to|let's|we'll|proceed|go|open|text|send|move on)\b",
             @"(?i)\bproceed to\b",
             // Handing the rest to the person: "you can now browse the results and add items".
@@ -1926,7 +2131,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                     OnStep($"Typing into “{Text.Brief(field.Labels[0])}”", field.Box);
                     SparesBrowser(field, screen, app);
                     // Enter in a site's search box was often lost while the page loaded: its results are opened by address.
-                    if (sturdy && field.InWeb && !text.Contains('\n') && field.Labels.Any(l => l.Contains("search", StringComparison.OrdinalIgnoreCase)) && Results(text, screen.Url) is { } results)
+                    if (sturdy && !text.Contains('\n') && (field.InWeb ? field.Labels.Any(l => l.Contains("search", StringComparison.OrdinalIgnoreCase)) : screen.App is { IsBrowser: true } && MeansSiteSearch(text, whole, screen.Url)) && Results(Subject(text, screen.Url), screen.Url) is { } results)
                     {
                         await executor.Run(new PcAction.Browse(results, results.Host), token);
                         await ScreenSettle.WaitForPage(results, 2200, token); // a step may take 3 seconds
@@ -2011,7 +2216,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                         throw new SayException($"That would search the web, not {app.Name}. Click “{Text.Brief(screen.Controls[button].Labels[0])}” [{button + 1}], then type into its field.");
                 }
                 // Already on the site the job names: its own search, not the web's.
-                if (sturdy && kind == "search" && siteOpened && Str(step, "query") is { Length: > 0 } wanted && Site(whole) is { } named && screen.Url.Contains(named.Host.Replace("www.", "")) && Results(wanted, screen.Url) is { } found)
+                if (sturdy && kind == "search" && siteOpened && Str(step, "query") is { Length: > 0 } wanted && (Site(whole) ?? Named(whole)) is { } named && screen.Url.Contains(named.Host.Replace("www.", "")) && Results(wanted, screen.Url) is { } found)
                 {
                     await executor.Run(new PcAction.Browse(found, found.Host), token);
                     await ScreenSettle.WaitForPage(found, 2200, token);

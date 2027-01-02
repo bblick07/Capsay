@@ -17,6 +17,8 @@ sealed class ActionExecutor
     /// What was typed into a note or document last.
     string written = "";
     public string? TaskGoal;
+    /// The running task's last look found the page asking whether a person is there.
+    public bool HumanCheck;
 
     public static readonly Dictionary<string, string> Sites = new()
     {
@@ -320,7 +322,7 @@ sealed class ActionExecutor
         return new ActionContext
         {
             Process = app.Process, AppName = app.Name, IsBrowser = app.IsBrowser || app.IsChromium,
-            FocusedRole = focus.Role, FocusedIsSearch = ActionEngine.SturdyNow && focus.IsSearch, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, KeepsFiles = ActionEngine.Performing,
+            FocusedRole = focus.Role, FocusedIsSearch = ActionEngine.SturdyNow && focus.IsSearch, FocusedIsSecure = focus.IsSecure, ElementText = elementText, TaskGoal = TaskGoal, FocusedText = focus.Name, HumanCheck = TaskGoal != null && HumanCheck, KeepsFiles = ActionEngine.Performing,
         };
     }
 

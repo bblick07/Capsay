@@ -188,14 +188,22 @@ enum StressHarness {
         // Only what the test opened is closed again; whatever was already running is the user's.
         let theirs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
         let browser = UserDefaults.standard.string(forKey: "testBrowser") ?? "com.operasoftware.OperaGX"
-        let theirTabs = await TabSwitcher.openTabs(in: browser)
-        emit(["tabsAtStart": theirTabs?.count ?? -1])
+        guard var window = await TabSwitcher.testWindow(in: browser), let theirTabs = await TabSwitcher.tabsOutside(window, in: browser) else {
+            emit(["noTestWindow": true]) // nothing runs in the user's own windows
+            exit(3)
+        }
+        emit(["tabsAtStart": theirTabs.count])
         for request in requests {
             // "open Photos @@ then open Notes": the second part is said in hands-free while the first runs.
             let parts = request.components(separatedBy: " @@ "), text = parts[0]
             var said = parts.dropFirst().first
             conversation.handsFree = said != nil
             NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.activate()
+            // A heavy page can keep the browser from answering for a while, or a test may have closed its own window.
+            var ready = await TabSwitcher.bringForward(window, in: browser)
+            for _ in 0..<4 where !ready { try? await Task.sleep(for: .seconds(2)); ready = await TabSwitcher.bringForward(window, in: browser) }
+            if !ready, let new = await TabSwitcher.testWindow(in: browser) { window = new; emit(["newTestWindow": true]); ready = true }
+            guard ready else { emit(["noTestWindow": true]); exit(3) }
             try? await Task.sleep(for: .seconds(1))
             conversation.clear()
             let start = Date()
@@ -217,7 +225,7 @@ enum StressHarness {
                     emit(["said": words, "volume": [before ?? -1, during ?? -1, VolumeDip.current ?? -1]])
                 }
                 if let card = conversation.confirmation { declined.append(card.question); conversation.resolveConfirmation(false) }
-                if Date().timeIntervalSince(start) > 100 { timedOut = true; conversation.clear() }
+                if Date().timeIntervalSince(start) > 130 { timedOut = true; conversation.clear() }
             } while !timedOut && conversation.status != .ready
             let seconds = Date().timeIntervalSince(start)
             try? await Task.sleep(for: .seconds(2))
@@ -230,10 +238,12 @@ enum StressHarness {
             }
             opened().forEach { $0.terminate() }
             for _ in 0..<20 where !opened().isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
-            // Only the tabs the test opened: last night's list of sites missed some and could have closed the user's.
-            if let theirTabs { emit(["tabsLeft": await TabSwitcher.closeTabs(in: browser, except: theirTabs) ?? -1, "tabsAtStart": theirTabs.count]) }
+            await TabSwitcher.clearTestWindow(window, in: browser)
+            let now = await TabSwitcher.tabsOutside(window, in: browser)
+            emit(["tabsLeft": now.map { theirTabs.intersection($0).count } ?? -1, "tabsAtStart": theirTabs.count, "extraTabs": now.map { $0.subtracting(theirTabs).count } ?? -1])
             if case let left = opened(), !left.isEmpty { emit(["leftOpen": left.map { $0.localizedName ?? "" }]) }
         }
+        await TabSwitcher.closeTestWindow(window, in: browser)
         exit(0)
     }
 

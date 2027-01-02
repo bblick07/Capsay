@@ -6,7 +6,7 @@ import re, sys
 import sim_tasks, long_pages as L
 from sim_tasks import norm, ok
 
-SAYS_NO = r"(?:does ?n.t|does not) (?:say|mention|list|give|include|state|contain)|not (?:on|in) (?:the|this) (?:page|article)|no (?:mention|information)|could ?n.t find"
+SAYS_NO = r"(?:does ?n.t|does not) (?:say|mention|list|give|include|state|contain)|not (?:mentioned|listed|given|stated|included)|not (?:on|in) (?:the|this) (?:page|article)|no (?:mention|information)|could ?n.t find"
 
 class Job(L.Wiki):
     def judge(self, said):

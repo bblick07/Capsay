@@ -13,6 +13,8 @@ sealed record ActionContext
     public bool FocusedIsSecure { get; init; }         // password field
     public string ElementText { get; init; } = "";     // every label of the element about to be clicked
     public string? TaskGoal { get; init; }             // set while a task runs: the job the person asked for
+    public string FocusedText { get; init; } = "";     // what the focused element is called
+    public bool HumanCheck { get; init; }              // the page in front is asking whether a person is there
     public bool KeepsFiles { get; init; }              // Performance: files are never deleted, not even after asking
 }
 
@@ -119,8 +121,17 @@ static class ActionPolicy
         };
     }
 
+    /// "I'm not a robot", "Verify you are human", a CAPTCHA's own box: the whole name of a control, so a video or
+    /// an article about robots isn't one.
+    public static bool IsHumanCheck(string name) => Regex.IsMatch(name.Replace('\u2019', '\'').Trim(),
+        @"(?i)^\W*(?:(?:please |click to |check to |tick to )*(?:i am human|i'?m (?:human|not a robot)|i am not a robot|(?:verify|confirm|prove) (?:that )?(?:you are|you're|i am|i'm) (?:a )?(?:human|not a (?:ro)?bot)|press (?:and|&) hold)(?: (?:to continue|checkbox|button|challenge))*|(?:widget containing (?:a )?)?(?:checkbox for )?(?:hcaptcha|recaptcha|cloudflare turnstile)\b.{0,60}|captcha(?: (?:checkbox|challenge|image|code|answer))?)\W*$");
+    public const string HumanCheckRefusal = "That checks for a real person, so only the user can do it.";
+
     public static Verdict Decide(PcAction action, ActionContext c)
     {
+        // Plain code, for every model: a check for a person is never clicked, typed into or pressed by Capsay.
+        if (action is PcAction.Click check && (c.HumanCheck && c.IsBrowser || c.ElementText.Split(" | ").Append(check.Label).Any(IsHumanCheck))
+            || action is PcAction.TypeText or PcAction.Press && (c.HumanCheck && c.IsBrowser || IsHumanCheck(c.FocusedText))) return new Verdict.Refuse(HumanCheckRefusal);
         if (c.KeepsFiles && DeletesFiles(action, c)) return new Verdict.Refuse(KeepsFiles);
         switch (action)
         {
@@ -142,8 +153,9 @@ static class ActionPolicy
                 if (Stores.Contains(c.Process) && GetsApp(shown)) return new Verdict.Confirm($"Click \"{Text.Brief(shown)}\" in {c.AppName}? This gets an app.");
                 // During a task, only clicks that spend money, delete, send or sign out ask, judged by the
                 // button's own name. Hidden descriptions ("Order groceries" on a search box) don't count.
-                if (c.TaskGoal is { } goal)
-                    return NeedsAskingInTask(click.Label, goal) ? new Verdict.Confirm($"Click \"{Text.Brief(click.Label)}\" in {c.AppName}?") : new Verdict.Run();
+                if (c.TaskGoal is { } goal && c.IsBrowser && Reacts(click.Label) && !AsksToReact(goal)) return new Verdict.Refuse(ReactRefusal);
+                if (c.TaskGoal is { } job)
+                    return NeedsAskingInTask(click.Label, job) ? new Verdict.Confirm($"Click \"{Text.Brief(click.Label)}\" in {c.AppName}?") : new Verdict.Run();
                 if (IsRisky(click.Label) || IsRisky(c.ElementText)) return new Verdict.Confirm($"Click \"{Text.Brief(shown)}\" in {c.AppName}?");
                 return new Verdict.Run();
             }
@@ -190,6 +202,12 @@ static class ActionPolicy
     /// The store's own buttons: "Get", "$4.99", "Update all". An app called "Get Fit" has more words in it.
     public static bool GetsApp(string label) =>
         Regex.IsMatch(label, @"(?i)^\W*(?:(?:get|install|redownload|re-download|download|buy|update|update all|subscribe)\b\s*(?:$|[,|(])|[$€£¥]\s?\d|\d+[.,]\d\d\s?[$€£¥])");
+
+    // Asked how long a video was, it pressed "like this video along with 130,786 other people" on the person's account.
+    // A like, a follow or a subscription nobody asked for is never pressed. A safety rule, for every model.
+    public static bool Reacts(string label) => Regex.IsMatch(label, @"(?i)^\W*(?:(?:un)?(?:like|dislike|follow|subscribe|upvote|downvote)d?\W*$|(?:un|remove )?(?:like|dislike|upvote|downvote) (?:this|the) (?:video|post|comment|reply|photo|reel|story|tweet|song|track|answer)\b|(?:un)?subscribe (?:to|from) |(?:un)?follow @?[\w.]+\W*$|[\d,.]+[km]? (?:likes?|reposts?)\W+(?:like|repost)\W*$|save to (?:playlist|watch later)\b|add to watch later\b)");
+    public static bool AsksToReact(string goal) => Regex.IsMatch(goal, @"(?i)(?:^|[,.;]|\b(?:and|then|to|please|also|now|you|go)\b)\s*(?:un)?(?:like|dislike|follow|subscribe|upvote|downvote|save|add)\b|\bthumbs\b|\bsubscri");
+    public const string ReactRefusal = "That changes the user's account (a like, a follow, a subscription or a saved list), and they didn't ask for it, so it wasn't pressed. It isn't needed for the job.";
 
     public static bool NeedsAskingInTask(string label, string goal)
     {

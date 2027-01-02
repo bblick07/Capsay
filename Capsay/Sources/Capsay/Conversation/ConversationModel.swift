@@ -1038,6 +1038,10 @@ final class ConversationModel: ObservableObject {
             NSSound.beep()
             if self?.speakReplies == true { self?.speaker.add(why + "\n") }
         }
+        agent.onPersonDone = { [weak self] in
+            self?.resumeTask()
+            self?.takeoverQuietUntil = Date().addingTimeInterval(4) // their hand is still on the mouse
+        }
         agent.onDone = { [weak self] text, failed in self?.messages.append(ChatMessage(role: .action, text: text, isError: failed)) }
         messages.append(ChatMessage(role: .action, text: "Working on it: \(goal)"))
         if speakReplies { speaker.add("On it.\n") }

@@ -502,17 +502,20 @@ final class ActionExecutor {
         let pid = app.processIdentifier
         let browser = AXScanner.isBrowser(app)
         if AXScanner.isChromium(app) { expose(pid) }
-        let focus = await Task.detached {
-            return AXScanner.focus(pid)
+        let (focus, focusedText) = await Task.detached {
+            let at = AXScanner.element(AXScanner.root(pid), kAXFocusedUIElementAttribute)
+            return (AXScanner.focus(pid), at.map { AXScanner.string($0, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 } ?? AXScanner.string($0, kAXDescriptionAttribute) ?? "" } ?? "")
         }.value
         return ActionContext(
             bundleID: app.bundleIdentifier ?? "", appName: app.localizedName ?? "this app", isBrowser: browser,
             focusedRole: focus.role, focusedIsSearch: focus.isSearch, focusedIsSecure: focus.isSecure || IsSecureEventInputEnabled(), elementText: elementText,
-            taskGoal: taskGoal, sturdy: ActionEngine.sturdyNow, keepsFiles: ActionEngine.performing)
+            taskGoal: taskGoal, sturdy: ActionEngine.sturdyNow, focusedText: focusedText, humanCheck: taskGoal != nil && humanCheck, keepsFiles: ActionEngine.performing)
     }
 
     /// The job a running task was asked to do; clicks are then judged by the narrower task rules.
     var taskGoal: String?
+    /// The running task's last look found the page asking whether a person is there.
+    var humanCheck = false
     /// What was typed into a note or document last.
     private var lastTyped = ""
     private var written = ""

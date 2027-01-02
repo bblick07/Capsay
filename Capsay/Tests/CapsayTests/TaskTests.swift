@@ -313,6 +313,58 @@ final class TakeoverWindowTests: XCTestCase {
 }
 
 final class HumanCheckTests: XCTestCase {
+    /// On any model, by name, by position, by typing and by key: the check is the user's to do.
+    func testCapsayNeverDoesAHumanCheck() {
+        let page = ActionContext(bundleID: "com.operasoftware.OperaGX", appName: "Opera GX", isBrowser: true, taskGoal: "buy socks")
+        func refused(_ action: MacAction, _ c: ActionContext) -> Bool { ActionPolicy.verdict(action, c) == .refuse(ActionPolicy.humanCheckRefusal) }
+        for name in ["I'm not a robot", "I\u{2019}m not a robot", "I am human", "Verify you are human", "Press & Hold", "Please verify that you are human", "hCaptcha challenge", "Widget containing checkbox for hCaptcha security challenge", "reCAPTCHA", "Captcha image"] {
+            XCTAssertTrue(refused(.click(name), page), name)
+            var asked = page; asked.taskGoal = nil
+            XCTAssertTrue(refused(.click(name), asked), "asked for directly: " + name)
+            var at = page; at.elementText = "that spot | " + name
+            XCTAssertTrue(refused(.click("that spot"), at), "by position: " + name)
+            var focus = page; focus.focusedText = name
+            XCTAssertTrue(refused(.shortcut(Shortcut(["space"])!), focus), "by key: " + name)
+            XCTAssertTrue(refused(.type("a7Kx"), focus), "by typing: " + name)
+        }
+        // A box with no name on a page that is asking.
+        var asking = page; asking.humanCheck = true
+        XCTAssertTrue(refused(.click("that spot"), asking))
+        XCTAssertTrue(refused(.shortcut(Shortcut(["enter"])!), asking))
+        for name in ["Remember me", "I agree to the terms", "Add to Cart", "I'm Not a Robot | Oscar Winner | The New Yorker", "Human Resources", "Robot vacuum", "Verify your email", "Security", "How CAPTCHAs work", "Press"] {
+            XCTAssertFalse(refused(.click(name), page), name)
+        }
+    }
+
+    func testOnlyAPageThatAsksIsAHumanCheck() {
+        func check(_ text: String, _ labels: [String] = [], _ url: String = "https://shop.example/") -> Bool { TaskAgent.isHumanCheck(text: text, labels: labels, url: url) }
+        XCTAssertTrue(check("shop.example. Checking your browser. Verify you are human by completing the action below."))
+        XCTAssertTrue(check(String(repeating: "Name Address City ", count: 100), ["Name", "I'm not a robot", "Send"]), "at the end of a long form")
+        XCTAssertFalse(check(String(repeating: "A CAPTCHA is a test to tell people from computers. ", count: 40)), "an article about them")
+        XCTAssertFalse(check(String(repeating: "Arrive early for the airport security check. ", count: 40)))
+        XCTAssertFalse(check("Sign up", ["Remember me", "I agree to the terms"]))
+        XCTAssertFalse(check("Coins", [], "https://shop.example/challenge-coins"))
+        XCTAssertTrue(check("", [], "https://shop.example/challenge?next=cart"))
+    }
+
+    /// It goes on by itself only when that site shows the page again: not on another tab, a blank page or a second check.
+    func testGoesOnOnlyOnceTheCheckIsDone() {
+        func gone(_ now: String = "https://www.shop.example/cart", app: Bool = true, empty: Bool = false, check: Bool = false) -> Bool {
+            TaskAgent.checkIsGone(was: "https://shop.example/challenge", now: now, sameApp: app, empty: empty, check: check)
+        }
+        XCTAssertTrue(gone())
+        XCTAssertFalse(gone(check: true), "a picture puzzle after the box")
+        XCTAssertFalse(gone("https://news.example/"), "another tab")
+        XCTAssertFalse(gone(app: false))
+        XCTAssertFalse(gone(empty: true), "still loading")
+        XCTAssertFalse(gone(""))
+    }
+
+    func testFindOutIsNotASiteSearch() {
+        XCTAssertNil(TaskAgent.siteSearch("go to IMDb and find out who directed The Matrix"))
+        XCTAssertNotNil(TaskAgent.siteSearch("go to GitHub and search for python games"))
+    }
+
     func testBotChecksAreHandedToThePerson() {
         var screen = TaskAgent.Screen()
         screen.text = "Check the box to continue. I am human. Continue shopping"

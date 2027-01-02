@@ -1063,6 +1063,11 @@ sealed class ConversationModel
             System.Media.SystemSounds.Exclamation.Play();
             if (SpeakReplies) speaker.Add(why + "\n");
         };
+        task.OnPersonDone = () =>
+        {
+            ResumeTask();
+            takeoverQuietUntil = DateTime.Now.AddSeconds(4); // their hand is still on the mouse
+        };
         task.OnDone = (text, failed) => Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = text, IsError = failed });
         Append(new ChatMessage { Role = ChatMessage.Roles.Action, Text = "Working on it: " + goal });
         if (SpeakReplies) speaker.Add("On it.\n");
