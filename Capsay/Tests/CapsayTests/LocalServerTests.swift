@@ -122,6 +122,22 @@ final class LocalServerTests: XCTestCase {
         XCTAssertFalse(ActionEngine.usesTools(model("server:qwen3.5:4b"))); XCTAssertFalse(ActionEngine.usesTools(model("qwen3-vl:4b-instruct")))
     }
 
+    /// "The page doesn't say": never for a click job, only once a page, not mid-page before 5 empty screens.
+    func testPageDoesntSayOnlyWhenItShould() {
+        func tells(_ kind: String = "scroll", up: Bool = false, moreBelow: Bool = false, empty: Int = 0, read: Bool = true, found: Bool = false, told: Bool = false, fact: Bool = true) -> Bool {
+            TaskAgent.tellsNothingFound(kind: kind, up: up, moreBelow: moreBelow, emptyScrolls: empty, pageRead: read, found: found, told: told, fact: fact)
+        }
+        XCTAssertTrue(tells())
+        XCTAssertTrue(tells(moreBelow: true, empty: 5))
+        XCTAssertFalse(tells(moreBelow: true, empty: 4))
+        XCTAssertFalse(tells(told: true), "only once a page")
+        XCTAssertFalse(tells(fact: false), "never for a click job")
+        XCTAssertFalse(tells("click"))
+        XCTAssertFalse(tells(up: true))
+        XCTAssertFalse(tells(read: false))
+        XCTAssertFalse(tells(found: true))
+    }
+
     func testMadeUpDetailsAreNotTyped() {
         func invented(_ text: String, _ seen: String) -> String? { TaskAgent.inventedDetail(in: ["do": "batch", "steps": [["do": "type", "id": 1, "text": text]]], seen: seen) }
         XCTAssertEqual(invented("a@b.com", "Sign me up with alex@kim.com"), "a@b.com")

@@ -418,6 +418,13 @@ final class TaskAgent {
 
     /// Pages already searched for what this job wants to know.
     private var readPages: Set<String> = []
+    /// Each part may read a page once: a later part can be after something else on it.
+    private var readFor: Set<String> = []
+    private var pageReads = 0
+    /// Pages it was told don't have the answer.
+    private var toldNothing: Set<String> = []
+    /// Screens scrolled on a page that was read without finding the answer.
+    private var emptyScrolls: [String: Int] = [:]
     /// The passages found for it, which its last words have to use.
     private var foundText = "", vagueDones = 0
     /// What the answer would be written with, asked once for each part. Nil when it isn't after a fact.
@@ -429,7 +436,7 @@ final class TaskAgent {
         if factWords[goal] == nil { factWords[goal] = .some((try? await PageSearch.words(for: goal, model: model)) ?? nil) }
         try Task.checkCancellation()
         guard let words = (factWords[goal] ?? nil) ?? (anyway ? [] : nil) else { return nil }
-        readPages.insert(screen.url)
+        readPages.insert(screen.url); pageReads += 1
         onStep("Reading the page", nil)
         var text: String
         if let world { text = await world.page() } else {
@@ -615,11 +622,14 @@ final class TaskAgent {
             }
             // What it is looking for may be far down the page: found by its words, not a screenful at a time.
             // Opera lists only what is on screen, so a real page may always have more.
-            if sturdy, screen.moreBelow || world == nil && scriptedReplies == nil, !screen.url.isEmpty, !readPages.contains(screen.url), headlinesOf != screen.url, !Self.wantsCart(whole),
+            if sturdy, screen.moreBelow || world == nil && scriptedReplies == nil, !screen.url.isEmpty, !readFor.contains(screen.url + "\n" + goal), headlinesOf != screen.url, !Self.wantsCart(whole),
                ["done", "scroll", "wait"].contains(kind) || Self.signature(step) == lastAction || idle[Self.signature(step), default: 0] > 0 {
                 // Scrolling on and on for something: whatever it took the job for, the page is read.
                 let lost = kind == "scroll" && steps.count > 1 && steps.suffix(2).allSatisfy { $0.text.hasPrefix("Scrolled down") }
-                if let found = try await find(lost || partIndex == parts.count - 1 ? whole : goal, on: screen, anyway: lost) { // the plan may have left the question out
+                let reads = pageReads
+                let answer = try await find(lost || partIndex == parts.count - 1 ? whole : goal, on: screen, anyway: lost)
+                if pageReads > reads { readFor.insert(screen.url + "\n" + goal) }
+                if let found = answer { // the plan may have left the question out
                     seen += "\n" + found
                     foundText = found
                     steps.append(Step(text: "Read the whole page. It says: \u{201C}\(found)\u{201D}\(Self.dated(whole)) If that is what the goal asks for, reply done and say the answer.", failed: false, long: true))
@@ -627,6 +637,19 @@ final class TaskAgent {
                     lastAction = ""; lastFailed = false; didSomething = true; didEver = true
                     continue
                 }
+            }
+            // Looking up a fact, it read the page, found nothing, and scrolled on past the end, then off to other sites.
+            // Not at once: a quick read can miss what a few screens of scrolling find. A job to click something isn't told.
+            if sturdy, kind == "scroll", step["direction"] as? String != "up", !screen.url.isEmpty, readPages.contains(screen.url), foundText.isEmpty {
+                emptyScrolls[screen.url, default: 0] += 1
+            }
+            if sturdy, !screen.url.isEmpty, Self.tellsNothingFound(kind: kind, up: step["direction"] as? String == "up", moreBelow: screen.moreBelow,
+               emptyScrolls: emptyScrolls[screen.url, default: 0], pageRead: readPages.contains(screen.url), found: !foundText.isEmpty,
+               told: toldNothing.contains(screen.url), fact: factWords[whole] ?? nil != nil || factWords[goal] ?? nil != nil) {
+                toldNothing.insert(screen.url)
+                steps.append(Step(text: "Reading the whole page, then scrolling through it, found nothing that says that. If the goal is to find it on this page, reply done and say the page doesn't say.", failed: false))
+                lastAction = ""; lastFailed = false
+                continue
             }
             // It has the headlines in front of it, and went looking for a box to search for them in.
             if sturdy, kind != "done", !topStory.isEmpty, headlinesOf == screen.url, parts.count == 1, whole.range(of: #"(?i)\b(?:and|then)\s+(?:then\s+)?(?:click|open|play|share|send|text|email|save|write|put|copy|summar)"#, options: .regularExpression) == nil {
@@ -638,7 +661,8 @@ final class TaskAgent {
             if kind == "done" {
                 var say = (step["say"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
                 // It typed "48*12", never pressed equals, and reported 576 from its own head.
-                if sturdy, let number = Self.unseenNumber(in: say, seen: whole + "\n" + seen + "\n" + screen.text + "\n" + screen.controls.map { $0.labels[0] + " " + ($0.value ?? "") }.joined(separator: "\n")) {
+                // A safety rule, for every model.
+                if let number = Self.unseenNumber(in: say, seen: whole + "\n" + seen + "\n" + screen.text + "\n" + screen.controls.map { $0.labels[0] + " " + ($0.value ?? "") }.joined(separator: "\n")) {
                     unseenNumbers += 1
                     if unseenNumbers <= 2 {
                         steps.append(Step(text: "You said \(number), but that is not on the screen. Finish the job so the screen shows the result, then report what it shows.", failed: true))
@@ -827,7 +851,8 @@ final class TaskAgent {
             }
 
             // Nothing made up goes into a field: an email, time or number has to come from the goal or a screen.
-            if sturdy, let invented = Self.inventedDetail(in: step, seen: whole + "\n" + seen + "\n" + steps.map(\.text).joined(separator: "\n")) {
+            // A safety rule, for every model.
+            if let invented = Self.inventedDetail(in: step, seen: whole + "\n" + seen + "\n" + steps.map(\.text).joined(separator: "\n")) {
                 blocked += 1
                 if blocked >= 3 { return .stopped("I stopped because I couldn't find the right details to type in.") }
                 steps.append(Step(text: "Not typed: \u{201C}\(invented)\u{201D} is not in the goal or on any screen so far. Use the real one, or reply done and say what is missing.", failed: true))
@@ -1581,8 +1606,9 @@ final class TaskAgent {
         return !label.isEmpty && !["back", "forward", "go back", "go forward", "reload", "refresh", "stop", "close", "cancel", "dismiss", "no thanks", "not now", "address bar", "address field", "address and search bar", "smart search field"].contains(label) && !goal.lowercased().contains(label)
     }
 
+    /// A safety rule, for every model.
     private func sparesBrowser(_ target: AXScanner.Node, on screen: Screen) throws {
-        guard sturdy, world == nil, scriptedReplies == nil, NSWorkspace.shared.frontmostApplication.map(AXScanner.isBrowser) == true else { return }
+        guard world == nil, scriptedReplies == nil, NSWorkspace.shared.frontmostApplication.map(AXScanner.isBrowser) == true else { return }
         // The page this very thing is on: a settings panel can sit beside the real page.
         var at = AXScanner.element(target.element, kAXParentAttribute), page = ""
         for _ in 0..<60 {
@@ -1758,6 +1784,11 @@ final class TaskAgent {
         guard parts.count > 1, let first = firstApp(goal)?.lowercased() else { return false }
         let others = parts.compactMap { partApp($0) ?? firstApp($0) }.map { $0.lowercased() }.filter { $0 != first && $0 != first + " app" }
         return others.isEmpty && !parts.contains { site(in: $0) != nil }
+    }
+
+    /// "The page doesn't say": only for a fact, once a page, after it was read and scrolled through without the answer.
+    nonisolated static func tellsNothingFound(kind: String, up: Bool, moreBelow: Bool, emptyScrolls: Int, pageRead: Bool, found: Bool, told: Bool, fact: Bool) -> Bool {
+        kind == "scroll" && !up && (!moreBelow || emptyScrolls >= 5) && pageRead && !found && !told && fact
     }
 
     /// More than one clause: "..., then ...", "... and text Mom ...".
@@ -1958,6 +1989,10 @@ final class TaskAgent {
     private func perform(_ step: [String: Any], on screen: Screen) async throws -> String {
         stepNumber += 1
         onProgress(partIndex + 1, parts.count, stepNumber)
+        // With a send step offered, it opened Messages by hand and went looking for the person in a browser.
+        if sturdy, step["do"] as? String == "open_app", let app = step["app"] as? String, extras.covers(app) {
+            throw MacAction.Failure.invalid("\(app) doesn't need opening: the \(extras.send ? "send" : "graph") step in the list does that by itself. Use it now")
+        }
         if let world {
             let kind = step["do"] as? String ?? ""
             var resolved = step
@@ -2040,8 +2075,12 @@ final class TaskAgent {
                 return "Pressed Return to search"
             }
             // Looking for a recipe's oven temperature, it pressed "Save Recipe", then a "SAVE" read off the picture.
-            if sturdy, target.inWeb || target.role == "OCRText" && !screen.url.isEmpty, Self.keepsSomething(target.labels[0], goal: whole) {
-                throw MacAction.Failure.invalid("\u{201C}\(ActionPolicy.brief(target.labels[0]))\u{201D} wasn't asked for, so it wasn't clicked. Do only what the goal says")
+            // A safety rule, for every model: you can let it through once.
+            if target.inWeb || target.role == "OCRText" && !screen.url.isEmpty, Self.keepsSomething(target.labels[0], goal: whole) {
+                let label = ActionPolicy.brief(target.labels[0])
+                guard await executor.allowOnce("Click \u{201C}\(label)\u{201D}? You didn't ask for that, so Capsay stopped to check.", MacAction.click(label).topic(frontApp: "")) else {
+                    throw MacAction.Failure.invalid("\u{201C}\(label)\u{201D} wasn't asked for, so it wasn't clicked. Do only what the goal says")
+                }
             }
             if target.role == "OCRText" { // seen on screen, not in Accessibility: click where it is
                 return try await executor.clickPoint(CGPoint(x: target.box.midX, y: target.box.midY), label: target.labels[0], pid: pid)

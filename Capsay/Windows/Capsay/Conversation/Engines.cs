@@ -188,8 +188,12 @@ static class ActionEngine
     public static bool Performing => Settings.Shared.ModelTier == ModelTier.Performance && LocalServer.Base == null
         && CustomModels.AiName == null && (Settings.Shared.ActionModel is "" or ModelTiers.Performance);
 
-    /// The screen agent's checks that are Capsay's own code and need nothing from the model: for both
-    /// of Capsay's models, but not another model or server picked over them.
+    /// The screen agent's helpers: Capsay's own code, tuned and tested with its two models, that does
+    /// steps for the model or steers it. Another model or server picked over them does without.
+    /// Safety rules are different, and hold for every model: nothing made up is typed into a field,
+    /// no unasked Save, Follow or Subscribe is clicked without asking you, no number the screen
+    /// doesn't show is reported as checked, a file's or folder's name is never typed over, and the
+    /// browser's own settings are left alone. ActionPolicy's asks (buying, sending, deleting) hold too.
     public static bool Sturdy(OllamaModel model) => UsesTools(model)
         || Settings.Shared.ModelTier == ModelTier.Speed && LocalServer.Base == null && model.Name == ModelTier.Speed.Model();
     public static bool SturdyNow => Performing || Settings.Shared.ModelTier == ModelTier.Speed && LocalServer.Base == null

@@ -85,6 +85,21 @@ enum TabSwitcher {
     }
 
     /// Real-screen tests only: closes the front window's tabs on sites the tests use, always leaving one tab open.
+    /// The tabs open in the browser's front window, for a test to leave as it found them.
+    static func openTabs(in id: String) async -> [String]? { await tabs(id)?.map(\.url) }
+
+    /// Closes the front window's tabs that weren't open when the test began, and never the last one.
+    /// Returns how many are left, or nil if the browser couldn't be asked.
+    static func closeTabs(in id: String, except kept: [String]) async -> Int? {
+        guard chromium.contains(id), let all = await tabs(id) else { return nil }
+        var left = all.count, keep = kept
+        for i in all.indices.reversed() where left > 1 {
+            if let k = keep.firstIndex(of: all[i].url) { keep.remove(at: k); continue }
+            if await run("tell application id \"\(id)\" to close tab \(i + 1) of front window", list: false) != nil { left -= 1 }
+        }
+        return left
+    }
+
     static func closeTestTabs(in id: String) async {
         let sites = ["wikipedia.org", "google.com", "youtube.com", "amazon.com", "cnn.com", "weather.gov", "reddit.com", "imdb.com", "allrecipes.com", "nasa.gov", "example.com",
                      "reuters.com", "loc.gov", "npr.org", "apnews.com", "nbcnews.com", "abcnews.go.com", "abcnews.com", "espn.com", "nps.gov", "theguardian.com"]

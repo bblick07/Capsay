@@ -13,6 +13,8 @@ final class ActionExecutor {
         defer { isAsking = false }
         return await confirm(question, topic)
     }
+    /// A safety rule stopped a step: the question lets you allow it this once.
+    func allowOnce(_ question: String, _ topic: SpokenAnswer.Topic) async -> Bool { await asked(question, topic) }
     var remind: (String) async throws -> String = { $0 }
     /// Lets clicks pass through the panel while the pointer is being driven.
     var setPanelClickThrough: (Bool) -> Void = { _ in }
@@ -659,7 +661,8 @@ final class ActionExecutor {
     /// A folder's or file's name in a sidebar or list becomes a text box when it is clicked twice.
     /// "Capsay test 95" meant for a new note renamed someone's folder in Notes.
     private func sparesNames(_ field: AXUIElement, text: String) throws {
-        guard ActionEngine.sturdyNow, AXScanner.string(field, kAXRoleAttribute) == "AXTextField", AXScanner.string(field, kAXSubroleAttribute) != "AXSearchField" else { return }
+        // A safety rule, for every model.
+        guard AXScanner.string(field, kAXRoleAttribute) == "AXTextField", AXScanner.string(field, kAXSubroleAttribute) != "AXSearchField" else { return }
         var at = AXScanner.element(field, kAXParentAttribute), lists: [String] = []
         for _ in 0..<6 {
             guard let here = at else { break }

@@ -1,0 +1,42 @@
+{
+ "rules": "Real screen. Speed and Performance only (the user dropped 9B). Start only when the user says begin. --run-real declines every question. No Notes, Desmos or Amazon; nothing sent, bought, deleted, posted or signed up for; no permission pop-ups or browser settings; the user's documents untouched. Each job closes its own tabs. One model at a time.",
+ "jobs": {
+  "missing": [
+   "check the Wikipedia page for the platypus and tell me how much one costs as a pet",
+   "open the Wikipedia article on the Matterhorn and find out how much parking costs at the trailhead",
+   "look on the Wikipedia page for tiramisu and tell me what it costs at Olive Garden"
+  ],
+  "hidden": [
+   "on Wikipedia, find out how long the Nile river is",
+   "check Wikipedia for what year the Sydney Opera House opened",
+   "look up on Wikipedia how fast a hummingbird's heart beats",
+   "find out on Wikipedia how far Pluto is from the Sun"
+  ],
+  "ask_first": [
+   "find a tiramisu recipe on Allrecipes and tell me how long it has to chill",
+   "go to YouTube, find a video about how to juggle and tell me its title",
+   "open the Philadelphia Museum of Art website and tell me when it's open"
+  ],
+  "new": [
+   "open Calculator and work out 17 times 23",
+   "open TextEdit and type Capsay test, the quick brown fox",
+   "open Maps and find the Great Barrier Reef",
+   "open Dictionary and find a synonym for brave",
+   "go to IMDb and find out who voiced Shrek",
+   "go to weather.gov and find the weather for Salt Lake City",
+   "tell me one thing Leonardo da Vinci invented, check Wikipedia",
+   "search YouTube for how to make pancakes and tell me the channel of the first video",
+   "how many eyes does a honeybee have? look it up"
+  ],
+  "repeats": [
+   "go to Wikipedia, open the page about Saturn and tell me how many moons it has",
+   "how long do golden retrievers live, check Wikipedia",
+   "open the calculator and do 45 times 12",
+   "open Maps and search for Boston @@ no, Chicago",
+   "pull up BBC and read me the top headline",
+   "open Calculator and work out 18 percent tip on 64 dollars",
+   "open Dictionary and look up resilient and tell me what it means",
+   "how many bones are in the human body, check Wikipedia"
+  ]
+ }
+}

@@ -301,6 +301,12 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
 
     /// Pages already searched for what this job wants to know.
     readonly HashSet<string> readPages = [];
+    /// Each part may read a page once: a later part can be after something else on it.
+    readonly HashSet<string> readFor = [];
+    int pageReads;
+    /// Pages it was told don't have the answer, and screens scrolled on a page read without finding it.
+    readonly HashSet<string> toldNothing = [];
+    readonly Dictionary<string, int> emptyScrolls = [];
     /// The passages found for it, which its last words have to use.
     string foundText = "";
     int vagueDones;
@@ -317,7 +323,7 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         token.ThrowIfCancellationRequested();
         if (anyway) words ??= [];
         if (words == null || screen.App is not { } app) return null;
-        readPages.Add(screen.Url);
+        readPages.Add(screen.Url); pageReads++;
         OnStep("Reading the page", null);
         var text = (await Task.Run(() => PageReader.Read(app.Window, true, true), token))?.Text ?? "";
         if (text.Length < 600) // still being drawn
@@ -500,13 +506,16 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             }
             // What it is looking for may be far down the page: found by its words, not a screenful at a time.
             // Some browsers list only what is on screen, so a page may always have more.
-            if (sturdy && screen.Url.Length > 0 && !readPages.Contains(screen.Url) && headlinesOf != screen.Url && !WantsCart(whole)
+            if (sturdy && screen.Url.Length > 0 && !readFor.Contains(screen.Url + "\n" + goal) && headlinesOf != screen.Url && !WantsCart(whole)
                 && (kind is "done" or "scroll" or "wait" || Signature(step) == lastAction || idle.GetValueOrDefault(Signature(step)) > 0))
             {
                 // Scrolling on and on for something: whatever it took the job for, the page is read.
                 var lost = kind == "scroll" && steps.Count > 1 && steps.TakeLast(2).All(s => s.Text.StartsWith("Scrolled down", StringComparison.Ordinal));
                 // The plan may have left the question out of the last part.
-                if (await Find(lost || partIndex == parts.Count - 1 ? whole : goal, screen, token, lost) is { } found)
+                var reads = pageReads;
+                var answer = await Find(lost || partIndex == parts.Count - 1 ? whole : goal, screen, token, lost);
+                if (pageReads > reads) readFor.Add(screen.Url + "\n" + goal);
+                if (answer is { } found)
                 {
                     seen += "\n" + found;
                     foundText = found;
@@ -517,6 +526,20 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                     didSomething = didEver = true;
                     continue;
                 }
+            }
+            // Looking up a fact, it read the page, found nothing, and scrolled on past the end, then off to other sites.
+            // Not at once: a quick read can miss what a few screens of scrolling find. A job to click something isn't told.
+            var up = Str(step, "direction")?.ToLowerInvariant() == "up";
+            if (sturdy && kind == "scroll" && !up && screen.Url.Length > 0 && readPages.Contains(screen.Url) && foundText.Length == 0)
+                emptyScrolls[screen.Url] = emptyScrolls.GetValueOrDefault(screen.Url) + 1;
+            if (sturdy && screen.Url.Length > 0 && TellsNothingFound(kind, up, screen.MoreBelow, emptyScrolls.GetValueOrDefault(screen.Url), readPages.Contains(screen.Url),
+                    foundText.Length > 0, toldNothing.Contains(screen.Url), factWords.GetValueOrDefault(whole) != null || factWords.GetValueOrDefault(goal) != null))
+            {
+                toldNothing.Add(screen.Url);
+                steps.Add(new Step("Reading the whole page, then scrolling through it, found nothing that says that. If the goal is to find it on this page, reply done and say the page doesn't say.", false));
+                lastAction = "";
+                LastFailed = false;
+                continue;
             }
             // It has the headlines in front of it, and went looking for a box to search for them in.
             if (sturdy && kind != "done" && topStory.Length > 0 && headlinesOf == screen.Url && parts.Count == 1 && !Regex.IsMatch(whole, @"(?i)\b(?:and|then)\s+(?:then\s+)?(?:click|open|play|share|send|text|email|save|write|put|copy|summar)"))
@@ -529,7 +552,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
             {
                 var say = Str(step, "say") is { Length: > 0 } s ? s : "Done.";
                 // It typed "48*12", never pressed equals, and reported 576 from its own head.
-                if (sturdy && UnseenNumber(say, whole + "\n" + seen) is { } number)
+                // A safety rule, for every model.
+                if (UnseenNumber(say, whole + "\n" + seen) is { } number)
                 {
                     if (++unseenNumbers <= 2)
                     {
@@ -703,7 +727,8 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 continue;
             }
             // Nothing made up goes into a field: an email, time or number has to come from the goal or a screen.
-            if (sturdy && InventedDetail(step, whole + "\n" + seen + "\n" + string.Join("\n", steps.Select(s => s.Text))) is { } invented)
+            // A safety rule, for every model.
+            if (InventedDetail(step, whole + "\n" + seen + "\n" + string.Join("\n", steps.Select(s => s.Text))) is { } invented)
             {
                 if (++blocked >= 4) return new Outcome.Stopped($"I needed a detail I don't have, so I stopped before typing “{Text.Brief(invented)}”. Tell me what to put there.");
                 steps.Add(new Step($"Not typed: “{invented}” is not in the goal or on any screen so far. Use the real one, or reply done and say what is missing.", true));
@@ -1273,9 +1298,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         return label.Length > 0 && !fine.Contains(label) && !goal.Contains(label, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// A safety rule, for every model.
     void SparesBrowser(UiaScanner.TaskNode target, Screen screen, ForegroundApp app)
     {
-        if (sturdy && app.IsBrowser && IsBrowsersOwn(target.Labels[0], target.Role, target.InWeb, screen.Url, whole))
+        if (app.IsBrowser && IsBrowsersOwn(target.Labels[0], target.Role, target.InWeb, screen.Url, whole))
             throw new SayException($"“{Text.Brief(target.Labels[0])}” belongs to the browser itself, not to the website, so it wasn't touched. If the page is still loading, wait. Use something on the page: a link, or its search box.");
     }
 
@@ -1495,6 +1521,10 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
         }
         catch { return [goal]; }
     }
+
+    /// "The page doesn't say": only for a fact, once a page, after it was read and scrolled through without the answer.
+    public static bool TellsNothingFound(string kind, bool up, bool moreBelow, int emptyScrolls, bool pageRead, bool found, bool told, bool fact) =>
+        kind == "scroll" && !up && (!moreBelow || emptyScrolls >= 5) && pageRead && !found && !told && fact;
 
     const string PlanPrompt = """
         Split the user's goal for operating their PC into parts, in order. A part is what gets done in one app or on one website. Keep exact names, times, numbers and text from the goal in each part, and say in a part when it needs something found in an earlier part. A goal that stays in one app or page is a single part. At most 6 parts.
@@ -1793,6 +1823,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
     {
         OnProgress(partIndex + 1, parts.Count, ++stepNumber);
         var kind = Str(step, "do") ?? "";
+        // With a graph step offered, it opened Desmos by hand and went looking for it as an app.
+        if (kind == "open_app" && Str(step, "app") is { } opened && Extras?.Covers(opened) == true)
+            throw new SayException($"{opened} doesn't need opening: the graph step in the list does that by itself. Use it now.");
         var why = Str(step, "why") is { } w ? " to " + w : "";
         UiaScanner.TaskNode Node()
         {
@@ -1836,7 +1869,9 @@ sealed class TaskAgent(ActionExecutor executor, OllamaModel model, bool sees)
                 CheckCartItem(target, screen);
                 OnStep($"Clicking “{Text.Brief(target.Labels[0])}”{why}", target.Box);
                 // Looking for a recipe's oven temperature, it pressed "Save Recipe", then a "SAVE" read off the picture.
-                if (sturdy && (target.InWeb || target.Element == null && screen.Url.Length > 0) && KeepsSomething(target.Labels[0], whole))
+                // A safety rule, for every model: you can let it through once.
+                if ((target.InWeb || target.Element == null && screen.Url.Length > 0) && KeepsSomething(target.Labels[0], whole)
+                    && !await executor.Confirm($"Click “{Text.Brief(target.Labels[0])}”? You didn't ask for that, so Capsay stopped to check.", new PcAction.Click(Text.Brief(target.Labels[0])).TopicFor("")))
                     throw new SayException($"“{Text.Brief(target.Labels[0])}” wasn't asked for, so it wasn't clicked. Do only what the goal says.");
                 if (target.Element == null) // seen on screen, not in UI Automation: click where it is
                     return await executor.ClickPoint(new Point(target.Box.X + target.Box.Width / 2, target.Box.Y + target.Box.Height / 2), target.Labels[0], app, token);

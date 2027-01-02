@@ -474,7 +474,8 @@ sealed class ActionExecutor
         var old = "";
         try
         {
-            if (!ActionEngine.SturdyNow || field.Current.ControlType != System.Windows.Automation.ControlType.Edit) return;
+            // A safety rule, for every model.
+            if (field.Current.ControlType != System.Windows.Automation.ControlType.Edit) return;
             if (field.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out var pattern)) old = ((System.Windows.Automation.ValuePattern)pattern).Current.Value ?? "";
             var at = System.Windows.Automation.TreeWalker.ControlViewWalker.GetParent(field);
             for (var i = 0; i < 6 && at != null; i++)

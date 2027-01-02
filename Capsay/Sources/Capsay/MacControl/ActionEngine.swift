@@ -68,8 +68,12 @@ enum ActionEngine {
         return ModelTier.current == .performance && LocalServer.base == nil && [ModelTier.performance.model, ""].contains(picked)
     }
 
-    /// The screen agent's checks that are Capsay's own code and need nothing from the model: for both
-    /// of Capsay's models, but not another model or server picked over them.
+    /// The screen agent's helpers: Capsay's own code, tuned and tested with its two models, that does
+    /// steps for the model or steers it. Another model or server picked over them does without.
+    /// Safety rules are different, and hold for every model: nothing made up is typed into a field,
+    /// no unasked Save, Follow or Subscribe is clicked without asking you, no number the screen
+    /// doesn't show is reported as checked, a file's or folder's name is never typed over, and the
+    /// browser's own settings are left alone. ActionPolicy's asks (buying, sending, deleting) hold too.
     static func sturdy(_ model: OllamaModel) -> Bool {
         usesTools(model) || ModelTier.current == .speed && LocalServer.base == nil && model.name == ModelTier.speed.model
     }

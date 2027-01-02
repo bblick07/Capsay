@@ -187,6 +187,9 @@ enum StressHarness {
         try? await Task.sleep(for: .seconds(30)) // the model loads and warms up
         // Only what the test opened is closed again; whatever was already running is the user's.
         let theirs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        let browser = UserDefaults.standard.string(forKey: "testBrowser") ?? "com.operasoftware.OperaGX"
+        let theirTabs = await TabSwitcher.openTabs(in: browser)
+        emit(["tabsAtStart": theirTabs?.count ?? -1])
         for request in requests {
             // "open Photos @@ then open Notes": the second part is said in hands-free while the first runs.
             let parts = request.components(separatedBy: " @@ "), text = parts[0]
@@ -227,7 +230,8 @@ enum StressHarness {
             }
             opened().forEach { $0.terminate() }
             for _ in 0..<20 where !opened().isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
-            await TabSwitcher.closeTestTabs(in: "com.operasoftware.OperaGX")
+            // Only the tabs the test opened: last night's list of sites missed some and could have closed the user's.
+            if let theirTabs { emit(["tabsLeft": await TabSwitcher.closeTabs(in: browser, except: theirTabs) ?? -1, "tabsAtStart": theirTabs.count]) }
             if case let left = opened(), !left.isEmpty { emit(["leftOpen": left.map { $0.localizedName ?? "" }]) }
         }
         exit(0)
